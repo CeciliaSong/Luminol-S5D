@@ -595,6 +595,7 @@ int s5_plugin_init(const S5CoreApi *api) {
             .label = "Menu Wallpaper",
             .enum_labels = BG_MODE_LABELS, .enum_count = BG_MODE_COUNT,
             .ctx = &s_bg_mode, .get_val = bg_get_i32, .set_val = bg_set_mode,
+            .help = "Blend a custom RGB565\nwallpaper behind dark\nPanasonic menus.",
         },
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 2u, .kind = S5_UI_INT,
@@ -602,6 +603,7 @@ int s5_plugin_init(const S5CoreApi *api) {
             .label = "Opacity",
             .int_min = 5, .int_max = 60, .int_step = 5, .int_fast_step = 15, .int_unit = "%",
             .ctx = &s_opacity_pct, .get_val = bg_get_i32, .set_val = bg_set_opacity,
+            .help = "Adjust wallpaper blend\nstrength (5% to 60%)\nwith text protection.",
         },
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 5u, .kind = S5_UI_INFO,
@@ -609,11 +611,13 @@ int s5_plugin_init(const S5CoreApi *api) {
             .refresh_ms = 500u,
             .label = "Memory / Time",
             .format_val = bg_fmt_status,
+            .help = "Shows DRAM buffer usage\nand real-time NEON\nblend duration.",
         },
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 6u, .kind = S5_UI_ACTION,
             .label = "Reload Wallpaper",
             .on_action = bg_act_reload,
+            .help = "Reload the selected\n.S5B wallpaper file\nfrom the SD card.",
         },
     };
     for (uint32_t i = 0u; i < 4u; ++i) {

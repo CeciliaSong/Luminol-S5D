@@ -128,6 +128,7 @@ static const uint32_t C_S5_DLG_PANEL[4]   = { 0x3DD0D0D1u, 0x3DD0D0D1u, 0x3DD0D0
 static const uint32_t C_S5_DLG_BTN_BG[4]  = { 0x3E20A0A1u, 0x3E20A0A1u, 0x3E20A0A1u, F32_1_0 };     /* #282828 */
 static const uint32_t C_S5_DLG_BTN_BD[4]  = { 0x3EDCDCDDu, 0x3EDCDCDDu, 0x3EDCDCDDu, F32_1_0 };     /* #6E6E6E */
 static const uint32_t C_S5_TOAST_BG[4]    = { 0x3D909091u, 0x3D909091u, 0x3D909091u, 0x3F6CECEDu }; /* #121212 */
+static const uint32_t C_S5_HELP_BD[4]     = { 0x3F3EBEBFu, 0x3F3EBEBFu, 0x3F3EBEBFu, F32_1_0 };     /* #BEBEBE */
 
 static volatile uint32_t s_render_busy = 0u;
 static int32_t           s_cur_surf_h = 640;
@@ -419,13 +420,14 @@ static uint32_t ui_color_rgba(uint32_t color_id) {
 
 static void ui_style_wh(uint32_t style, uint8_t *out_w, uint8_t *out_h) {
     if (ui_is_s5_theme()) {
-        if (style == S5_UI_STYLE_SUB)          { *out_w = 22u; *out_h = S5_FDL_SIZE_S5_SUB;   return; }
-        if (style == S5_UI_STYLE_S5_HDR)       { *out_w = 30u; *out_h = S5_FDL_SIZE_S5_HDR;   return; }
-        if (style == S5_UI_STYLE_S5_TITLE)     { *out_w = 38u; *out_h = S5_FDL_SIZE_S5_TITLE; return; }
-        if (style == S5_UI_STYLE_S5_VAL)       { *out_w = 35u; *out_h = S5_FDL_SIZE_S5_MAIN;  return; }
-        if (style == S5_UI_STYLE_S5_GAUGE_NUM) { *out_w = 68u; *out_h = S5_FDL_SIZE_S5_BIG;   return; }
-        if (style == S5_UI_STYLE_S5_TICK)      { *out_w = 24u; *out_h = S5_FDL_SIZE_S5_TICK;  return; }
-        *out_w = 38u; *out_h = S5_FDL_SIZE_S5_MAIN;
+        /* Authentic Panasonic 05_postboot1 1:1 square FDL desc=[sz,sz] — preserves native glyph proportions on real HW */
+        uint8_t s = S5_FDL_SIZE_S5_MAIN;
+        if (style == S5_UI_STYLE_SUB)               s = S5_FDL_SIZE_S5_SUB;
+        else if (style == S5_UI_STYLE_S5_HDR)       s = S5_FDL_SIZE_S5_HDR;
+        else if (style == S5_UI_STYLE_S5_TITLE)     s = S5_FDL_SIZE_S5_TITLE;
+        else if (style == S5_UI_STYLE_S5_GAUGE_NUM) s = S5_FDL_SIZE_S5_BIG;
+        else if (style == S5_UI_STYLE_S5_TICK)      s = S5_FDL_SIZE_S5_TICK;
+        *out_w = s; *out_h = s;
         return;
     }
     uint8_t s = (style == S5_UI_STYLE_SUB) ? S5_FDL_SIZE_SUB : S5_FDL_SIZE_MAIN;
@@ -754,6 +756,90 @@ static __attribute__((noinline)) void ui_render_dialog(int32_t vp_w, int32_t vp_
         ui_draw_text_centered(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, title_style,
                               bx + 10, text_y, bw - 20, dlg->btn_labels[b]);
     }
+}
+
+/* Authentic Panasonic S5D [DISP. X] dismiss badge inside DISP. tooltip (pixel-measured from 03_real_disp_1.png) */
+static void ui_draw_disp_close_badge(int32_t surf_h, int32_t x, int32_t y, int32_t w, int32_t h) {
+    ui_set_solid(g_ui_state.paint_fill, C_S5_BG);
+    ui_set_solid(g_ui_state.paint_stroke, C_S5_ICON_MUTED);
+    s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_2_0);
+    ui_draw_rect(surf_h, x, y, w, h, VG_FILL_PATH | VG_STROKE_PATH);
+
+    int32_t ty = y + (h - (int32_t)S5_FDL_SIZE_S5_SUB) / 2 - 1;
+    ui_draw_text_col(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_SUB, x + 10, ty, "DISP.");
+
+    /* Crisp vector 'X' icon on the right side of the badge */
+    int32_t cx = x + w - 21;
+    int32_t cy = y + h / 2;
+    static const int8_t slash1[4] = { -10, -10,  10,  10 };
+    static const int8_t slash2[4] = { -10,  10,  10, -10 };
+    ui_ico_stroke_poly(surf_h, cx, cy, slash1, 2u, F32_3_5, C_S5_WHITE_FG);
+    ui_ico_stroke_poly(surf_h, cx, cy, slash2, 2u, F32_3_5, C_S5_WHITE_FG);
+}
+
+/* ========================= AUTHENTIC S5D DISP. TOOLTIP POPOVER =========================
+ * Pixel-calibrated 1:1 to real S5D__V29.bin `03_real_disp_1.png`:
+ *   - NO full-screen dimming scrim (highlighted amber bar stays 100% vivid right above/below!)
+ *   - Anchored right below the active amber row (flips above for lower rows 3..5)
+ *   - Exact box: x=344..946 (w=603), h=284, solid #000000 fill, crisp 3px #BEBEBE border (rx=0)
+ *   - Large 40px native FDL #DCDCDC description text @ (dx+16, dy+19), 56px line pitch
+ *   - Bottom-right [DISP. X] dismiss badge @ (dx+dw-122, dy+dh-56, 114x46) */
+static __attribute__((noinline)) void ui_render_help(int32_t vp_w, int32_t vp_h, int32_t surf_h,
+                                                     const S5UiHelpView *help) {
+    if (!help || !help->active) return;
+
+    int32_t dw = (vp_w >= 660) ? 603 : (vp_w - 32);
+    int32_t dh = 284;
+    int32_t dx = vp_w - dw - 13; /* 344 on 960px LCD -> right edge at 947 (matches 344..946!) */
+    if (dx < 16) dx = 16;
+
+    /* Compute anchored Y directly below the highlighted amber row, flipping above for bottom rows */
+    int32_t ry0 = 88;
+    int32_t rh  = 77;
+    if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
+        rh = (vp_h - ry0 - 80) / (int32_t)S5_UI_SUBPAGE_ROWS;
+        if (rh < 52) rh = 52;
+    }
+
+    int32_t dy;
+    if (help->anchor_row == 0xFFu) {
+        /* Inside right-side drawer: place cleanly on the left/center */
+        dy = (vp_h - dh) / 2;
+    } else {
+        int32_t row_y = ry0 + (int32_t)help->anchor_row * rh;
+        if (row_y + rh + 2 + dh <= vp_h - 10) {
+            dy = row_y + rh + 2;
+        } else {
+            dy = row_y - dh - 2;
+            if (dy < 12) dy = 12;
+        }
+    }
+
+    /* 1. Pure black opaque fill + crisp 3px #BEBEBE sharp rectangular border (rx=0) */
+    ui_set_solid(g_ui_state.paint_fill, C_S5_BG);
+    ui_set_solid(g_ui_state.paint_stroke, C_S5_HELP_BD);
+    s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_3_0);
+    ui_draw_rect(surf_h, dx, dy, dw, dh, VG_FILL_PATH | VG_STROKE_PATH);
+
+    /* 2. Full-size 40px native FDL #DCDCDC description lines (up to 3 lines, 56px pitch) */
+    const char *p = help->body;
+    int32_t line_y = dy + 19;
+    for (int line = 0; line < 3 && p && *p; ++line) {
+        char lbuf[64];
+        uint32_t n = 0u;
+        while (*p && *p != '\n' && n + 1u < sizeof(lbuf)) {
+            if (*p != '\r') lbuf[n++] = *p;
+            p++;
+        }
+        lbuf[n] = '\0';
+        if (*p == '\n') p++;
+        ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_MAIN,
+                         dx + 16, line_y, dw - 32, 0, lbuf);
+        line_y += 56;
+    }
+
+    /* 3. Authentic bottom-right [DISP. X] dismiss badge inside tooltip */
+    ui_draw_disp_close_badge(surf_h, dx + dw - 122, dy + dh - 56, 114, 46);
 }
 
 /* ========================= AUTHENTIC S5 RIGHT-SIDE OPTION DRAWER =========================
@@ -1121,11 +1207,13 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
         ui_fill_solid_rect(surf_h, vp_w - 12, thumb_y, 6, thumb_h, C_S5_SCROLL_THM);
     }
 
-    /* 5. Authentic Bottom-Left U-Turn Return Icon (zero text clutter!) */
+    /* 5. Authentic Bottom-Left U-Turn Return Icon (zero extra bottom-bar clutter!) */
     ui_draw_s5_return_icon(surf_h, vp_h, C_S5_WHITE_FG);
 
-    /* 6. Optional Floating Toast Banner */
+    const S5UiDrawerView *drw = s5_ui_get_active_drawer();
     const char *toast = s5_ui_get_active_toast();
+
+    /* 6. Optional Floating Toast Banner */
     if (toast) {
         int32_t tw = s5_ui_gfx_measure_text(S5_UI_STYLE_SUB, toast) + 36;
         if (tw > vp_w - 220) tw = vp_w - 220;
@@ -1140,7 +1228,6 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
     }
 
     /* 7. Right-Side Option Drawer overlay (if open) */
-    const S5UiDrawerView *drw = s5_ui_get_active_drawer();
     if (drw) {
         ui_render_drawer(vp_w, vp_h, surf_h, drw, 1);
     }
@@ -1874,11 +1961,15 @@ void s5_ui_render_overlay(uint32_t dpy, uint32_t surf) {
         goto out_restore;
     }
 
-    /* 3. Render Control Panel or active HUDs, then float Modal Dialog Popup on top! */
+    /* 3. Render Control Panel or active HUDs, then float DISP. Help / Modal Dialog on top! */
     if (g_ui_state.visible)
         ui_render_panel(vp_w, vp_h, surf_w, surf_h);
     else if (s5_ui_has_active_huds())
         s5_ui_render_active_huds(vp_w, vp_h);
+
+    const S5UiHelpView *help = s5_ui_get_active_help();
+    if (help)
+        ui_render_help(vp_w, vp_h, surf_h, help);
 
     if (dlg)
         ui_render_dialog(vp_w, vp_h, surf_w, surf_h, dlg);

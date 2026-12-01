@@ -492,17 +492,20 @@ int s5_plugin_init(const S5CoreApi *api) {
                 .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
                 .label = "Rec Limit / Spec Unlock",
                 .get_val = vp_get_enabled, .set_val = vp_set_enabled,
+                .help = "Remove 30-min rec limit\nand unlock Open Gate /\n400M ALL-I in RAM.",
             },
             {
                 .plugin_fourcc = FOURCC_VPAT, .item_id = 2u, .kind = S5_UI_INFO,
                 .flags = S5_UI_FLAG_HIGHLIGHT_ON,
                 .label = "Patch Status",
                 .get_val = vp_get_enabled, .format_val = vp_fmt_status,
+                .help = "Shows verified video\ntable patches active\nin camera RAM.",
             },
             {
                 .plugin_fourcc = FOURCC_VPAT, .item_id = 3u, .kind = S5_UI_ACTION,
                 .label = "Verify & Reapply",
                 .on_action = vp_act_refresh,
+                .help = "Re-check all RAM video\npatch sites and reapply\nif cleared.",
             },
         };
         for (uint32_t i = 0u; i < 3u; ++i)

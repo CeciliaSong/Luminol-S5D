@@ -1577,6 +1577,14 @@ def main() -> None:
             assert_inside_lcd_960x640("default_lut17")
             canvas.save_png(out_png_dir / "lut17_ui.png", crop=(960, 640))
 
+            # Press DISP (0x40) on row 0 ("LUT Enable") -> authentic DISP. Feature Detail popup!
+            def_gate(0x40)
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert canvas.snapshot_vg_state() == vg_def_pre
+            assert_inside_lcd_960x640("s5_disp_help")
+            canvas.save_png(out_png_dir / "s5_disp_help.png", crop=(960, 640))
+            def_gate(0x40)  # Toggle DISP. popup off cleanly
+
             # Press SET on row 0 ("LUT Enable" TOGGLE) -> opens authentic Right-Side Option Drawer!
             def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)

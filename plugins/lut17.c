@@ -3724,6 +3724,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "LUT Enable",
         .ctx = &s_enabled, .get_val = get_i32, .set_val = set_enabled,
+        .help = "Apply a 3D LUT to JPEG\nphotos in real time.\nRAW files stay untouched.",
     };
     static S5UiItemSpec it_mode = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 2u, .kind = S5_UI_INT,
@@ -3731,6 +3732,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         .label = "LUT Slot",
         .int_min = 0, .int_max = 0, .int_step = 1, .int_fast_step = 1,
         .ctx = &s_mode, .get_val = get_i32, .set_val = set_mode, .format_val = format_mode,
+        .help = "Select a .s5l LUT file\nfrom A:\\LUTS or B:\\LUTS\non the SD card.",
     };
     it_mode.int_max = (int16_t)s_catalog_cnt;
     it_mode.int_fast_step = (s_catalog_cnt >= 20u) ? 10 : 1;
@@ -3740,12 +3742,14 @@ int s5_plugin_init(const S5CoreApi *api) {
         .label = "LUT Strength",
         .int_min = 0, .int_max = 100, .int_step = 5, .int_fast_step = 20, .int_unit = "%",
         .ctx = &s_strength, .get_val = get_i32, .set_val = set_strength,
+        .help = "Adjust the blend strength\nof the active 3D LUT\nfrom 0% to 100%.",
     };
     static const S5UiItemSpec it_dith = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 4u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "Bayer Dither",
         .ctx = &s_dither, .get_val = get_i32, .set_val = set_dither,
+        .help = "Apply 4x4 Bayer dithering\nto reduce 8-bit banding\nin skies and shadows.",
     };
     static const S5UiItemSpec it_sty = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 5u, .kind = S5_UI_ENUM,
@@ -3753,12 +3757,14 @@ int s5_plugin_init(const S5CoreApi *api) {
         .label = "Photo Style Scope",
         .enum_labels = STYLE_LABELS, .enum_count = 2u,
         .ctx = &s_all_styles, .get_val = get_i32, .set_val = set_all_styles,
+        .help = "Choose V-Log / Custom\nonly, or apply the LUT\nto all Photo Styles.",
     };
     static const S5UiItemSpec it_lv = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 6u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "Live View Sync",
         .ctx = &s_lv_sync, .get_val = get_i32, .set_val = set_lv_sync,
+        .help = "Preview the active LUT\nin LCD / EVF Live View\nvia ISP View Assist.",
     };
     static const S5UiItemSpec it_stamp = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 10u, .kind = S5_UI_INT,
@@ -3768,6 +3774,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         .int_min = 0, .int_max = 6, .int_step = 1, .int_fast_step = 1,
         .ctx = &s_stamp_fmt, .get_val = get_i32, .set_val = set_stamp_fmt,
         .format_val = format_stamp_fmt,
+        .help = "Imprint a retro amber\ndate stamp onto captured\nJPEG photos.",
     };
     static const S5UiItemSpec it_stsz = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 11u, .kind = S5_UI_ENUM,
@@ -3775,24 +3782,28 @@ int s5_plugin_init(const S5CoreApi *api) {
         .label = "Stamp Size",
         .enum_labels = STAMP_SIZE_LABELS, .enum_count = 3u,
         .ctx = &s_stamp_size, .get_val = get_i32, .set_val = set_stamp_size,
+        .help = "Set the character size\n(Small, Medium, Large)\nfor the date stamp.",
     };
     static const S5UiItemSpec it_smp = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 9u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "Multi-Core SMP",
         .ctx = &s_smp_en, .get_val = get_i32, .set_val = set_smp_en,
+        .help = "Use 3 CPU cores and\nbatched cache tiles for\nfaster 24MP JPEG LUTs.",
     };
     static const S5UiItemSpec it_stat = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 7u, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
         .label = "Status",
         .format_val = format_status,
+        .help = "Shows active JPEG hooks,\nprocessed shot count,\nand SMP core state.",
     };
     static const S5UiItemSpec it_log = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 8u, .kind = S5_UI_ACTION,
         .flags = 0u,
         .label = "Export Diag Log",
         .on_action = on_export_log,
+        .help = "Save LUT timing and\npipeline diagnostics to\nA:\\LUT17.LOG.",
     };
 
     if (api->ui_register_item(l1_lut, &it_en)    < 0) return -10;

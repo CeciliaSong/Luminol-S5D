@@ -224,17 +224,20 @@ int s5_plugin_init(const S5CoreApi *api) {
         .enum_count    = MODE_COUNT,
         .get_val       = get_lang_mode,
         .set_val       = set_lang_mode,
+        .help          = "Switch menu language in\npure RAM (CN/TC/JP/EN)\nwith zero EEPROM writes.",
     };
     static const S5UiItemSpec it_cur = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 2u, .kind = S5_UI_INFO,
         .flags         = S5_UI_FLAG_LIVE, .refresh_ms = 500u,
         .label         = "Active OSD Lang",
         .format_val    = format_active_osd_lang,
+        .help          = "Shows the live language\nID active in the OSD\ntext engine.",
     };
     static const S5UiItemSpec it_apply = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 3u, .kind = S5_UI_ACTION,
         .label         = "Apply Language Now",
         .on_action     = on_apply_now,
+        .help          = "Apply selected language\nimmediately in RAM.\nReverts when SD removed.",
     };
 
     if (api->ui_register_item(l1, &it_mode)  < 0) return -10;

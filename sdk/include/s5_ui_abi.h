@@ -140,6 +140,7 @@ typedef struct S5UiItemSpec {
     void             (*on_action)(void *ctx);
     void             (*format_val)(void *ctx, char *buf, uint32_t max_len);
     int              (*is_visible)(void *ctx);
+    const char        *help;          /* Optional DISP. feature detail text (supports '\n' up to 4 lines) */
 } S5UiItemSpec;
 
 /* Independent viewfinder HUD overlay descriptor passed to api->ui_register_hud() */
@@ -399,6 +400,17 @@ typedef struct {
     int32_t    cur_val;           /* Current live value (INT) */
 } S5UiDrawerView;
 
+/* DISP. feature detail tooltip snapshot (authentic S5D anchored black popover) */
+#define S5_UI_HELP_TITLE_MAX      44u
+#define S5_UI_HELP_BODY_MAX       224u
+typedef struct {
+    uint8_t active;
+    uint8_t anchor_row;           /* Highlighted visible row 0..5 (0xFF = right drawer) */
+    uint8_t pad[2];
+    char    title[S5_UI_HELP_TITLE_MAX];
+    char    body[S5_UI_HELP_BODY_MAX];
+} S5UiHelpView;
+
 /* Renderer data accessors exposed by s5_ui_mgr.c */
 const char *s5_ui_get_page_title(S5UiHandle page);
 uint32_t    s5_ui_get_page_fourcc(S5UiHandle page);
@@ -407,6 +419,8 @@ void        s5_ui_set_theme(uint8_t theme);
 uint32_t    s5_ui_get_rows_per_page(void);
 int         s5_ui_is_drawer_open(void);
 const S5UiDrawerView *s5_ui_get_active_drawer(void);
+const S5UiHelpView   *s5_ui_get_active_help(void);
+int                   s5_ui_current_has_help(void);
 void        s5_ui_format_int_value(S5UiHandle item, int32_t val, char *buf, uint32_t max_len);
 S5UiHandle  s5_ui_get_current_page(void);
 void        s5_ui_get_nav_view(uint32_t *out_cursor, uint32_t *out_scroll_top,

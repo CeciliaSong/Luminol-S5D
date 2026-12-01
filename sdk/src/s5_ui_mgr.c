@@ -114,6 +114,7 @@ static S5UiDialogView s_dialog;
 static void          *s_dialog_ctx = 0;
 static void         (*s_dialog_cb)(void *ctx, int32_t btn_idx) = 0;
 static S5UiDrawerView s_drawer;
+static S5UiHelpView   s_help;
 
 static S5UiHandle     s_mgr_vis_ids[S5_UI_MAX_ITEMS];
 static char           s_plg_dlg_msg[S5_UI_DIALOG_MSG_MAX];
@@ -743,6 +744,7 @@ void s5_ui_open(S5UiHandle page) {
     uint32_t l1_cnt = ui_collect_l1_tabs(l1_ids, S5_UI_MAX_PAGES);
 
     s_drawer.active = 0u;
+    s_help.active   = 0u;
     s_l1_sel = 0u; s_l1_scroll = 0u;
     s_l2_sel = 0u; s_l2_scroll = 0u;
     g_ui_state.nav_depth = 1u;
@@ -805,6 +807,7 @@ void s5_ui_close(int save_cfg) {
     s_dialog_ctx = 0;
     s_dialog_cb = 0;
     s_drawer.active = 0u;
+    s_help.active   = 0u;
     g_ui_state.dialog_open = 0u;
     if (save_cfg && (g_ui_state.cfg_status == S5_UI_CFG_DIRTY || g_kv_state.dirty != 0u))
         (void)s5_ui_cfg_save();
@@ -991,6 +994,7 @@ static void ui_adjust_item(S5UiHandle item, int dir, int is_set) {
 
 void s5_ui_reset_defaults(void) {
     s_drawer.active = 0u;
+    s_help.active   = 0u;
     for (uint32_t i = 0u; i < S5_UI_MAX_ITEMS; ++i) {
         if (!s_items[i].used || !s_items[i].spec.set_val) continue;
         S5UiItemSpec *sp = &s_items[i].spec;
@@ -1002,6 +1006,101 @@ void s5_ui_reset_defaults(void) {
     }
     g_ui_state.cfg_status = S5_UI_CFG_DIRTY;
     s5_ui_toast("Defaults restored", 1200u);
+}
+
+static int ui_str_eq_lit(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (*a != *b) return 0;
+        a++; b++;
+    }
+    return (*a == '\0' && *b == '\0') ? 1 : 0;
+}
+
+static int ui_resolve_current_help(const char **out_title, const char **out_body, uint8_t *out_row) {
+    const char *title = 0;
+    const char *body  = 0;
+    uint8_t row = 0u;
+
+    if (s_drawer.active) {
+        const S5UiItemSpec *sp = s5_ui_get_item_spec(s_drawer.item);
+        row = 0xFFu;
+        if (sp && sp->help && sp->help[0]) {
+            title = sp->label ? sp->label : "Info";
+            body  = sp->help;
+        }
+    } else if (s_focus_zone == S5_UI_FOCUS_L1 || s_focus_zone == S5_UI_FOCUS_L2) {
+        S5UiHandle ids[S5_UI_MAX_PAGES];
+        S5UiHandle pg = S5_UI_INVALID_HANDLE;
+        if (s_focus_zone == S5_UI_FOCUS_L1) {
+            uint32_t cnt = ui_collect_l1_tabs(ids, S5_UI_MAX_PAGES);
+            if (cnt > 0u && s_l1_sel < cnt) {
+                pg = ids[s_l1_sel];
+                row = (s_l1_sel >= s_l1_scroll) ? (uint8_t)(s_l1_sel - s_l1_scroll) : 0u;
+            }
+        } else {
+            uint32_t l1_cnt = ui_collect_l1_tabs(ids, S5_UI_MAX_PAGES);
+            if (l1_cnt > 0u && s_l1_sel < l1_cnt) {
+                S5UiHandle l2_ids[S5_UI_MAX_PAGES];
+                uint32_t l2_cnt = ui_collect_l2_tabs(ids[s_l1_sel], l2_ids, S5_UI_MAX_PAGES);
+                if (l2_cnt > 0u && s_l2_sel < l2_cnt) {
+                    pg = l2_ids[s_l2_sel];
+                    row = (s_l2_sel >= s_l2_scroll) ? (uint8_t)(s_l2_sel - s_l2_scroll) : 0u;
+                }
+            }
+        }
+        if (pg >= 0 && (uint32_t)pg < S5_UI_MAX_PAGES && s_pages[pg].used) {
+            const char *pt = s_pages[pg].title ? s_pages[pg].title : "";
+            title = pt;
+            if (ui_str_eq_lit(pt, "Real-Time LUT")) {
+                body = "Apply .s5l 3D LUTs to\nJPEG photos with Bayer\ndither & Live View sync.";
+            } else if (ui_str_eq_lit(pt, "Date Stamp & Perf")) {
+                body = "Imprint retro date stamps\non JPEG photos and set\n3-Core SMP acceleration.";
+            } else if (ui_str_eq_lit(pt, "Video Unlock")) {
+                body = "Remove 30-min rec limit\nand unlock Open Gate /\n400M ALL-I in RAM.";
+            } else if (ui_str_eq_lit(pt, "Language Unlock")) {
+                body = "Switch menu language in\npure RAM (CN/TC/JP/EN)\nwith zero EEPROM writes.";
+            } else if (ui_str_eq_lit(pt, "Plugin List")) {
+                body = "View .s5p plugins loaded\nfrom A:\\MODS\\LIST.TXT\nand inspect memory info.";
+            } else if (ui_str_eq_lit(pt, "System Setup")) {
+                body = "Change UI style, save or\nreset settings, and check\nactive plugin count.";
+            } else if (ui_str_eq_lit(pt, "Menu Theme")) {
+                body = "Blend a custom RGB565\nwallpaper behind dark\nPanasonic menus.";
+            }
+        }
+    } else {
+        S5UiNavFrame *top = &s_nav[g_ui_state.nav_depth - 1u];
+        S5UiHandle vis_ids[S5_UI_MAX_ITEMS];
+        uint32_t count = s5_ui_collect_visible_items(top->page, vis_ids, S5_UI_MAX_ITEMS);
+        if (count > 0u && top->cursor < count) {
+            const S5UiItemSpec *sp = s5_ui_get_item_spec(vis_ids[top->cursor]);
+            row = (top->cursor >= top->scroll_top) ? (uint8_t)(top->cursor - top->scroll_top) : 0u;
+            if (sp && sp->help && sp->help[0]) {
+                title = sp->label ? sp->label : "Info";
+                body  = sp->help;
+            }
+        }
+    }
+
+    if (out_title) *out_title = title;
+    if (out_body)  *out_body  = body;
+    if (out_row)   *out_row   = row;
+    return (body && body[0]) ? 1 : 0;
+}
+
+static void ui_toggle_disp_help(void) {
+    if (s_help.active) {
+        s_help.active = 0u;
+        return;
+    }
+    const char *title = 0, *body = 0;
+    uint8_t row = 0u;
+    if (!ui_resolve_current_help(&title, &body, &row))
+        return;
+    ui_strcpy_lim(s_help.title, title ? title : "Info", sizeof(s_help.title));
+    ui_strcpy_lim(s_help.body,  body,                   sizeof(s_help.body));
+    s_help.anchor_row = row;
+    s_help.active     = 1u;
 }
 
 int s5_ui_handle_key(uint32_t key) {
@@ -1058,9 +1157,26 @@ int s5_ui_handle_key(uint32_t key) {
 
     g_ui_state.key_events++;
 
+    /* 1a. Active DISP. tooltip matches real S5D (`04_real_disp_2.png`):
+     *     - DISP / SET / LEFT / Q / PLAY closes tooltip cleanly
+     *     - UP / DOWN / DIAL closes tooltip AND immediately moves highlight! */
+    if (s_help.active) {
+        s_help.active = 0u;
+        if (key == S5_UI_KEY_DISP || key == S5_UI_KEY_SET || key == S5_UI_KEY_CENTER ||
+            key == S5_UI_KEY_LEFT || key == S5_UI_KEY_Q_MENU || key == S5_UI_KEY_PLAY) {
+            ui_commit_now(1);
+            return 1;
+        }
+        /* Fall through for UP/DOWN/RIGHT/DIAL so cursor advances immediately */
+    }
+
     /* 1b. Active Right-Side Option Drawer captures keys exclusively until confirmed/cancelled */
     if (s_drawer.active) {
-        ui_handle_drawer_key(key);
+        if (key == S5_UI_KEY_DISP) {
+            ui_toggle_disp_help();
+        } else {
+            ui_handle_drawer_key(key);
+        }
         ui_commit_now(1);
         return 1;
     }
@@ -1095,7 +1211,7 @@ int s5_ui_handle_key(uint32_t key) {
             s5_ui_close(1);
             return 1;
         } else if (key == S5_UI_KEY_DISP) {
-            s5_ui_reset_defaults();
+            ui_toggle_disp_help();
         } else if (key == S5_UI_KEY_Q_MENU || key == S5_UI_KEY_PLAY) {
             s5_ui_close(1);
             return 1;
@@ -1118,7 +1234,7 @@ int s5_ui_handle_key(uint32_t key) {
         } else if (key == S5_UI_KEY_LEFT) {
             s_focus_zone = S5_UI_FOCUS_L1;
         } else if (key == S5_UI_KEY_DISP) {
-            s5_ui_reset_defaults();
+            ui_toggle_disp_help();
         } else if (key == S5_UI_KEY_Q_MENU || key == S5_UI_KEY_PLAY) {
             if (is_subpage_theme) {
                 s_focus_zone = S5_UI_FOCUS_L1;
@@ -1166,7 +1282,7 @@ int s5_ui_handle_key(uint32_t key) {
         if (!use_drawer || !ui_open_drawer(cur_id))
             ui_adjust_item(cur_id, +1, 1);
     } else if (key == S5_UI_KEY_DISP) {
-        s5_ui_reset_defaults();
+        ui_toggle_disp_help();
     } else if (key == S5_UI_KEY_Q_MENU || key == S5_UI_KEY_PLAY) {
         if (g_ui_state.nav_depth > 1u) {
             g_ui_state.nav_depth--;
@@ -1693,6 +1809,7 @@ void s5_ui_finalize_boot(void) {
                 plg_row.get_val       = ui_sys_get_plg_ok;
                 plg_row.format_val    = ui_sys_fmt_plg_status;
                 plg_row.on_action     = ui_sys_on_plg_detail;
+                plg_row.help          = "Press SET to view code,\nBSS memory size, status,\nand base DRAM address.";
                 (void)s5_ui_register_item(l1_plgs, &plg_row);
             }
         }
@@ -1715,6 +1832,7 @@ void s5_ui_finalize_boot(void) {
             .enum_count    = S5_UI_THEME_COUNT,
             .get_val       = ui_sys_get_theme,
             .set_val       = ui_sys_set_theme,
+            .help          = "Select menu style:\nS5 Sub-Page, S5 Main\nMenu, or Minimal.",
         };
         static const S5UiItemSpec sys_save = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
@@ -1722,6 +1840,7 @@ void s5_ui_finalize_boot(void) {
             .kind          = S5_UI_ACTION,
             .label         = "Save Settings",
             .on_action     = ui_sys_on_save_cfg,
+            .help          = "Save all settings now to\ndual-slot A/B storage\non the SD card.",
         };
         static const S5UiItemSpec sys_reset = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
@@ -1729,6 +1848,7 @@ void s5_ui_finalize_boot(void) {
             .kind          = S5_UI_ACTION,
             .label         = "Reset Defaults",
             .on_action     = ui_sys_on_reset_defaults,
+            .help          = "Restore all Luminol and\nplugin settings back to\nfactory defaults.",
         };
         static const S5UiItemSpec sys_cnt = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
@@ -1736,6 +1856,7 @@ void s5_ui_finalize_boot(void) {
             .kind          = S5_UI_INFO,
             .label         = "Active Plugins",
             .format_val    = ui_sys_fmt_global_summary,
+            .help          = "Shows loaded .s5p count\nversus total plugins in\nA:\\MODS\\LIST.TXT.",
         };
         (void)s5_ui_register_item(l1_cfg, &sys_theme);
         (void)s5_ui_register_item(l1_cfg, &sys_save);
@@ -2060,6 +2181,7 @@ static uint32_t ui_hook_egl_terminate(uint32_t dpy) {
         s_dialog_ctx           = 0;
         s_dialog_cb            = 0;
         s_drawer.active        = 0u;
+        s_help.active          = 0u;
     }
     return s_next_egl_terminate ? s_next_egl_terminate(dpy) : 0u;
 }
@@ -2107,6 +2229,7 @@ void s5_ui_init(void) {
     p = (uint8_t *)s_nav;       for (uint32_t i = 0u; i < sizeof(s_nav); ++i) p[i] = 0u;
     p = (uint8_t *)&s_dialog;   for (uint32_t i = 0u; i < sizeof(s_dialog); ++i) p[i] = 0u;
     p = (uint8_t *)&s_drawer;   for (uint32_t i = 0u; i < sizeof(s_drawer); ++i) p[i] = 0u;
+    p = (uint8_t *)&s_help;     for (uint32_t i = 0u; i < sizeof(s_help); ++i)   p[i] = 0u;
 
     s_loading_owner = -1;
     s_last_commit_ms = 0u;
@@ -2169,6 +2292,7 @@ void s5_ui_shutdown(void) {
     s_dialog_ctx = 0;
     s_dialog_cb = 0;
     s_drawer.active = 0u;
+    s_help.active = 0u;
     for (uint32_t h = 0u; h < S5_UI_MAX_HUDS; ++h) s_huds[h].visible = 0u;
 }
 
@@ -2199,6 +2323,14 @@ int s5_ui_is_drawer_open(void) {
 
 const S5UiDrawerView *s5_ui_get_active_drawer(void) {
     return s_drawer.active ? &s_drawer : 0;
+}
+
+const S5UiHelpView *s5_ui_get_active_help(void) {
+    return s_help.active ? &s_help : 0;
+}
+
+int s5_ui_current_has_help(void) {
+    return ui_resolve_current_help(0, 0, 0);
 }
 
 S5UiHandle s5_ui_get_current_page(void) {
