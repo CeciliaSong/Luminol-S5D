@@ -519,11 +519,15 @@ class OpenVGCanvas:
                 ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
                 ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", 0),
                 ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+                ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
+                ("/System/Library/Fonts/Helvetica.ttc", 0),
             ) if ascii_only else (
                 ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
                 ("/tmp/NotoSansSC-VF.ttf", 0),
                 ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
                 ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
+                ("/System/Library/Fonts/PingFang.ttc", 0),
+                ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
             )
             for cand, idx in cands:
                 if os.path.exists(cand):
@@ -560,7 +564,11 @@ class OpenVGCanvas:
         self.state[0x1112] = 0x1801
         self.bound_paints[2] = 0xDEAD0001  # forces caller to rebind its persistent fill paint!
         is_ascii = all(ord(ch) < 128 for ch in text)
-        font = self._get_pil_font(h_px, is_ascii)
+        # Panasonic's real FDL engine (05_postboot1) yields cap_height ≈ 0.675 * desc,
+        # whereas FreeType sans fonts yield cap_height ≈ 0.78..0.80 * size. Scale mock
+        # FreeType pt by 0.85x so fast QEMU renders match real hardware FDL proportions 1:1.
+        mock_px = max(8, int(round(h_px * 0.85)))
+        font = self._get_pil_font(mock_px, is_ascii)
         if w_px != h_px and h_px > 0:
             bbox = font.getbbox(text)
             tw = max(1, int(bbox[2] - min(0, bbox[0]) + 8))

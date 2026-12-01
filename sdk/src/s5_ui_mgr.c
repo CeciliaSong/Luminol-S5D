@@ -1750,7 +1750,7 @@ static void ui_sys_on_save_cfg(void *ctx) {
 
 static void ui_sys_reset_confirm_cb(void *ctx, int32_t btn_idx) {
     (void)ctx;
-    if (btn_idx == 1)
+    if (btn_idx == 0)
         s5_ui_reset_defaults();
 }
 
@@ -1759,9 +1759,9 @@ static void ui_sys_on_reset_defaults(void *ctx) {
     static const S5UiDialogSpec dlg = {
         .title       = "Reset Defaults",
         .message     = "Reset all plugin settings\nto default values?",
-        .btn_left    = "Cancel",
-        .btn_right   = "Yes",
-        .default_btn = 0u,
+        .btn_left    = "Yes",
+        .btn_right   = "No",
+        .default_btn = 1u,
         .on_result   = ui_sys_reset_confirm_cb,
     };
     (void)s5_ui_show_dialog(&dlg);
