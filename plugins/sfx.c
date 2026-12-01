@@ -835,40 +835,40 @@ int s5_plugin_init(const S5CoreApi *api) {
         return -2;
     }
 
-    /* 4. Register Luminol UI tab: "提示音" -> "对焦与全局" / "28槽管理" */
-    S5UiHandle l1 = s_api->ui_add_l1_tab("提示音", FOURCC_SFX);
+    /* 4. Register Luminol UI tab: "Sound FX" -> "Focus & Global" / "28-Slot Manager" */
+    S5UiHandle l1 = s_api->ui_add_l1_tab("Sound FX", FOURCC_SFX);
     if (l1 < 0) return -10;
 
-    S5UiHandle l2_global = s_api->ui_add_l2_tab(l1, "对焦与全局");
+    S5UiHandle l2_global = s_api->ui_add_l2_tab(l1, "Focus & Global");
     if (l2_global < 0) return -11;
 
     static const S5UiItemSpec global_items[5] = {
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "对焦提示音静音",
+            .label = "Mute AF Beep",
             .ctx = &s_mute_focus, .get_val = sfx_get_i32, .set_val = sfx_set_mute_focus,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 2u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "开机加载卡提示音",
+            .label = "Auto-Load SD WAV",
             .ctx = &s_auto_load, .get_val = sfx_get_i32, .set_val = sfx_set_auto_load,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 3u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "动态内存池",
+            .label = "Heap Pool",
             .format_val = sfx_fmt_pool_status,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 4u, .kind = S5_UI_ACTION,
-            .label = "加载全部SD提示音",
+            .label = "Load All SD Sounds",
             .on_action = sfx_act_load_all,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 5u, .kind = S5_UI_ACTION,
-            .label = "恢复全部原厂音",
+            .label = "Restore All Stock",
             .on_action = sfx_act_restore_all,
         },
     };
@@ -877,36 +877,36 @@ int s5_plugin_init(const S5CoreApi *api) {
             return -12;
     }
 
-    S5UiHandle l2_slots = s_api->ui_add_l2_tab(l1, "28槽管理");
+    S5UiHandle l2_slots = s_api->ui_add_l2_tab(l1, "28-Slot Manager");
     if (l2_slots < 0) return -20;
 
     static const S5UiItemSpec slot_items[5] = {
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 10u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "选择提示音槽位",
+            .label = "Select Sound Slot",
             .enum_labels = SLOT_ENUM_LABELS, .enum_count = SFX_SLOT_COUNT,
             .ctx = &s_sel_order, .get_val = sfx_get_i32, .set_val = sfx_set_sel_slot,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 11u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "当前槽位状态",
+            .label = "Slot Status",
             .format_val = sfx_fmt_slot_state,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 12u, .kind = S5_UI_ACTION,
-            .label = "加载当前槽WAV",
+            .label = "Load Slot WAV",
             .on_action = sfx_act_load_cur,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 13u, .kind = S5_UI_ACTION,
-            .label = "试听当前槽位",
+            .label = "Preview Sound",
             .on_action = sfx_act_preview_cur,
         },
         {
             .plugin_fourcc = FOURCC_SFX, .item_id = 14u, .kind = S5_UI_ACTION,
-            .label = "恢复当前槽原厂",
+            .label = "Restore Slot Stock",
             .on_action = sfx_act_restore_cur,
         },
     };

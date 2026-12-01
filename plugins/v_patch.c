@@ -418,14 +418,14 @@ static void vp_set_enabled(void *ctx, int32_t new_val) {
             vp_apply_all();
         if (s_api && s_api->ui_is_open()) {
             if (s_applied_core)
-                s_api->ui_toast("已开启 6K/400M/不限时", 1500u);
+                s_api->ui_toast("6K / 400M / Unlimited ON", 1500u);
             else
-                s_api->ui_toast("锚点不匹配，已中止写入", 1500u);
+                s_api->ui_toast("Anchor mismatch, aborted", 1500u);
         }
     } else {
         vp_restore_all();
         if (s_api && s_api->ui_is_open())
-            s_api->ui_toast("已恢复原厂视频规格", 1500u);
+            s_api->ui_toast("Restored stock video specs", 1500u);
     }
 }
 
@@ -435,18 +435,16 @@ static void vp_fmt_status(void *ctx, char *buf, uint32_t max_len) {
     if (!buf || max_len == 0u) return;
     buf[0] = '\0';
     if (!s_enabled) {
-        log_str(buf, &pos, max_len, "已关闭(原厂)");
+        log_str(buf, &pos, max_len, "OFF (Stock)");
         return;
     }
     if (!s_applied_core) {
-        log_str(buf, &pos, max_len, "锚点异常 ");
+        log_str(buf, &pos, max_len, "Anchor Err ");
         log_u8_dec(buf, &pos, max_len, s_anchors_ok);
         log_str(buf, &pos, max_len, "/13");
         return;
     }
-    log_str(buf, &pos, max_len, "锚点");
-    log_u8_dec(buf, &pos, max_len, s_anchors_ok);
-    log_str(buf, &pos, max_len, "/13 写入");
+    log_str(buf, &pos, max_len, "OK ");
     log_u8_dec(buf, &pos, max_len, s_words_ok);
     log_str(buf, &pos, max_len, "/79");
 }
@@ -454,18 +452,18 @@ static void vp_fmt_status(void *ctx, char *buf, uint32_t max_len) {
 static void vp_act_refresh(void *ctx) {
     (void)ctx;
     if (!s_enabled) {
-        if (s_api) s_api->ui_toast("请先开启视频解锁开关", 1500u);
+        if (s_api) s_api->ui_toast("Enable Video Unlock first", 1500u);
         return;
     }
     vp_apply_all();
     vp_write_boot_log();
     if (s_api) {
         if (!s_applied_core)
-            s_api->ui_toast("锚点校验失败，未写入", 1500u);
+            s_api->ui_toast("Anchor check failed", 1500u);
         else if (s_applied_g4)
-            s_api->ui_toast("刷新成功: 79/79 已生效", 1500u);
+            s_api->ui_toast("Applied: 79/79 active", 1500u);
         else
-            s_api->ui_toast("已生效(请切至NTSC MOV)", 1500u);
+            s_api->ui_toast("Active (Switch to NTSC MOV)", 1500u);
     }
 }
 
@@ -485,25 +483,25 @@ int s5_plugin_init(const S5CoreApi *api) {
     if (s_api->register_deinit)
         (void)s_api->register_deinit(vp_restore_all);
 
-    /* Register compact Luminol L1 tab ("视频解锁") for live ON/OFF toggle & status inspection */
-    S5UiHandle l1 = api->ui_add_l1_tab("视频解锁", FOURCC_VPAT);
+    /* Register compact Luminol L1 tab ("Video Unlock") for live ON/OFF toggle & status inspection */
+    S5UiHandle l1 = api->ui_add_l1_tab("Video Unlock", FOURCC_VPAT);
     if (l1 >= 0) {
         static const S5UiItemSpec items[3] = {
             {
                 .plugin_fourcc = FOURCC_VPAT, .item_id = 1u, .kind = S5_UI_TOGGLE,
                 .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-                .label = "视频规格与时长解锁",
+                .label = "Rec Limit / Spec Unlock",
                 .get_val = vp_get_enabled, .set_val = vp_set_enabled,
             },
             {
                 .plugin_fourcc = FOURCC_VPAT, .item_id = 2u, .kind = S5_UI_INFO,
                 .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-                .label = "当前状态与锚点",
+                .label = "Patch Status",
                 .get_val = vp_get_enabled, .format_val = vp_fmt_status,
             },
             {
                 .plugin_fourcc = FOURCC_VPAT, .item_id = 3u, .kind = S5_UI_ACTION,
-                .label = "重新校验并应用",
+                .label = "Verify & Reapply",
                 .on_action = vp_act_refresh,
             },
         };

@@ -377,7 +377,7 @@ static void test_ui_framework(void) {
     s5_kv_init(0u);
     s5_ui_init();
     assert(g_ui_state.magic == S5_UI_STATE_MAGIC);
-    assert(strcmp(s5_ui_get_page_title(S5_UI_PAGE_ROOT), "插件功能") == 0);
+    assert(strcmp(s5_ui_get_page_title(S5_UI_PAGE_ROOT), "Plugins") == 0);
 
     /* 1. Register items under owner 0 & 1, plus failed owner 9 that MUST roll back cleanly */
     s5_ui_set_loading_owner(9);
@@ -451,16 +451,36 @@ static void test_ui_framework(void) {
     m_vis = 1;
     assert(s5_ui_collect_visible_items(S5_UI_PAGE_ROOT, 0, S5_UI_MAX_ITEMS) == 8u);
 
-    /* 3. Open UI, mutate items, push/pop subpage, scroll past 7-row window */
+    /* 3. Open UI (default S5_SUBPAGE: starts at L1 module list), drill in, test Right-Side Drawer & 6-row scroll! */
     s5_ui_open(S5_UI_PAGE_ROOT);
     assert(s5_ui_is_open() == 1);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* ToggleA: 0 -> 1 */
-    assert(m_toggle == 1 && g_ui_state.cfg_status == S5_UI_CFG_DIRTY);
+    S5UiRailView rv;
+    s5_ui_get_rail_view(&rv);
+    assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 2u);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Enter Slot 0 ("插件功能") -> LIST */
+    s5_ui_get_rail_view(&rv);
+    assert(rv.focus_zone == S5_UI_FOCUS_LIST);
+
+    /* ToggleA via Right-Side Option Drawer: SET opens drawer (sel=1 "关闭"), UP -> sel=0 ("开启"), SET confirms! */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->kind == S5_UI_DRAWER_TOGGLE &&
+           s5_ui_get_active_drawer()->sel == 1u);
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);
+    assert(s5_ui_get_active_drawer()->sel == 0u);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_is_drawer_open() == 0 && m_toggle == 1 && g_ui_state.cfg_status == S5_UI_CFG_DIRTY);
+
+    /* EnumA via Right-Side Drawer cancel (LEFT) then quick DIAL_R */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
-    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* Pure hierarchy key: MUST NOT mutate EnumA! */
-    assert(m_enum == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* In S5_SUBPAGE, RIGHT opens drawer without mutating! */
+    assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->kind == S5_UI_DRAWER_ENUM && m_enum == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* preview idx 1 in drawer */
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* cancel -> m_enum MUST remain 0! */
+    assert(s5_ui_is_drawer_open() == 0 && m_enum == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1); /* Dial CW adjusts EnumA: 0 -> 1 */
     assert(m_enum == 1);
+
+    /* SubA subpage push/pop + INT drawer (live adjust + cancel restore + confirm) */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* RIGHT enters SubA subpage! */
     assert(g_ui_state.nav_depth == 2u && s5_ui_get_current_page() == sub_pg);
@@ -468,19 +488,26 @@ static void test_ui_framework(void) {
     assert(g_ui_state.nav_depth == 1u && s5_ui_get_current_page() == S5_UI_PAGE_ROOT);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Push SubA again via SET */
     assert(g_ui_state.nav_depth == 2u && s5_ui_get_current_page() == sub_pg);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* IntSub fast_step: 20 -> 40 */
-    assert(m_int == 40);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Open IntSub right drawer (orig=20) */
+    assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->kind == S5_UI_DRAWER_INT);
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* live step 20 -> 25 */
+    assert(m_int == 25);
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* cancel restores orig=20! */
+    assert(s5_ui_is_drawer_open() == 0 && m_int == 20);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* open again, RIGHT fast_step 20 -> 40, SET confirms */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1 && m_int == 40);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1 && s5_ui_is_drawer_open() == 0 && m_int == 40);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* ActSub */
     assert(m_act == 1);
     assert(s5_ui_handle_key(S5_UI_KEY_Q_MENU) == 1); /* Pop back to Root */
     assert(g_ui_state.nav_depth == 1u && s5_ui_get_current_page() == S5_UI_PAGE_ROOT);
 
-    /* Scroll down to item 7 (index 7 -> scroll_top MUST advance to 1 with 7 rows/page!) */
+    /* Scroll down to item 7 (index 7 -> scroll_top MUST advance to 2 with 6 rows/page in S5_SUBPAGE!) */
     for (int k = 0; k < 5; ++k) assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     uint32_t cur = 0u, stop = 0u, dep = 0u;
     s5_ui_get_nav_view(&cur, &stop, 0, &dep);
-    assert(cur == 7u && stop == 1u && dep == 1u);
+    assert(cur == 7u && stop == 2u && dep == 1u);
 
     /* 3b. Modal Dialog Popup (2-button confirm + key isolation + cancel) */
     m_dlg_res = -99;
@@ -501,16 +528,15 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_Q_MENU) == 1); /* cancel -> -1 */
     assert(s5_ui_is_dialog_open() == 0 && m_dlg_res == -1);
 
-    /* 3c. Left Vertical Rails: LIST -> LEFT (L1) -> DOWN ("全局设置") -> RIGHT (L2 "插件列表") -> RIGHT (LIST) -> SET (Detail Dialog) */
-    S5UiRailView rv;
+    /* 3c. Hierarchy & Theme Switching: LIST -> LEFT (L1) -> DOWN ("全局设置") -> RIGHT (L2) -> RIGHT (LIST) -> SET (Detail Dialog) */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("插件功能", no L2) */
     s5_ui_get_rail_view(&rv);
     assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 2u && rv.has_l2 == 0u);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "全局设置" (has L2!) */
     s5_ui_get_rail_view(&rv);
     assert(rv.l1_sel == 1u && rv.has_l2 == 1u && rv.l2_count == 2u);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "全局设置") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "插件列表") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "System Setup") == 0);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "Plugin List") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> L2 */
     s5_ui_get_rail_view(&rv);
     assert(rv.focus_zone == S5_UI_FOCUS_L2);
@@ -522,8 +548,21 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* dismiss detail dialog */
     assert(s5_ui_is_dialog_open() == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L2 */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "配置管理" (3 items) */
-    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 3u);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "配置管理" (4 items incl. persisted UI theme) */
+    assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 4u);
+    assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
+    assert(s5_ui_get_page_fourcc(rv.active_l1) == 0x53595335u); /* "5SYS" */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> LIST (cursor=0: "界面主题") */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Open Theme right drawer */
+    assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->count == S5_UI_THEME_COUNT);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* select S5_MAIN (1) */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* confirm -> S5_MAIN */
+    assert(s5_ui_is_drawer_open() == 0 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);/* Step theme -> Luminol Minimal (2) */
+    assert(s5_ui_get_theme() == S5_UI_THEME_MINIMAL);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);/* Wrap back -> S5_SUBPAGE (0) */
+    assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L2 */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* L2 -> L1 */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "插件功能" */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (cursor=0, LiveCounter index 3 is visible!) */
@@ -549,13 +588,20 @@ static void test_ui_framework(void) {
     assert(g_ui_state.live_diff_redraws == 1u && g_ui_state.total_commits == c_before + 1u);
 
     /* 5. Unified KV Config Save, Reset, Cold Reload, & Corrupt Slot Rejection */
-    assert(s5_ui_cfg_save() == 3); /* ToggleA, EnumA, IntSub */
+    s5_ui_set_theme(S5_UI_THEME_S5_MAIN);
+    assert(s5_ui_cfg_save() == 4); /* ToggleA, EnumA, IntSub, UI Theme */
     int slot_a = vsd_find("A:\\S5_UD_A.BIN");
     assert(g_ui_state.cfg_status == S5_UI_CFG_SAVED && slot_a >= 0 && v_files[slot_a].len > 36u);
     m_toggle = 0; m_enum = 0; m_int = 0;
+    s5_ui_set_theme(S5_UI_THEME_S5_SUBPAGE);
     s5_kv_init(0u);
-    assert(s5_ui_cfg_load() == 3);
-    assert(m_toggle == 1 && m_enum == 1 && m_int == 40 && g_ui_state.cfg_status == S5_UI_CFG_LOADED);
+    assert(s5_ui_cfg_load() == 4);
+    assert(m_toggle == 1 && m_enum == 1 && m_int == 40 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN &&
+           g_ui_state.cfg_status == S5_UI_CFG_LOADED);
+
+    /* Reset defaults MUST restore S5_UI_THEME_S5_SUBPAGE */
+    s5_ui_reset_defaults();
+    assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
 
     /* 1-bit tamper in the ONLY valid slot -> MUST reject cleanly and load 0 records! */
     v_files[slot_a].data[20] ^= 0x01u;

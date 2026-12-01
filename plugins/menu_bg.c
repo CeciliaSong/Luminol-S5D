@@ -592,21 +592,21 @@ int s5_plugin_init(const S5CoreApi *api) {
 
     ensure_pb1_hooks();
 
-    S5UiHandle l1 = api->ui_add_l1_tab("菜单美化", FOURCC_MNBG);
+    S5UiHandle l1 = api->ui_add_l1_tab("Menu Theme", FOURCC_MNBG);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[4] = {
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "官方菜单壁纸",
+            .label = "Menu Wallpaper",
             .enum_labels = BG_MODE_LABELS, .enum_count = BG_MODE_COUNT,
             .ctx = &s_bg_mode, .get_val = bg_get_i32, .set_val = bg_set_mode,
         },
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "壁纸不透明度",
+            .label = "Opacity",
             .enum_labels = BG_OPACITY_LABELS, .enum_count = BG_OPACITY_COUNT,
             .ctx = &s_opacity_idx, .get_val = bg_get_i32, .set_val = bg_set_opacity,
         },
@@ -614,12 +614,12 @@ int s5_plugin_init(const S5CoreApi *api) {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "壁纸内存/耗时",
+            .label = "Memory / Time",
             .format_val = bg_fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 6u, .kind = S5_UI_ACTION,
-            .label = "重新加载当前壁纸",
+            .label = "Reload Wallpaper",
             .on_action = bg_act_reload,
         },
     };

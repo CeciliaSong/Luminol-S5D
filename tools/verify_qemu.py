@@ -510,14 +510,21 @@ class OpenVGCanvas:
         dst[..., 3:4] = np.clip(a + dst[..., 3:4] * (1.0 - a), 0.0, 1.0)
         self.subimg_draws += 1
 
-    def _get_pil_font(self, size_px: int):
-        if size_px not in self._pil_fonts:
+    def _get_pil_font(self, size_px: int, ascii_only: bool = False):
+        key = (size_px, ascii_only)
+        if key not in self._pil_fonts:
             loaded = None
-            for cand, idx in (
+            cands = (
+                ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
+                ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", 0),
+                ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+            ) if ascii_only else (
                 ("/tmp/NotoSansSC-VF.ttf", 0),
                 ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
+                ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
                 ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
-            ):
+            )
+            for cand, idx in cands:
                 if os.path.exists(cand):
                     try:
                         loaded = ImageFont.truetype(cand, size=max(8, size_px), index=idx)
@@ -529,8 +536,8 @@ class OpenVGCanvas:
                         break
                     except Exception:
                         pass
-            self._pil_fonts[size_px] = loaded if loaded is not None else ImageFont.load_default()
-        return self._pil_fonts[size_px]
+            self._pil_fonts[key] = loaded if loaded is not None else ImageFont.load_default()
+        return self._pil_fonts[key]
 
     def draw_fdl_path(self, handle: int, rgba_u32: int):
         assert self.state[0x1130] == 0, "VG_MASKING (0x1130) was NOT disabled before FDL text draw!"
@@ -553,7 +560,8 @@ class OpenVGCanvas:
         self.bound_paints[2] = 0xDEAD0001  # forces caller to rebind its persistent fill paint!
         img_a = Image.new("L", (self.w, self.h), 0)
         dr = ImageDraw.Draw(img_a)
-        dr.text((x, y_top), text, fill=255, font=self._get_pil_font(size_px))
+        is_ascii = all(ord(ch) < 128 for ch in text)
+        dr.text((x, y_top), text, fill=255, font=self._get_pil_font(size_px, is_ascii))
         mask = np.asarray(img_a, dtype=np.float32) / 255.0
         if np.any(mask > 0.0):
             rgba = np.array([r, g, b, a], dtype=np.float32)
@@ -1525,15 +1533,15 @@ def main() -> None:
             _, healed_ptr = run_thumb(g, 0x073636F2, 0x0A002FF0, {RET_TRAP}, h, r0=0x084A, lr=RET_TRAP)
             assert read_utf16(healed_ptr) == "Luminol"
 
-            # 10.2: Open Luminol -> render default L1 "LUT" (L1-only wide layout) inside 960x640!
+            # 10.2: Open Luminol -> default S5_SUBPAGE root ("Luminol" Power Save Mode list) inside 960x640!
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             ust = read_ui_state(g, ui_state_addr)
             assert ust["visible"] == 1 and ust["open_count"] == 1 and c["orig_online_manual"] == 0
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert len(canvas.paints) == 2 and len(canvas.images) == 0 and len(canvas.fdl_paths) == 0 and canvas.fdl_draws > 0
-            assert_inside_lcd_960x640("default_lut17")
-            canvas.save_png(out_png_dir / "lut17_ui.png", crop=(960, 640))
+            assert_inside_lcd_960x640("default_root")
+            canvas.save_png(out_png_dir / "s5_subpage_root.png", crop=(960, 640))
 
             def def_gate(b0: int):
                 pkt = bytearray(0x58); struct.pack_into("<I", pkt, 4, b0)
@@ -1543,17 +1551,36 @@ def main() -> None:
 
             # Phantom SET guard check + release tick
             def_gate(0x10); def_gate(0x00)
-            # L1 tabs: ["LUT", "视频解锁", "全局设置"] -> render v_patch UI tab first!
-            def_gate(0x01); def_gate(0x08); def_gate(0x02)
+            # Drill into row 0 ("LUT") -> render LUT sub-page!
+            def_gate(0x10)
             paints_f1, imgs_f1 = len(canvas.paints), len(canvas.images)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert len(canvas.paints) == paints_f1 and len(canvas.images) == imgs_f1 and len(canvas.fdl_paths) == 0, "GPU handle leak!"
+            assert_inside_lcd_960x640("default_lut17")
+            canvas.save_png(out_png_dir / "lut17_ui.png", crop=(960, 640))
+
+            # Press SET on row 0 ("启用直出LUT" TOGGLE) -> opens authentic Right-Side Option Drawer!
+            def_gate(0x10)
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert canvas.snapshot_vg_state() == vg_def_pre
+            assert_inside_lcd_960x640("lut17_drawer")
+            canvas.save_png(out_png_dir / "lut17_drawer.png", crop=(960, 640))
+            # Cancel toggle drawer (LEFT), move DOWN x2 to row 2 ("LUT强度" INT), open INT drawer & capture!
+            def_gate(0x01); def_gate(0x08); def_gate(0x08); def_gate(0x10)
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert canvas.snapshot_vg_state() == vg_def_pre
+            assert_inside_lcd_960x640("lut17_int_drawer")
+            canvas.save_png(out_png_dir / "lut17_int_drawer.png", crop=(960, 640))
+            # Cancel INT drawer (LEFT), pop back to Root (LEFT), move to row 1 ("视频解锁"), enter!
+            def_gate(0x01); def_gate(0x01); def_gate(0x08); def_gate(0x10)
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("default_vpatch")
             canvas.save_png(out_png_dir / "vpatch_ui.png", crop=(960, 640))
 
-            # Navigate L1 -> "全局设置" -> L2 "插件列表" -> SET on row 0 (lut17.s5p) opens Plugin Detail Modal Dialog!
-            def_gate(0x01); def_gate(0x08); def_gate(0x02); def_gate(0x02)
+            # Pop to Root (LEFT) -> DOWN ("全局设置") -> SET (L2: 插件列表/配置管理) -> SET (插件列表) -> SET (lut17.s5p detail dialog)!
+            def_gate(0x01); def_gate(0x08); def_gate(0x10); def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("default_global")
@@ -1562,19 +1589,20 @@ def main() -> None:
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 1
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
+            canvas.save_png(out_png_dir / "s5_modal_dialog.png", crop=(960, 640))
             def_gate(0x10)
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 0
             assert c["orig_phys_disp"] == 0, f"Physical keys leaked to stock! leaked={c['orig_phys_disp']}"
 
-            # Close menu -> flushes S5_UI.LOG
-            def_gate(0x2000)
+            # Pop back: 插件列表 -> 全局设置 (LEFT) -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
+            def_gate(0x01); def_gate(0x01); def_gate(0x2000)
             assert "A:\\S5_UI.LOG" in sd_default and b"=== S5_UI_DIAG ===" in sd_default["A:\\S5_UI.LOG"]
             assert b"qw=1024 qh_ok=1 qh=768 used=960x640" in sd_default["A:\\S5_UI.LOG"]
             assert b"vp=960x640" in sd_default["A:\\S5_UI.LOG"]
 
         print(
             "[PASS] QEMU Test 10 (Default Shipped [lut17.s5p, v_patch.s5p] + 05_postboot1 Rename/Self-Heal + "
-            "960x640 LCD Scanout + Modal Dialog + OpenVG Invariance): 20_osdover=0B diff, 0 GPU leaks!"
+            "960x640 LCD Scanout + Right Drawer + Modal Dialog + OpenVG Invariance): 20_osdover=0B diff, 0 GPU leaks!"
         )
 
         # Test 11: Unified Key-Value User Data Service (lut17.s5p + v_patch.s5p) + A/B Power-Loss Recovery + Strategy A Prune!
@@ -1591,7 +1619,7 @@ def main() -> None:
                 g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
                 run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
 
-        # 11A: Fresh Boot #1 -> toggle lut17 row 0 -> close (Slot A, gen=1), then re-open & toggle -> Slot B (gen=2)
+        # 11A: Fresh Boot #1 -> enter LUT -> open toggle drawer -> UP (开启) -> SET -> LEFT -> Q -> Slot A (gen=1), then toggle back -> Slot B (gen=2)
         with QemuBox(args.qemu, "3G", QEMU_LOADS, td_path / "t11a") as qb:
             g, h, _, _ = init_box(qb, sd_11)
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
@@ -1599,16 +1627,16 @@ def main() -> None:
             led11 = read_ledger(g, ledger_addr)
             assert led11["loaded_count"] == 2
 
-            # Open UI, release guard, toggle lut17 row 0 (启用直出LUT), Q -> flush Slot A (gen=1)
+            # Open UI, release guard, enter LUT (SET), open toggle drawer (SET), UP -> 开启, SET confirm, LEFT -> Root, Q -> flush Slot A (gen=1)
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
-            press_phys(g, h, (0x00, 0x10, 0x2000))
+            press_phys(g, h, (0x00, 0x10, 0x10, 0x04, 0x10, 0x01, 0x2000))
             kv11_a = read_kv_state(g, kv_state_addr)
             assert kv11_a["magic"] == 0x5453564B and kv11_a["generation"] == 1 and kv11_a["active_slot"] == 1
             assert "A:\\S5_UD_A.BIN" in sd_11 and b"lut17" in sd_11["A:\\S5_UD_A.BIN"]
 
-            # Re-open UI, toggle again, Q -> flush Slot B (gen=2)
+            # Re-open UI, enter LUT (SET), open toggle drawer (SET), DOWN -> 关闭, SET confirm, LEFT -> Root, Q -> flush Slot B (gen=2)
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
-            press_phys(g, h, (0x00, 0x10, 0x2000))
+            press_phys(g, h, (0x00, 0x10, 0x10, 0x08, 0x10, 0x01, 0x2000))
             kv11_b = read_kv_state(g, kv_state_addr)
             assert kv11_b["generation"] == 2 and kv11_b["active_slot"] == 2 and "A:\\S5_UD_B.BIN" in sd_11
 
@@ -1779,8 +1807,8 @@ def main() -> None:
             canvas.save_png(hw_1024_png)
 
             # 13C: Run neontst.s5p 15/15 NEON hardware suite using native enable_normal_mmu CPACR/FPEXC + dly_tsk!
-            # lut17 is L1-only: clear open_guard -> LEFT(LIST->L1) -> DOWN("LUT" -> "NEON测试") -> RIGHT(L1->LIST) -> SET!
-            press_phys(g, h, (0x00, 0x01, 0x08, 0x02, 0x10))
+            # Default S5_SUBPAGE starts at L1 root ("LUT"): clear open_guard -> DOWN ("NEON测试") -> SET (enter) -> SET (run all)!
+            press_phys(g, h, (0x00, 0x08, 0x10, 0x10))
             neon_log = sd_13_hw.get("A:\\NEON.LOG", b"").decode("utf-8", errors="replace")
             assert "PASS=15/15 FAIL=0" in neon_log, f"13C NEON failed in authentic QEMU:\n{neon_log}"
             assert c["dly_tsk"] >= 16 and c["dly_ms"] >= 170, f"13C dly_tsk not exercised: {c}"

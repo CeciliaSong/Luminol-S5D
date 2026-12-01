@@ -71,10 +71,19 @@
 /* Official Panasonic V2.90 FDL Vector Font Engine (05_postboot1) */
 #define S5_FDL_CTX_PTR_VA      0x0B14BF4Cu
 #define S5_FDL_ENTRY_VA        0x072A09B6u
-#define S5_FDL_SIZE_MAIN       26u  /* Style 0: Header / list labels & values */
-#define S5_FDL_SIZE_SUB        20u  /* Style 1: Sub-captions / toast / hints */
+#define S5_FDL_SIZE_MAIN       26u  /* Minimal theme Style 0: Header / list labels & values */
+#define S5_FDL_SIZE_SUB        20u  /* Minimal theme Style 1: Sub-captions / toast / hints */
+#define S5_FDL_SIZE_S5_MAIN    40u  /* S5-Native Style 0: Matches 05_postboot1 default desc=[40,40] (33px cap height) */
+#define S5_FDL_SIZE_S5_HDR     32u  /* S5-Native Style 2: Top category header above L-frame in Main Menu */
+#define S5_FDL_SIZE_S5_TITLE   40u  /* S5-Native Style 3: Power Save Mode blue sub-page title (desc=[40,40]) */
+#define S5_FDL_SIZE_S5_SUB     24u  /* S5-Native Style 1: Page counter / toast / secondary hints */
 
-/* Design Tokens (IEEE-754 float32 bit patterns — ZERO FPU/VFP!) */
+#define S5_UI_STYLE_MAIN       0u
+#define S5_UI_STYLE_SUB        1u
+#define S5_UI_STYLE_S5_HDR     2u
+#define S5_UI_STYLE_S5_TITLE   3u
+
+/* Design Tokens — Luminol Minimal Theme (IEEE-754 float32 bit patterns — ZERO FPU/VFP!) */
 static const uint32_t C_BLACK[4]        = { F32_0_0,     F32_0_0,     F32_0_0,     F32_1_0 };
 static const uint32_t C_DIALOG_SCRIM[4] = { F32_0_0,     F32_0_0,     F32_0_0,     0x3F3851ECu }; /* 72% black scrim */
 static const uint32_t C_DIALOG_BG[4]    = { 0x3D9E9E9Fu, 0x3DAEB0B1u, 0x3DC8C8C9u, F32_1_0 };     /* #14161A card */
@@ -90,6 +99,30 @@ static const uint32_t C_THUMB[4]        = { 0x3EF0F0F1u, 0x3EF4F4F5u, 0x3F000000
 static const uint32_t C_KEYCAP_BG[4]    = { 0x3E088889u, 0x3E0E0E0Fu, 0x3E161617u, F32_1_0 };
 static const uint32_t C_KEYCAP_BD[4]    = { 0x3EC0C0C1u, 0x3EC8C8C9u, 0x3ED4D4D5u, F32_1_0 };
 static const uint32_t C_TOAST_BG[4]     = { 0x3DF0F0F1u, 0x3E000000u, 0x3E141415u, 0x3F733333u };
+
+/* Design Tokens — Authentic Panasonic LUMIX S5D V2.90 Palette (pixel-measured from real firmware FB) */
+static const uint32_t C_S5_BG[4]          = { F32_0_0,     F32_0_0,     F32_0_0,     F32_1_0 };     /* #000000 */
+static const uint32_t C_S5_ZEBRA[4]       = { 0x3D888889u, 0x3D888889u, 0x3D888889u, F32_1_0 };     /* #111111 */
+static const uint32_t C_S5_AMBER[4]       = { 0x3F800000u, 0x3F33B3B4u, 0x3DB0B0B1u, F32_1_0 };     /* #FFB316 */
+static const uint32_t C_S5_RED[4]         = { 0x3F800000u, 0x3E20A0A1u, 0x00000000u, F32_1_0 };     /* #FF2800 */
+static const uint32_t C_S5_RED_DARK[4]    = { 0x3F0C8C8Du, 0x3DB0B0B1u, 0x00000000u, F32_1_0 };     /* #8C1600 */
+static const uint32_t C_S5_BLUE[4]        = { 0x00000000u, 0x3EDCDCDDu, 0x3F800000u, F32_1_0 };     /* #006EFF */
+static const uint32_t C_S5_BLUE_DARK[4]   = { 0x00000000u, 0x3E48C8C9u, 0x3F169697u, F32_1_0 };     /* #003296 */
+static const uint32_t C_S5_PURPLE[4]      = { 0x3F20A0A1u, 0x00000000u, 0x3F800000u, F32_1_0 };     /* #A000FF */
+static const uint32_t C_S5_PURPLE_DARK[4] = { 0x3EA0A0A1u, 0x00000000u, 0x3F008081u, F32_1_0 };     /* #500080 */
+static const uint32_t C_S5_GREEN[4]       = { 0x00000000u, 0x3F34B4B5u, 0x00000000u, F32_1_0 };     /* #00B400 */
+static const uint32_t C_S5_GREEN_DARK[4]  = { 0x00000000u, 0x3EB4B4B5u, 0x00000000u, F32_1_0 };     /* #005A00 */
+static const uint32_t C_S5_ICON_MUTED[4]  = { 0x3EC8C8C9u, 0x3EC8C8C9u, 0x3EC8C8C9u, F32_1_0 };     /* #646464 */
+static const uint32_t C_S5_FRAME[4]       = { 0x3E70F0F1u, 0x3E70F0F1u, 0x3E70F0F1u, F32_1_0 };     /* #3C3C3C */
+static const uint32_t C_S5_SCROLL_TRK[4]  = { 0x3E109091u, 0x3E109091u, 0x3E109091u, F32_1_0 };     /* #242424 */
+static const uint32_t C_S5_SCROLL_THM[4]  = { 0x3F0C8C8Du, 0x3F0C8C8Du, 0x3F0C8C8Du, F32_1_0 };     /* #8C8C8C */
+static const uint32_t C_S5_SCRIM_80[4]    = { 0x00000000u, 0x00000000u, 0x00000000u, 0x3F4CCCCDu }; /* 80% black scrim */
+static const uint32_t C_S5_DRAWER_DIV[4]  = { 0x3E48C8C9u, 0x3E48C8C9u, 0x3E48C8C9u, F32_1_0 };     /* #323232 */
+static const uint32_t C_S5_WHITE_FG[4]    = { 0x3F5CDCDDu, 0x3F5CDCDDu, 0x3F5CDCDDu, F32_1_0 };     /* #DCDCDC */
+static const uint32_t C_S5_DLG_PANEL[4]   = { 0x3DD0D0D1u, 0x3DD0D0D1u, 0x3DD0D0D1u, 0x3F6BEBECu }; /* #1A1A1A 92% */
+static const uint32_t C_S5_DLG_BTN_BG[4]  = { 0x3E20A0A1u, 0x3E20A0A1u, 0x3E20A0A1u, F32_1_0 };     /* #282828 */
+static const uint32_t C_S5_DLG_BTN_BD[4]  = { 0x3EDCDCDDu, 0x3EDCDCDDu, 0x3EDCDCDDu, F32_1_0 };     /* #6E6E6E */
+static const uint32_t C_S5_TOAST_BG[4]    = { 0x3D909091u, 0x3D909091u, 0x3D909091u, 0x3F6CECEDu }; /* #121212 */
 
 static volatile uint32_t s_render_busy = 0u;
 static int32_t           s_cur_surf_h = 640;
@@ -278,6 +311,8 @@ static void ui_draw_chevron(int32_t surf_h, int32_t cx, int32_t cy_top, const ui
     s5_fw_vg_draw_path_dmp(0u, VG_PATH_DATATYPE_S_16, F32_1_0, F32_0_0, 3, segs, coords, VG_STROKE_PATH);
 }
 
+#include "s5_ui_icons.h"
+
 /* ========================= NATIVE OFFICIAL FDL VECTOR FONT ENGINE ========================= */
 
 static uint32_t ui_next_utf8(const uint8_t **pp) {
@@ -295,16 +330,47 @@ static uint32_t ui_next_utf8(const uint8_t **pp) {
     return cp;
 }
 
+static int ui_is_s5_theme(void) {
+    return (s5_ui_get_theme() != S5_UI_THEME_MINIMAL);
+}
+
 static uint32_t ui_color_rgba(uint32_t color_id) {
+    if (ui_is_s5_theme()) {
+        if (color_id == S5_UI_COL_DARK)
+            return 0x010101FFu; /* #010101 crisp black on amber bar */
+        if (color_id == S5_UI_COL_MUTED)
+            return 0x8A8A8AFFu; /* #8A8A8A neutral S5 muted gray */
+        if (color_id == S5_UI_COL_AMBER)
+            return 0xFFB316FFu; /* #FFB316 authentic S5 amber text */
+        if (color_id == S5_UI_COL_DISABLED)
+            return 0x484848FFu; /* #484848 authentic S5 disabled gray */
+        if (color_id == S5_UI_COL_ACCENT_BLUE)
+            return 0x468CFFFFu; /* #468CFF authentic S5 Setup sub-page title blue */
+        if (color_id == S5_UI_COL_ACCENT_RED)
+            return 0xFF3C28FFu; /* #FF3C28 authentic S5 Photo/Video sub-page title red */
+        return 0xDCDCDCFFu;     /* #DCDCDC authentic S5 neutral white */
+    }
     if (color_id == S5_UI_COL_DARK)
         return 0x14161AFFu; /* #14161A */
-    if (color_id == S5_UI_COL_MUTED)
+    if (color_id == S5_UI_COL_MUTED || color_id == S5_UI_COL_DISABLED)
         return 0xA2A8B2FFu; /* #A2A8B2 */
+    if (color_id == S5_UI_COL_AMBER)
+        return 0xF0AD14FFu; /* #F0AD14 */
+    if (color_id == S5_UI_COL_ACCENT_BLUE)
+        return 0x468CFFFFu;
+    if (color_id == S5_UI_COL_ACCENT_RED)
+        return 0xFF3C28FFu;
     return 0xF4F6F9FFu;     /* #F4F6F9 */
 }
 
 static uint8_t ui_style_px(uint32_t style) {
-    return (style == 1u) ? S5_FDL_SIZE_SUB : S5_FDL_SIZE_MAIN;
+    if (ui_is_s5_theme()) {
+        if (style == S5_UI_STYLE_SUB)      return S5_FDL_SIZE_S5_SUB;
+        if (style == S5_UI_STYLE_S5_HDR)   return S5_FDL_SIZE_S5_HDR;
+        if (style == S5_UI_STYLE_S5_TITLE) return S5_FDL_SIZE_S5_TITLE;
+        return S5_FDL_SIZE_S5_MAIN;
+    }
+    return (style == S5_UI_STYLE_SUB) ? S5_FDL_SIZE_SUB : S5_FDL_SIZE_MAIN;
 }
 
 static int ui_fdl_ready(void) {
@@ -463,34 +529,115 @@ static void ui_fmt_page_counter(char *dst, uint32_t max_len, uint32_t cur_p, uin
     dst[p] = '\0';
 }
 
+static void ui_str_append(char *dst, uint32_t max_len, const char *src) {
+    if (!dst || !src || max_len == 0u) return;
+    uint32_t i = 0u;
+    while (i + 1u < max_len && dst[i]) i++;
+    while (i + 1u < max_len && *src) dst[i++] = *src++;
+    dst[i] = '\0';
+}
+
+static void ui_draw_text_centered(int32_t surf_h, uint32_t color_id, uint32_t style,
+                                  int32_t x, int32_t y_top, int32_t w, const char *s) {
+    if (!s || !s[0] || w <= 0) return;
+    int32_t tw = s5_ui_gfx_measure_text((uint8_t)style, s);
+    if (tw <= w) {
+        ui_draw_text_col(surf_h, color_id, style, x + (w - tw) / 2, y_top, s);
+    } else {
+        ui_draw_text_fit(surf_h, color_id, style, x, y_top, w, 0, s);
+    }
+}
+
+static void ui_fmt_i32_local(char *dst, uint32_t cap, int32_t val) {
+    if (!dst || cap < 2u) return;
+    char tmp[14];
+    uint32_t k = 0u, pos = 0u, u;
+    if (val < 0) {
+        dst[pos++] = '-';
+        u = (uint32_t)(-(val + 1)) + 1u;
+    } else {
+        u = (uint32_t)val;
+    }
+    if (u == 0u) {
+        tmp[k++] = '0';
+    } else {
+        while (u > 0u && k < 12u) {
+            tmp[k++] = (char)('0' + (u % 10u));
+            u /= 10u;
+        }
+    }
+    while (k > 0u && pos + 1u < cap)
+        dst[pos++] = tmp[--k];
+    dst[pos] = '\0';
+}
+
+/* Authentic Panasonic S5D 4-color category mapping (measured from real S5D__V29.bin FB) */
+static void ui_s5_cat_colors(uint32_t fcc, const uint32_t **out_bright, const uint32_t **out_dark) {
+    if (fcc == S5_ICO_FOURCC_LUT17 || fcc == S5_ICO_FOURCC_VPAT) {
+        *out_bright = C_S5_RED;
+        *out_dark   = C_S5_RED_DARK;
+    } else if (fcc == S5_ICO_FOURCC_MNBG) {
+        *out_bright = C_S5_PURPLE;
+        *out_dark   = C_S5_PURPLE_DARK;
+    } else if (fcc == S5_ICO_FOURCC_LEYE || fcc == S5_ICO_FOURCC_NEON) {
+        *out_bright = C_S5_GREEN;
+        *out_dark   = C_S5_GREEN_DARK;
+    } else {
+        /* Setup / Custom / SFX / System -> Panasonic Blue #006EFF / #003296 */
+        *out_bright = C_S5_BLUE;
+        *out_dark   = C_S5_BLUE_DARK;
+    }
+}
+
 /* ========================= MODAL DIALOG / POPUP RENDERER ========================= */
 
-static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t surf_h,
-                             const S5UiDialogView *dlg) {
+static __attribute__((noinline)) void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t surf_h,
+                                                       const S5UiDialogView *dlg) {
+    (void)surf_w;
     if (!dlg || !dlg->active) return;
 
-    /* 1. Dimmed full-screen scrim so popup stands out cleanly over menu or viewfinder */
-    ui_fill_solid_rect(surf_h, 0, 0, surf_w, surf_h, C_DIALOG_SCRIM);
+    int s5_theme = ui_is_s5_theme();
+    const uint32_t *col_bg  = s5_theme ? C_S5_DLG_PANEL  : C_DIALOG_BG;
+    const uint32_t *col_bd  = s5_theme ? C_S5_WHITE_FG   : C_HIGHLIGHT;
+    const uint32_t *col_acc = s5_theme ? C_S5_AMBER      : C_HIGHLIGHT;
+    const uint32_t *col_bbg = s5_theme ? C_S5_DLG_BTN_BG : C_KEYCAP_BG;
+    const uint32_t *col_bbd = s5_theme ? C_S5_DLG_BTN_BD : C_KEYCAP_BD;
+    int32_t card_r          = s5_theme ? 0 : 10;
+    int32_t btn_r           = s5_theme ? 0 : 6;
+    uint32_t title_style    = s5_theme ? S5_UI_STYLE_S5_HDR : S5_UI_STYLE_MAIN;
+    uint32_t body_style     = s5_theme ? S5_UI_STYLE_S5_HDR : S5_UI_STYLE_MAIN;
 
-    /* 2. Centered floating dark card with solid Lumix amber border (centered inside visible viewport!) */
+    /* 1. Dimmed viewport scrim */
+    ui_fill_solid_rect(surf_h, 0, 0, vp_w, vp_h, s5_theme ? C_S5_SCRIM_80 : C_DIALOG_SCRIM);
+
+    /* 2. Centered floating box (authentic S5: semi-transparent dark charcoal + crisp 2px #DCDCDC border, rx=0) */
     int32_t dw = (vp_w >= 680) ? 640 : (vp_w - 48);
-    int32_t dh = 286;
+    int32_t dh = s5_theme ? 300 : 286;
     int32_t dx = (vp_w - dw) / 2;
     int32_t dy = (vp_h - dh) / 2;
 
-    ui_set_solid(g_ui_state.paint_fill, C_DIALOG_BG);
-    ui_set_solid(g_ui_state.paint_stroke, C_HIGHLIGHT);
+    ui_set_solid(g_ui_state.paint_fill, col_bg);
+    ui_set_solid(g_ui_state.paint_stroke, col_bd);
     s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_2_0);
-    ui_draw_rrect(surf_h, dx, dy, dw, dh, 10, VG_FILL_PATH | VG_STROKE_PATH);
+    if (card_r == 0) {
+        ui_draw_rect(surf_h, dx, dy, dw, dh, VG_FILL_PATH | VG_STROKE_PATH);
+    } else {
+        ui_draw_rrect(surf_h, dx, dy, dw, dh, card_r, VG_FILL_PATH | VG_STROKE_PATH);
+    }
 
-    /* 3. Dialog Header & Hairline */
-    ui_fill_solid_rect(surf_h, dx + 22, dy + 18, 5, 28, C_HIGHLIGHT);
-    ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, 0u, dx + 36, dy + 16, dw - 56, 0, dlg->title);
-    ui_fill_solid_rect(surf_h, dx + 18, dy + 62, dw - 36, 1, C_DIVIDER_HI);
+    /* 3. Dialog Header */
+    if (s5_theme) {
+        ui_draw_text_centered(surf_h, S5_UI_COL_WHITE, title_style, dx + 24, dy + 22, dw - 48, dlg->title);
+        ui_fill_solid_rect(surf_h, dx + 24, dy + 62, dw - 48, 2, C_S5_DRAWER_DIV);
+    } else {
+        ui_fill_solid_rect(surf_h, dx + 22, dy + 18, 5, 28, col_acc);
+        ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, title_style, dx + 38, dy + 16, dw - 58, 0, dlg->title);
+        ui_fill_solid_rect(surf_h, dx + 18, dy + 62, dw - 36, 1, C_DIVIDER_HI);
+    }
 
     /* 4. Multi-line Message Body (up to 3 lines split on '\n', overflow-safe) */
     const char *p = dlg->message;
-    int32_t line_y = dy + 78;
+    int32_t line_y = dy + 82;
     for (int line = 0; line < 3 && p && *p; ++line) {
         char lbuf[96];
         uint32_t n = 0u;
@@ -500,13 +647,17 @@ static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t
         }
         lbuf[n] = '\0';
         if (*p == '\n') p++;
-        ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, 0u, dx + 26, line_y, dw - 52, 0, lbuf);
-        line_y += 38;
+        if (s5_theme) {
+            ui_draw_text_centered(surf_h, S5_UI_COL_WHITE, body_style, dx + 26, line_y, dw - 52, lbuf);
+        } else {
+            ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, body_style, dx + 26, line_y, dw - 52, 0, lbuf);
+        }
+        line_y += s5_theme ? 40 : 38;
     }
 
-    /* 5. Action Buttons (1 centered or 2 side-by-side) */
-    int32_t by = dy + dh - 68;
-    int32_t bh = 48;
+    /* 5. Action Buttons (sharp rectangular rx=0 in S5 themes, solid #FFB316 focused + pure black text) */
+    int32_t by = dy + dh - 70;
+    int32_t bh = 50;
     int32_t bw = 200;
     uint32_t cnt = (dlg->btn_count == 2u) ? 2u : 1u;
 
@@ -522,28 +673,617 @@ static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t
 
         int focused = (b == dlg->focus_btn);
         if (focused) {
-            ui_set_solid(g_ui_state.paint_fill, C_HIGHLIGHT);
-            ui_draw_rrect(surf_h, bx, by, bw, bh, 6, VG_FILL_PATH);
+            ui_set_solid(g_ui_state.paint_fill, col_acc);
+            if (btn_r == 0) ui_draw_rect(surf_h, bx, by, bw, bh, VG_FILL_PATH);
+            else            ui_draw_rrect(surf_h, bx, by, bw, bh, btn_r, VG_FILL_PATH);
         } else {
-            ui_set_solid(g_ui_state.paint_fill, C_KEYCAP_BG);
-            ui_set_solid(g_ui_state.paint_stroke, C_KEYCAP_BD);
-            s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_1_5);
-            ui_draw_rrect(surf_h, bx, by, bw, bh, 6, VG_FILL_PATH | VG_STROKE_PATH);
+            ui_set_solid(g_ui_state.paint_fill, col_bbg);
+            ui_set_solid(g_ui_state.paint_stroke, col_bbd);
+            s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_2_0);
+            if (btn_r == 0) ui_draw_rect(surf_h, bx, by, bw, bh, VG_FILL_PATH | VG_STROKE_PATH);
+            else            ui_draw_rrect(surf_h, bx, by, bw, bh, btn_r, VG_FILL_PATH | VG_STROKE_PATH);
         }
 
-        int32_t tw = s5_ui_gfx_measure_text(0u, dlg->btn_labels[b]);
-        int32_t btn_pad = 10;
-        if (tw <= bw - 2 * btn_pad) {
-            ui_draw_text_col(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, 0u,
-                             bx + (bw - tw) / 2, by + 7, dlg->btn_labels[b]);
-        } else {
-            ui_draw_text_fit(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, 0u,
-                             bx + btn_pad, by + 7, bw - 2 * btn_pad, 0, dlg->btn_labels[b]);
-        }
+        int32_t text_y = by + (s5_theme ? 9 : 7);
+        ui_draw_text_centered(surf_h, focused ? S5_UI_COL_DARK : S5_UI_COL_WHITE, title_style,
+                              bx + 10, text_y, bw - 20, dlg->btn_labels[b]);
     }
 }
 
-/* ========================= MAIN CONTROL PANEL RENDERER (PURE BLACK + LEFT L1/L2 RAILS, NO FOOTER) ========================= */
+/* ========================= AUTHENTIC S5 RIGHT-SIDE OPTION DRAWER =========================
+ * Pixel-calibrated to real S5D__V29.bin `15_sleep_mode_sub.png`:
+ *   - Left 80% black scrim @ x=0..612 dims parent screen to exact 20% brightness
+ *   - Crisp 5px #323232 vertical divider @ x=613..617
+ *   - Pure #010101 right drawer @ x=618..959 with centered zebra rows @ x=629..949 (y0=88, rh=77)
+ *   - Bottom-left return icon redrawn crisp #DCDCDC on top of scrim in sub-page mode!
+ */
+static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_h, int32_t surf_h,
+                                                       const S5UiDrawerView *drw, int show_return_btn) {
+    if (!drw || !drw->active) return;
+    const S5UiItemSpec *sp = s5_ui_get_item_spec(drw->item);
+    if (!sp) return;
+
+    int32_t div_x = vp_w - 347; /* 613 on 960px LCD */
+    if (div_x < vp_w / 2) div_x = vp_w / 2;
+
+    /* 1. Left 80% black scrim + 5px #323232 divider + #010101 right drawer backdrop */
+    ui_fill_solid_rect(surf_h, 0, 0, div_x, vp_h, C_S5_SCRIM_80);
+    ui_fill_solid_rect(surf_h, div_x, 0, 5, vp_h, C_S5_DRAWER_DIV);
+    ui_fill_solid_rect(surf_h, div_x + 5, 0, vp_w - (div_x + 5), vp_h, C_S5_BG);
+
+    int32_t rx = div_x + 16; /* 629 on 960px LCD */
+    int has_scroll = ((drw->kind == S5_UI_DRAWER_ENUM) && drw->count > S5_UI_SUBPAGE_ROWS);
+    int32_t rw = vp_w - rx - (has_scroll ? 16 : 11); /* 320 on 960px LCD */
+    int32_t ry0 = 88;
+    int32_t rh  = 77;
+    if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
+        rh = (vp_h - ry0 - 80) / (int32_t)S5_UI_SUBPAGE_ROWS;
+        if (rh < 52) rh = 52;
+    }
+
+    /* 2. Even rows (0,2,4) = #111111 zebra, odd rows (1,3,5) = #010101 (matches 15_sleep_mode_sub.png) */
+    for (uint32_t r = 0u; r < S5_UI_SUBPAGE_ROWS; ++r) {
+        if ((r & 1u) == 0u)
+            ui_fill_solid_rect(surf_h, rx, ry0 + (int32_t)r * rh, rw, rh, C_S5_ZEBRA);
+    }
+
+    if (drw->kind == S5_UI_DRAWER_TOGGLE || drw->kind == S5_UI_DRAWER_ENUM) {
+        static const char *const k_tog_opt[2] = { "ON", "OFF" };
+        uint32_t vis = (drw->count > drw->scroll) ? (uint32_t)(drw->count - drw->scroll) : 0u;
+        if (vis > S5_UI_SUBPAGE_ROWS) vis = S5_UI_SUBPAGE_ROWS;
+
+        for (uint32_t r = 0u; r < vis; ++r) {
+            uint32_t idx = (uint32_t)drw->scroll + r;
+            int sel = (idx == drw->sel);
+            int32_t ry = ry0 + (int32_t)r * rh;
+            if (sel)
+                ui_fill_solid_rect(surf_h, rx, ry, rw, rh, C_S5_AMBER);
+
+            const char *opt = "";
+            if (drw->kind == S5_UI_DRAWER_TOGGLE) {
+                opt = (idx < 2u) ? k_tog_opt[idx] : "";
+            } else if (sp->enum_labels && idx < sp->enum_count && sp->enum_labels[idx]) {
+                opt = sp->enum_labels[idx];
+            }
+
+            int32_t ty = ry + (rh - (int32_t)S5_FDL_SIZE_S5_MAIN) / 2 - 1;
+            ui_draw_text_centered(surf_h, sel ? S5_UI_COL_DARK : S5_UI_COL_WHITE,
+                                  S5_UI_STYLE_MAIN, rx + 10, ty, rw - 20, opt);
+        }
+
+        if (has_scroll && drw->count > 1u) {
+            int32_t trk_h = (int32_t)S5_UI_SUBPAGE_ROWS * rh;
+            ui_fill_solid_rect(surf_h, vp_w - 10, ry0, 5, trk_h, C_S5_SCROLL_TRK);
+            int32_t thumb_h = (trk_h * (int32_t)S5_UI_SUBPAGE_ROWS) / (int32_t)drw->count;
+            if (thumb_h < 40) thumb_h = 40;
+            int32_t thumb_y = ry0 + ((trk_h - thumb_h) * (int32_t)drw->sel) / (int32_t)(drw->count - 1u);
+            ui_fill_solid_rect(surf_h, vp_w - 10, thumb_y, 5, thumb_h, C_S5_SCROLL_THM);
+        }
+    } else if (drw->kind == S5_UI_DRAWER_INT) {
+        int32_t cx = rx + rw / 2;
+        int32_t y_up  = ry0 + rh + rh / 2;
+        int32_t y_box = ry0 + 2 * rh;
+        int32_t y_dn  = ry0 + 3 * rh + rh / 2;
+        int32_t y_rng = ry0 + 4 * rh + (rh - (int32_t)S5_FDL_SIZE_S5_SUB) / 2;
+
+        ui_draw_rail_arrow(surf_h, cx, y_up, 0, (drw->cur_val < sp->int_max) ? C_S5_WHITE_FG : C_S5_ICON_MUTED);
+        ui_fill_solid_rect(surf_h, rx, y_box, rw, rh, C_S5_AMBER);
+
+        char vbuf[S5_UI_VAL_TEXT_MAX];
+        s5_ui_format_int_value(drw->item, drw->cur_val, vbuf, sizeof(vbuf));
+        int32_t ty = y_box + (rh - (int32_t)S5_FDL_SIZE_S5_MAIN) / 2 - 1;
+        ui_draw_text_centered(surf_h, S5_UI_COL_DARK, S5_UI_STYLE_MAIN, rx + 10, ty, rw - 20, vbuf);
+
+        ui_draw_rail_arrow(surf_h, cx, y_dn, 1, (drw->cur_val > sp->int_min) ? C_S5_WHITE_FG : C_S5_ICON_MUTED);
+
+        char rbuf[32], nbuf[14];
+        rbuf[0] = '\0';
+        ui_fmt_i32_local(nbuf, sizeof(nbuf), (int32_t)sp->int_min);
+        ui_str_append(rbuf, sizeof(rbuf), nbuf);
+        ui_str_append(rbuf, sizeof(rbuf), " .. ");
+        ui_fmt_i32_local(nbuf, sizeof(nbuf), (int32_t)sp->int_max);
+        ui_str_append(rbuf, sizeof(rbuf), nbuf);
+        ui_draw_text_centered(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_SUB, rx + 8, y_rng, rw - 16, rbuf);
+    }
+
+    /* 3. Redraw crisp bottom-left return icon ON TOP of the 80% scrim (exact match to 15_sleep_mode_sub.png!) */
+    if (show_return_btn) {
+        ui_draw_s5_return_icon(surf_h, vp_h, C_S5_WHITE_FG);
+    }
+}
+
+/* ========================= AUTHENTIC S5 POWER SAVE MODE SUB-PAGE RENDERER (THEME 0) =========================
+ * Pixel-calibrated to real DC-S5D FW V2.90 `14_power_save_mode.png` & `15_sleep_mode_sub.png`:
+ *   - Pure #010101 black backdrop, ZERO L1/L2 sidebar, ZERO top divider bar, ZERO '>' chevrons
+ *   - Top-left title @ (27, 29) in Setup Panasonic Blue #468CFF
+ *   - Full-width 6-row zebra list @ x=10..949, y0=88, rh=77 (even=#111111, odd=#010101)
+ *   - Focused row: full-width solid #FFB316 amber bar + crisp #010101 black text
+ *   - Value centered in right column @ x=629..949 (cx=789, aligned with right-side option drawer!)
+ *   - Minimal bottom-left U-turn return icon @ x=11..95, y=vp_h-74..vp_h-4
+ */
+static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t surf_h,
+                                                                 uint32_t cursor, uint32_t scroll_top,
+                                                                 S5UiHandle cur_page, uint32_t depth, uint32_t total_items) {
+    /* 1. Pure Black Backdrop (#010101) via hardware vgClear() */
+    s5_fw_vg_setfv(VG_CLEAR_COLOR, 4, C_S5_BG);
+    s5_fw_vg_clear(0, 0, surf_w, surf_h);
+
+    uint8_t zone = s_render_rail.focus_zone;
+    uint32_t total_rows = 0u;
+    uint32_t active_row = 0u;
+    uint32_t row_scroll = 0u;
+    const char *title = "Luminol";
+
+    if (zone == S5_UI_FOCUS_L1) {
+        title      = "Luminol";
+        total_rows = (uint32_t)s_render_rail.l1_count;
+        active_row = (uint32_t)s_render_rail.l1_sel;
+        row_scroll = (uint32_t)s_render_rail.l1_scroll;
+    } else if (zone == S5_UI_FOCUS_L2 && s_render_rail.has_l2) {
+        title      = s5_ui_get_page_title(s_render_rail.active_l1);
+        total_rows = (uint32_t)s_render_rail.l2_count;
+        active_row = (uint32_t)s_render_rail.l2_sel;
+        row_scroll = (uint32_t)s_render_rail.l2_scroll;
+    } else {
+        zone = S5_UI_FOCUS_LIST;
+        if (depth > 1u) {
+            title = s5_ui_get_page_title(cur_page);
+        } else if (s_render_rail.has_l2) {
+            title = s5_ui_get_page_title(s_render_rail.active_l2);
+        } else {
+            title = s5_ui_get_page_title(s_render_rail.active_l1);
+        }
+        total_rows = total_items;
+        active_row = cursor;
+        row_scroll = scroll_top;
+    }
+    if (!title || !title[0]) title = "Luminol";
+
+    /* 2. Top-left Setup Blue Title (#468CFF) — zero top divider bar! */
+    uint32_t total_pages = (total_rows == 0u) ? 1u : ((total_rows + S5_UI_SUBPAGE_ROWS - 1u) / S5_UI_SUBPAGE_ROWS);
+    uint32_t cur_p = (active_row / S5_UI_SUBPAGE_ROWS) + 1u;
+    if (cur_p > total_pages) cur_p = total_pages;
+
+    int32_t title_max_w = vp_w - 54;
+    if (total_pages > 1u) {
+        char ptxt[12];
+        ui_fmt_page_counter(ptxt, sizeof(ptxt), cur_p, total_pages);
+        int32_t pw = s5_ui_gfx_measure_text(S5_UI_STYLE_SUB, ptxt);
+        ui_draw_text_col(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_SUB, vp_w - 24 - pw, 35, ptxt);
+        title_max_w = (vp_w - 24 - pw - 16) - 27;
+    }
+    ui_draw_text_fit(surf_h, S5_UI_COL_ACCENT_BLUE, S5_UI_STYLE_S5_TITLE, 27, 25, title_max_w, 0, title);
+
+    /* 3. Full-Width 6-Row Zebra List (x=10..949, y0=88, rh=77) */
+    int has_scroll = (total_rows > S5_UI_SUBPAGE_ROWS);
+    int32_t rx  = 10;
+    int32_t rw  = vp_w - (has_scroll ? 28 : 20);
+    int32_t ry0 = 88;
+    int32_t rh  = 77;
+    if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
+        rh = (vp_h - ry0 - 80) / (int32_t)S5_UI_SUBPAGE_ROWS;
+        if (rh < 52) rh = 52;
+    }
+
+    /* Even rows (0,2,4) = #111111, odd rows (1,3,5) = #010101 (exact Power Save Mode rhythm) */
+    for (uint32_t r = 0u; r < S5_UI_SUBPAGE_ROWS; ++r) {
+        if ((r & 1u) == 0u)
+            ui_fill_solid_rect(surf_h, rx, ry0 + (int32_t)r * rh, rw, rh, C_S5_ZEBRA);
+    }
+
+    uint32_t rows_to_draw = (total_rows > row_scroll) ? (total_rows - row_scroll) : 0u;
+    if (rows_to_draw > S5_UI_SUBPAGE_ROWS) rows_to_draw = S5_UI_SUBPAGE_ROWS;
+
+    g_ui_diag.rx = rx;
+    g_ui_diag.rw = rw;
+    g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
+
+    if (rows_to_draw == 0u) {
+        const char *empty_msg = "No items";
+        ui_draw_text_centered(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_MAIN, rx, vp_h / 2 - 20, rw, empty_msg);
+    }
+
+    /* Right value column aligned identically with the right-side option drawer (x=vp_w-331..vp_w-11) */
+    int32_t val_col_x = vp_w - 331; /* 629 on 960px LCD */
+    int32_t val_col_w = (rx + rw) - val_col_x;
+    if (val_col_w < 180) {
+        val_col_w = 180;
+        val_col_x = (rx + rw) - val_col_w;
+    }
+    int32_t lbl_x = rx + 40; /* 50 on 960px LCD */
+
+    for (uint32_t r = 0u; r < rows_to_draw; ++r) {
+        uint32_t idx = row_scroll + r;
+        int32_t ry = ry0 + (int32_t)r * rh;
+        int sel = (idx == active_row);
+        int disabled = 0;
+        const char *lbl = "";
+        char vbuf[S5_UI_VAL_TEXT_MAX];
+        vbuf[0] = '\0';
+
+        if (zone == S5_UI_FOCUS_L1) {
+            S5UiHandle l1_id = s_render_rail.l1_ids[idx];
+            lbl = s5_ui_get_page_title(l1_id);
+            /* Show leading toggle status on root row when module has direct toggle item */
+            S5UiHandle first_item = S5_UI_INVALID_HANDLE;
+            if (s5_ui_collect_visible_items(l1_id, &first_item, 1u) == 1u) {
+                const S5UiItemSpec *fsp = s5_ui_get_item_spec(first_item);
+                if (fsp && fsp->kind == S5_UI_TOGGLE) {
+                    int is_act = 0;
+                    s5_ui_format_item_value(first_item, vbuf, sizeof(vbuf), &is_act);
+                }
+            }
+        } else if (zone == S5_UI_FOCUS_L2) {
+            lbl = s5_ui_get_page_title(s_render_rail.l2_ids[idx]);
+        } else {
+            S5UiHandle item_id = s_render_vis_ids[idx];
+            const S5UiItemSpec *sp = s5_ui_get_item_spec(item_id);
+            if (!sp) continue;
+            lbl = sp->label;
+            disabled = ((sp->flags & S5_UI_FLAG_DISABLED) != 0u);
+            if (sp->kind != S5_UI_SUBPAGE && sp->kind != S5_UI_ACTION) {
+                int is_act = 0;
+                s5_ui_format_item_value(item_id, vbuf, sizeof(vbuf), &is_act);
+            } else if (sp->kind == S5_UI_ACTION && sp->format_val) {
+                int is_act = 0;
+                s5_ui_format_item_value(item_id, vbuf, sizeof(vbuf), &is_act);
+            }
+        }
+
+        if (sel) {
+            ui_fill_solid_rect(surf_h, rx, ry, rw, rh, C_S5_AMBER);
+        }
+
+        uint32_t tcol = sel ? S5_UI_COL_DARK : (disabled ? S5_UI_COL_DISABLED : S5_UI_COL_WHITE);
+        int32_t text_y = ry + (rh - (int32_t)S5_FDL_SIZE_S5_MAIN) / 2 - 1;
+
+        if (vbuf[0] == '\0') {
+            int32_t full_w = (rx + rw - 24) - lbl_x;
+            ui_draw_text_fit(surf_h, tcol, S5_UI_STYLE_MAIN, lbl_x, text_y, full_w, 0, lbl);
+            if (r < S5_UI_DIAG_MAX_ROWS) {
+                g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, lbl);
+                g_ui_diag.rows[r].vw = 0;
+                g_ui_diag.rows[r].lbl_w = full_w;
+                g_ui_diag.rows[r].val_w = 0;
+                g_ui_diag.rows[r].val_rx = rx + rw - 24;
+            }
+        } else {
+            int32_t lbl_max_w = (val_col_x - 16) - lbl_x;
+            if (lbl_max_w < 120) lbl_max_w = 120;
+            ui_draw_text_fit(surf_h, tcol, S5_UI_STYLE_MAIN, lbl_x, text_y, lbl_max_w, 0, lbl);
+            ui_draw_text_centered(surf_h, tcol, S5_UI_STYLE_MAIN, val_col_x + 8, text_y, val_col_w - 16, vbuf);
+            if (r < S5_UI_DIAG_MAX_ROWS) {
+                g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, lbl);
+                g_ui_diag.rows[r].vw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, vbuf);
+                g_ui_diag.rows[r].lbl_w = lbl_max_w;
+                g_ui_diag.rows[r].val_w = val_col_w - 16;
+                g_ui_diag.rows[r].val_rx = val_col_x + val_col_w - 8;
+            }
+        }
+    }
+
+    /* 4. Right Scrollbar (only when >6 rows) */
+    if (has_scroll && total_rows > 1u) {
+        int32_t trk_h = (int32_t)S5_UI_SUBPAGE_ROWS * rh;
+        ui_fill_solid_rect(surf_h, vp_w - 12, ry0, 6, trk_h, C_S5_SCROLL_TRK);
+        int32_t inner_h = trk_h - 4;
+        int32_t thumb_h = (inner_h * (int32_t)S5_UI_SUBPAGE_ROWS) / (int32_t)total_rows;
+        if (thumb_h < 44) thumb_h = 44;
+        int32_t thumb_y = ry0 + 2 + ((inner_h - thumb_h) * (int32_t)active_row) / (int32_t)(total_rows - 1u);
+        ui_fill_solid_rect(surf_h, vp_w - 12, thumb_y, 6, thumb_h, C_S5_SCROLL_THM);
+    }
+
+    /* 5. Authentic Bottom-Left U-Turn Return Icon (zero text clutter!) */
+    ui_draw_s5_return_icon(surf_h, vp_h, C_S5_WHITE_FG);
+
+    /* 6. Optional Floating Toast Banner */
+    const char *toast = s5_ui_get_active_toast();
+    if (toast) {
+        int32_t tw = s5_ui_gfx_measure_text(S5_UI_STYLE_SUB, toast) + 36;
+        if (tw > vp_w - 220) tw = vp_w - 220;
+        int32_t tx = (vp_w - tw) / 2;
+        if (tx < 112) tx = 112;
+        int32_t ty = vp_h - 56;
+        ui_set_solid(g_ui_state.paint_fill, C_S5_TOAST_BG);
+        ui_set_solid(g_ui_state.paint_stroke, C_S5_WHITE_FG);
+        s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_2_0);
+        ui_draw_rect(surf_h, tx, ty, tw, 40, VG_FILL_PATH | VG_STROKE_PATH);
+        ui_draw_text_centered(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_SUB, tx + 10, ty + 8, tw - 20, toast);
+    }
+
+    /* 7. Right-Side Option Drawer overlay (if open) */
+    const S5UiDrawerView *drw = s5_ui_get_active_drawer();
+    if (drw) {
+        ui_render_drawer(vp_w, vp_h, surf_h, drw, 1);
+    }
+}
+
+/* ========================= AUTHENTIC S5 3-ZONE COLOR-CODED MAIN MENU (THEME 1) =========================
+ * Pixel-calibrated to real DC-S5D V2.90 captures (`07_l1_photo.png` .. `20_setup_list_focus.png`):
+ *   - 4-color L1 categories (Photo/Video Red, Custom/Setup Blue, MyMenu Purple, Playback Green)
+ *   - Focus=L1  : L1 cutout=#FFB316, active L2=#FFB316 bare, L-frame=#3C3C3C, title=#DCDCDC
+ *   - Focus=L2  : L1 cutout=dark cat, active L2=solid #FFB316 square + black inverted icon, L-frame=#FFB316, title=#FFB316
+ *   - Focus=LIST: L1 cutout=dark cat, active L2=bright cat, L-frame=dark cat, title=#DCDCDC, ZERO '>' chevrons!
+ */
+static __attribute__((noinline)) void ui_render_panel_s5_main(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t surf_h,
+                                                              uint32_t cursor, uint32_t scroll_top,
+                                                              S5UiHandle cur_page, uint32_t depth, uint32_t total_items) {
+    /* 1. Authentic S5 Pure Black Backdrop (#010101) via hardware vgClear() */
+    s5_fw_vg_setfv(VG_CLEAR_COLOR, 4, C_S5_BG);
+    s5_fw_vg_clear(0, 0, surf_w, surf_h);
+
+    uint32_t active_l1_fcc = s5_ui_get_page_fourcc(s_render_rail.active_l1);
+    const uint32_t *cat_bright = C_S5_BLUE;
+    const uint32_t *cat_dark   = C_S5_BLUE_DARK;
+    ui_s5_cat_colors(active_l1_fcc, &cat_bright, &cat_dark);
+
+    uint8_t fz = s_render_rail.focus_zone;
+    const uint32_t *rail_line_col = (fz == S5_UI_FOCUS_L1) ? C_S5_AMBER : cat_dark;
+    const uint32_t *lframe_col    = (fz == S5_UI_FOCUS_L2) ? C_S5_AMBER
+                                  : (fz == S5_UI_FOCUS_LIST) ? cat_dark : C_S5_FRAME;
+
+    /* Pagination counters */
+    uint32_t total_pages = (total_items == 0u) ? 1u : ((total_items + S5_UI_ROWS_PER_PAGE - 1u) / S5_UI_ROWS_PER_PAGE);
+    uint32_t cur_p = (cursor / S5_UI_ROWS_PER_PAGE) + 1u;
+    if (cur_p > total_pages) cur_p = total_pages;
+
+    /* 2. L1 Primary Vertical Icon Rail (x=0..119) with continuous 6px folder-tab cutout */
+    uint32_t l1_vis = (s_render_rail.l1_count > s_render_rail.l1_scroll)
+        ? (uint32_t)(s_render_rail.l1_count - s_render_rail.l1_scroll) : 0u;
+    if (l1_vis > S5_UI_RAIL_ROWS_MAX) l1_vis = S5_UI_RAIL_ROWS_MAX;
+
+    int32_t l1_step = (l1_vis <= 6u) ? 88 : 78;
+    int32_t l1_y0   = (l1_vis <= 6u) ? 82 : 74;
+    if (l1_y0 + (int32_t)l1_vis * l1_step > vp_h - 8 && l1_vis > 0u) {
+        l1_step = (vp_h - 80) / (int32_t)l1_vis;
+        if (l1_step < 64) l1_step = 64;
+        l1_y0 = 72;
+    }
+
+    int32_t active_r = -1;
+    if (s_render_rail.l1_sel >= s_render_rail.l1_scroll &&
+        (uint32_t)(s_render_rail.l1_sel - s_render_rail.l1_scroll) < l1_vis) {
+        active_r = (int32_t)(s_render_rail.l1_sel - s_render_rail.l1_scroll);
+    }
+
+    if (active_r >= 0) {
+        int32_t cut_y0 = l1_y0 + active_r * l1_step;
+        int32_t cut_y1 = cut_y0 + l1_step;
+        ui_fill_solid_rect(surf_h, 114, 0, 6, cut_y0 + 6, rail_line_col);
+        ui_fill_solid_rect(surf_h, 10, cut_y0, 110, 6, rail_line_col);
+        ui_fill_solid_rect(surf_h, 10, cut_y0, 6, l1_step, rail_line_col);
+        ui_fill_solid_rect(surf_h, 10, cut_y1 - 6, 110, 6, rail_line_col);
+        if (cut_y1 - 6 < vp_h) {
+            ui_fill_solid_rect(surf_h, 114, cut_y1 - 6, 6, vp_h - (cut_y1 - 6), rail_line_col);
+        }
+    } else {
+        ui_fill_solid_rect(surf_h, 114, 0, 6, vp_h, rail_line_col);
+    }
+
+    for (uint32_t r = 0u; r < l1_vis; ++r) {
+        uint32_t idx = (uint32_t)s_render_rail.l1_scroll + r;
+        int is_act = (idx == s_render_rail.l1_sel);
+        int32_t cy = l1_y0 + (int32_t)r * l1_step + (l1_step / 2);
+        uint32_t fcc = s5_ui_get_page_fourcc(s_render_rail.l1_ids[idx]);
+        const uint32_t *tb = C_S5_BLUE, *td = C_S5_BLUE_DARK;
+        ui_s5_cat_colors(fcc, &tb, &td);
+        const uint32_t *ico_col = is_act ? tb : C_S5_ICON_MUTED;
+        ui_draw_l1_icon(surf_h, fcc, 65, cy, ico_col, C_S5_BG);
+    }
+    if (s_render_rail.l1_scroll > 0u)
+        ui_draw_rail_arrow(surf_h, 65, 40, 0, C_S5_AMBER);
+    if ((uint32_t)s_render_rail.l1_scroll + l1_vis < (uint32_t)s_render_rail.l1_count)
+        ui_draw_rail_arrow(surf_h, 65, vp_h - 14, 1, C_S5_AMBER);
+
+    /* 3. L2 Secondary Narrow Icon Column (x=120..217, center x=169) */
+    int32_t l2_y0 = 74;
+    int32_t l2_step = 78;
+    if (s_render_rail.has_l2) {
+        uint32_t l2_vis = (s_render_rail.l2_count > s_render_rail.l2_scroll)
+            ? (uint32_t)(s_render_rail.l2_count - s_render_rail.l2_scroll) : 0u;
+        if (l2_vis > S5_UI_RAIL_ROWS_MAX) l2_vis = S5_UI_RAIL_ROWS_MAX;
+        for (uint32_t r = 0u; r < l2_vis; ++r) {
+            uint32_t idx = (uint32_t)s_render_rail.l2_scroll + r;
+            int is_act = (idx == s_render_rail.l2_sel);
+            int is_foc = (is_act && fz == S5_UI_FOCUS_L2);
+            int32_t cy = l2_y0 + (int32_t)r * l2_step + (l2_step / 2);
+            if (is_foc) {
+                /* Authentic real S5D L2 focus: solid #FFB316 square + pure black inverted icon! */
+                ui_fill_solid_rect(surf_h, 130, cy - 32, 78, 64, C_S5_AMBER);
+                ui_draw_l2_icon(surf_h, active_l1_fcc, idx, 169, cy, C_S5_BG, C_S5_AMBER);
+            } else {
+                const uint32_t *l2_col = !is_act ? C_S5_ICON_MUTED
+                                       : (fz == S5_UI_FOCUS_LIST) ? cat_bright : C_S5_AMBER;
+                ui_draw_l2_icon(surf_h, active_l1_fcc, idx, 169, cy, l2_col, C_S5_BG);
+            }
+        }
+        if (s_render_rail.l2_scroll > 0u)
+            ui_draw_rail_arrow(surf_h, 169, 36, 0, C_S5_AMBER);
+        if ((uint32_t)s_render_rail.l2_scroll + l2_vis < (uint32_t)s_render_rail.l2_count)
+            ui_draw_rail_arrow(surf_h, 169, vp_h - 14, 1, C_S5_AMBER);
+    } else {
+        uint32_t p_icons = (total_pages > S5_UI_RAIL_ROWS_MAX) ? S5_UI_RAIL_ROWS_MAX : total_pages;
+        for (uint32_t p = 0u; p < p_icons; ++p) {
+            int is_act = ((p + 1u) == cur_p);
+            int32_t cy = l2_y0 + (int32_t)p * l2_step + (l2_step / 2);
+            const uint32_t *l2_col = !is_act ? C_S5_ICON_MUTED
+                                   : (fz == S5_UI_FOCUS_LIST) ? cat_bright : C_S5_AMBER;
+            ui_draw_l2_icon(surf_h, active_l1_fcc, p, 169, cy, l2_col, C_S5_BG);
+        }
+    }
+
+    /* 4. Top Category Header + Focus-Colored 6px L-Frame */
+    char htitle[64];
+    htitle[0] = '\0';
+    if (depth > 1u) {
+        ui_str_append(htitle, sizeof(htitle), s5_ui_get_page_title(cur_page));
+    } else if (s_render_rail.has_l2) {
+        ui_str_append(htitle, sizeof(htitle), s5_ui_get_page_title(s_render_rail.active_l1));
+        ui_str_append(htitle, sizeof(htitle), "  ");
+        ui_str_append(htitle, sizeof(htitle), s5_ui_get_page_title(s_render_rail.active_l2));
+    } else {
+        const char *l1t = s5_ui_get_page_title(s_render_rail.active_l1);
+        ui_str_append(htitle, sizeof(htitle), l1t[0] ? l1t : "Luminol");
+    }
+
+    char ptxt[12];
+    ui_fmt_page_counter(ptxt, sizeof(ptxt), cur_p, total_pages);
+    int32_t pw = s5_ui_gfx_measure_text(S5_UI_STYLE_SUB, ptxt);
+    int32_t hdr_right_x = vp_w - 24;
+    ui_draw_text_col(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_SUB, hdr_right_x - pw, 16, ptxt);
+    ui_draw_text_fit(surf_h, (fz == S5_UI_FOCUS_L2) ? S5_UI_COL_AMBER : S5_UI_COL_WHITE,
+                     S5_UI_STYLE_S5_HDR, 224, 13, (hdr_right_x - pw - 16) - 224, 0, htitle);
+
+    ui_fill_solid_rect(surf_h, 218, 53, vp_w - 232, 6, lframe_col);
+    ui_fill_solid_rect(surf_h, 218, 53, 6, vp_h - 65, lframe_col);
+
+    /* 5. Right Main Content List (7 rows x 80px, ZERO '>' chevrons!) */
+    int32_t rx = 224;
+    int32_t rw = vp_w - rx - 28;
+    int32_t ry0 = 62;
+    int32_t rh  = 80;
+    if (ry0 + (int32_t)S5_UI_ROWS_PER_PAGE * rh > vp_h - 8) {
+        rh = (vp_h - ry0 - 8) / (int32_t)S5_UI_ROWS_PER_PAGE;
+        if (rh < 64) rh = 64;
+    }
+
+    uint32_t rows_to_draw = (total_items > scroll_top) ? (total_items - scroll_top) : 0u;
+    if (rows_to_draw > S5_UI_ROWS_PER_PAGE) rows_to_draw = S5_UI_ROWS_PER_PAGE;
+
+    g_ui_diag.rx = rx;
+    g_ui_diag.rw = rw;
+    g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
+
+    for (uint32_t r = 0u; r < S5_UI_ROWS_PER_PAGE; ++r) {
+        if ((r & 1u) == 0u) {
+            ui_fill_solid_rect(surf_h, rx, ry0 + (int32_t)r * rh, rw, rh, C_S5_ZEBRA);
+        }
+    }
+
+    if (rows_to_draw == 0u) {
+        const char *empty_msg = "No items";
+        ui_draw_text_centered(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_MAIN, rx, vp_h / 2 - 16, rw, empty_msg);
+    }
+
+    int list_focused = (fz == S5_UI_FOCUS_LIST);
+    for (uint32_t r = 0u; r < rows_to_draw; ++r) {
+        uint32_t idx = scroll_top + r;
+        S5UiHandle item_id = s_render_vis_ids[idx];
+        const S5UiItemSpec *sp = s5_ui_get_item_spec(item_id);
+        if (!sp) continue;
+
+        int32_t ry = ry0 + (int32_t)r * rh;
+        int sel     = (list_focused && idx == cursor);
+        int preview = (!list_focused && idx == cursor);
+        int disabled = ((sp->flags & S5_UI_FLAG_DISABLED) != 0u);
+
+        if (sel) {
+            ui_fill_solid_rect(surf_h, rx + 4, ry + 3, rw - 4, rh - 6, C_S5_AMBER);
+        }
+
+        uint32_t lbl_col = sel      ? S5_UI_COL_DARK
+                         : disabled ? S5_UI_COL_DISABLED
+                         : preview  ? S5_UI_COL_AMBER
+                         : S5_UI_COL_WHITE;
+
+        char vbuf[S5_UI_VAL_TEXT_MAX];
+        vbuf[0] = '\0';
+        int is_active = 0;
+        if (sp->kind != S5_UI_SUBPAGE && (sp->kind != S5_UI_ACTION || sp->format_val)) {
+            s5_ui_format_item_value(item_id, vbuf, sizeof(vbuf), &is_active);
+        }
+
+        uint32_t val_col = sel       ? S5_UI_COL_DARK
+                         : disabled  ? S5_UI_COL_DISABLED
+                         : preview   ? S5_UI_COL_AMBER
+                         : S5_UI_COL_WHITE;
+
+        int32_t lbl_x = rx + 28;
+        int32_t val_right_x = rx + rw - 20;
+        int32_t content_w = val_right_x - lbl_x;
+        int32_t text_y = ry + (rh - (int32_t)S5_FDL_SIZE_S5_MAIN) / 2 - 1;
+
+        if (vbuf[0] == '\0') {
+            ui_draw_text_fit(surf_h, lbl_col, S5_UI_STYLE_MAIN, lbl_x, text_y, content_w, 0, sp->label);
+            if (r < S5_UI_DIAG_MAX_ROWS) {
+                g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, sp->label);
+                g_ui_diag.rows[r].vw = 0;
+                g_ui_diag.rows[r].lbl_w = content_w;
+                g_ui_diag.rows[r].val_w = 0;
+                g_ui_diag.rows[r].val_rx = val_right_x;
+            }
+        } else {
+            int32_t min_gap = 18;
+            int32_t avail = content_w - min_gap;
+            if (avail < 0) avail = 0;
+            int32_t lw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, sp->label);
+            int32_t vw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, vbuf);
+            int32_t lbl_w, val_w;
+            if (lw + vw <= avail) {
+                lbl_w = lw;
+                val_w = vw;
+            } else {
+                int32_t half = avail / 2;
+                if (lw <= half) {
+                    lbl_w = lw;
+                    val_w = avail - lw;
+                } else if (vw <= half) {
+                    val_w = vw;
+                    lbl_w = avail - vw;
+                } else {
+                    lbl_w = half;
+                    val_w = avail - half;
+                }
+            }
+            if (r < S5_UI_DIAG_MAX_ROWS) {
+                g_ui_diag.rows[r].lw = lw;
+                g_ui_diag.rows[r].vw = vw;
+                g_ui_diag.rows[r].lbl_w = lbl_w;
+                g_ui_diag.rows[r].val_w = val_w;
+                g_ui_diag.rows[r].val_rx = val_right_x;
+            }
+            ui_draw_text_fit(surf_h, lbl_col, S5_UI_STYLE_MAIN, lbl_x, text_y, lbl_w, 0, sp->label);
+            ui_draw_text_fit(surf_h, val_col, S5_UI_STYLE_MAIN, val_right_x - val_w, text_y, val_w, 1, vbuf);
+        }
+    }
+
+    /* 6. Right Vertical Scrollbar */
+    if (total_items > 1u) {
+        int32_t trk_h = vp_h - 82;
+        if (trk_h < 120) trk_h = 120;
+        ui_fill_solid_rect(surf_h, vp_w - 18, 64, 6, trk_h, C_S5_SCROLL_TRK);
+        int32_t inner_h = trk_h - 4;
+        int32_t thumb_h = (total_items > S5_UI_ROWS_PER_PAGE)
+            ? ((inner_h * (int32_t)S5_UI_ROWS_PER_PAGE) / (int32_t)total_items)
+            : 110;
+        if (thumb_h < 48) thumb_h = 48;
+        int32_t thumb_y = 66 + ((inner_h - thumb_h) * (int32_t)cursor) / (int32_t)(total_items - 1u);
+        ui_fill_solid_rect(surf_h, vp_w - 18, thumb_y, 6, thumb_h, C_S5_SCROLL_THM);
+    }
+
+    /* 7. Optional Floating Toast Banner */
+    const char *toast = s5_ui_get_active_toast();
+    if (toast) {
+        int32_t tw = s5_ui_gfx_measure_text(S5_UI_STYLE_SUB, toast) + 36;
+        if (tw > rw) tw = rw;
+        int32_t tx = rx + (rw - tw) / 2;
+        if (tx < 16) tx = 16;
+        int32_t ty = vp_h - 50;
+        ui_set_solid(g_ui_state.paint_fill, C_S5_TOAST_BG);
+        ui_set_solid(g_ui_state.paint_stroke, C_S5_WHITE_FG);
+        s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_2_0);
+        ui_draw_rect(surf_h, tx, ty, tw, 40, VG_FILL_PATH | VG_STROKE_PATH);
+        ui_draw_text_centered(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_SUB, tx + 10, ty + 8, tw - 20, toast);
+    }
+
+    /* 8. Right-Side Option Drawer overlay (if open) */
+    const S5UiDrawerView *drw = s5_ui_get_active_drawer();
+    if (drw) {
+        ui_render_drawer(vp_w, vp_h, surf_h, drw, 0);
+    }
+}
+
+/* ========================= MAIN CONTROL PANEL RENDERER (3-THEME DISPATCH) ========================= */
 
 static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t surf_h) {
     uint32_t cursor = 0u, scroll_top = 0u, depth = 1u;
@@ -553,6 +1293,16 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     S5UiHandle cur_page = nav_stack[depth - 1u];
 
     uint32_t total_items = s5_ui_collect_visible_items(cur_page, s_render_vis_ids, S5_UI_MAX_ITEMS);
+
+    uint8_t theme = s5_ui_get_theme();
+    if (theme == S5_UI_THEME_S5_SUBPAGE) {
+        ui_render_panel_s5_subpage(vp_w, vp_h, surf_w, surf_h, cursor, scroll_top, cur_page, depth, total_items);
+        return;
+    }
+    if (theme == S5_UI_THEME_S5_MAIN) {
+        ui_render_panel_s5_main(vp_w, vp_h, surf_w, surf_h, cursor, scroll_top, cur_page, depth, total_items);
+        return;
+    }
 
     /* 1. Fixed Full-Screen Pure Black Backdrop via hardware vgClear()
      *    (ignores mask, blend & matrices — 100.0% opaque coverage on every frame!) */
@@ -661,7 +1411,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
 
     if (rows_to_draw == 0u) {
-        const char *empty_msg = "当前分类暂无项目";
+        const char *empty_msg = "No items";
         int32_t ew = s5_ui_gfx_measure_text(0u, empty_msg);
         ui_draw_text_col(surf_h, S5_UI_COL_MUTED, 0u, rx + (rw - ew) / 2, vp_h / 2 - 14, empty_msg);
     }
