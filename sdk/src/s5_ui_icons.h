@@ -249,19 +249,41 @@ static void ui_draw_rail_arrow(int32_t surf_h, int32_t cx, int32_t cy, int down,
     ui_ico_poly(surf_h, cx, cy, down ? tri_down : tri_up, 3u, col);
 }
 
-/* Authentic Panasonic S5D bottom-left U-turn return icon (1px-traced from real 14_power_save_mode.png:
- * NO dark box; floating crisp #DCDCDC sleek arrowhead (27,590)-(42,582)-(42,598) + 14px semicircular U-turn) */
+/* Authentic Panasonic S5D bottom-left U-turn return touch button (pixel-measured from real 14_power_save_mode.png):
+ *   - Open-top U-shaped subtle #171717 (RGB 23,23,23) 3px rounded touch frame @ x=11..95, y=565..639 (r=10 bottom corners)
+ *   - Crisp #DCDCDC sleek arrowhead (27,590)-(42,582)-(42,598) + smooth 14px semicircular U-turn (4.5px stroke) */
 static void ui_draw_s5_return_icon(int32_t surf_h, int32_t vp_h, const uint32_t *fg_col) {
     int32_t y_top = vp_h - 50; /* 590 on 640px LCD */
     int32_t y_mid = vp_h - 36; /* 604 on 640px LCD */
     int32_t y_bot = vp_h - 22; /* 618 on 640px LCD */
     if (y_top < 20) return;
 
-    /* Sleek filled left-pointing arrowhead: tip=(27, y_top), right edge x=42, y_top +/- 8 */
+    /* 1. Subtle open-top U-shaped touch-tab frame (x=12..94, y=vp_h-75..vp_h-2, #171717 3px stroke) */
+    static const uint32_t C_S5_RET_FRAME[4] = { 0x3DB8B8B9u, 0x3DB8B8B9u, 0x3DB8B8B9u, F32_1_0 }; /* #171717 (23/255) */
+    int16_t fx0 = 12, fx1 = 94;
+    int16_t fy_top = (int16_t)(surf_h - (vp_h - 75));
+    int16_t fy_bot = (int16_t)(surf_h - (vp_h - 2));
+    int16_t fr = 10;
+    static const uint8_t tab_segs[6] = {
+        SEG_MOVE_TO, SEG_LINE_TO, SEG_QUAD_TO, SEG_LINE_TO, SEG_QUAD_TO, SEG_LINE_TO
+    };
+    int16_t tab_coords[16] = {
+        fx0, fy_top,
+        fx0, (int16_t)(fy_bot + fr),
+        fx0, fy_bot,  (int16_t)(fx0 + fr), fy_bot,
+        (int16_t)(fx1 - fr), fy_bot,
+        fx1, fy_bot,  fx1, (int16_t)(fy_bot + fr),
+        fx1, fy_top,
+    };
+    ui_set_solid(g_ui_state.paint_stroke, C_S5_RET_FRAME);
+    s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, F32_3_0);
+    s5_fw_vg_draw_path_dmp(0u, VG_PATH_DATATYPE_S_16, F32_1_0, F32_0_0, 6, tab_segs, tab_coords, VG_STROKE_PATH);
+
+    /* 2. Sleek filled left-pointing arrowhead: tip=(27, y_top), right edge x=42, y_top +/- 8 */
     static const int8_t head[6] = { -15, 0,  0, -8,  0, 8 };
     ui_ico_poly(surf_h, 42, y_top, head, 3u, fg_col);
 
-    /* Smooth semicircular U-turn stem (4.5px stroke, top y=590 -> arc right x=79 -> bottom y=618 -> x=31) */
+    /* 3. Smooth semicircular U-turn stem (4.5px stroke, top y=590 -> arc right x=79 -> bottom y=618 -> x=31) */
     ui_set_solid(g_ui_state.paint_stroke, fg_col);
     s5_fw_vg_setf(VG_STROKE_LINE_WIDTH, 0x40900000u); /* 4.5f */
     int16_t yt = (int16_t)(surf_h - y_top);

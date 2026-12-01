@@ -515,14 +515,15 @@ class OpenVGCanvas:
         if key not in self._pil_fonts:
             loaded = None
             cands = (
+                ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
                 ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
                 ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", 0),
                 ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
             ) if ascii_only else (
+                ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
                 ("/tmp/NotoSansSC-VF.ttf", 0),
                 ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
                 ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
-                ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
             )
             for cand, idx in cands:
                 if os.path.exists(cand):
@@ -544,7 +545,7 @@ class OpenVGCanvas:
         assert self.state[0x1131] == 0, "VG_SCISSORING (0x1131) was NOT disabled before FDL text draw!"
         assert self.state[0x1170] == 0, "VG_COLOR_TRANSFORM (0x1170) was NOT disabled before FDL text draw!"
         assert handle in self.fdl_paths, f"STALE/RELEASED FDL VGPath handle 0x{handle:X}!"
-        size_px, text = self.fdl_paths[handle]
+        w_px, h_px, text = self.fdl_paths[handle]
         m = self.matrices[0x1400]
         # Top-left screen coords from vgTranslate(x, surf_h - y_top) + vgScale(1, -1)
         x = int(round(m[6]))
@@ -558,10 +559,21 @@ class OpenVGCanvas:
         self.state[0x1101] = 0x1901
         self.state[0x1112] = 0x1801
         self.bound_paints[2] = 0xDEAD0001  # forces caller to rebind its persistent fill paint!
-        img_a = Image.new("L", (self.w, self.h), 0)
-        dr = ImageDraw.Draw(img_a)
         is_ascii = all(ord(ch) < 128 for ch in text)
-        dr.text((x, y_top), text, fill=255, font=self._get_pil_font(size_px, is_ascii))
+        font = self._get_pil_font(h_px, is_ascii)
+        if w_px != h_px and h_px > 0:
+            bbox = font.getbbox(text)
+            tw = max(1, int(bbox[2] - min(0, bbox[0]) + 8))
+            th = max(1, int(bbox[3] + 8))
+            tmp = Image.new("L", (tw, th), 0)
+            ImageDraw.Draw(tmp).text((max(0, -bbox[0]), 0), text, fill=255, font=font)
+            sw = max(1, int(round(tw * (w_px / float(h_px)))))
+            tmp = tmp.resize((sw, th), Image.Resampling.BILINEAR)
+            img_a = Image.new("L", (self.w, self.h), 0)
+            img_a.paste(tmp, (x, y_top))
+        else:
+            img_a = Image.new("L", (self.w, self.h), 0)
+            ImageDraw.Draw(img_a).text((x, y_top), text, fill=255, font=font)
         mask = np.asarray(img_a, dtype=np.float32) / 255.0
         if np.any(mask > 0.0):
             rgba = np.array([r, g, b, a], dtype=np.float32)
@@ -898,11 +910,12 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
     def text_create_path(g: GDB):
         desc_p, utf8_p = g.rreg(0), g.rreg(1)
         desc = g.rmem(desc_p, 12)
-        size_px = desc[0] if desc[0] else 24
+        w_px = desc[0] if desc[0] else 24
+        h_px = desc[1] if desc[1] else w_px
         raw = g.rmem(utf8_p, 128).split(b"\x00", 1)[0]
         text = raw.decode("utf-8", errors="replace")
         ph = canvas.next_fdl_path; canvas.next_fdl_path += 1
-        canvas.fdl_paths[ph] = (size_px, text)
+        canvas.fdl_paths[ph] = (w_px, h_px, text)
         g.wreg(0, ph)
 
     def text_release_path(g: GDB):
@@ -1460,11 +1473,13 @@ def main() -> None:
         # Test 10: Default Shipped LIST.TXT (lut17.s5p + v_patch.s5p) + 05_postboot1 Dynamic Rename & Self-Heal
         #          + Real DC-S5 1024x768 EGL Surface / Mode-0 960x640 Rear LCD Scanout + OpenVG Invariance + Modal Dialog!
         out_png_dir = DEVKIT_ROOT / "out"
+        cnlang_bytes = (args.mods_dir / "cn_lang.s5p").read_bytes()
         sd_default = {
             "A:\\S5_DK.BIN": mod_bytes,
             "A:\\MODS\\LIST.TXT": (args.mods_dir / "LIST.TXT").read_bytes(),
             "A:\\MODS\\lut17.s5p": lut17_bytes,
             "A:\\MODS\\v_patch.s5p": vpatch_bytes,
+            "A:\\MODS\\cn_lang.s5p": cnlang_bytes,
             "A:\\MODS\\neontst.s5p": neontst_bytes,
         }
         vg_def = OpenVGCanvas(1024, 768)
@@ -1496,10 +1511,12 @@ def main() -> None:
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
 
-            # 10.0: Verify default LIST.TXT loads ONLY [lut17.s5p, v_patch.s5p] (neontst.s5p commented out!)
+            # 10.0: Verify default LIST.TXT loads [lut17.s5p, v_patch.s5p, cn_lang.s5p] (neontst.s5p commented out!)
             led_d = read_ledger(g, ledger_addr)
-            assert led_d["loaded_count"] == 2 and led_d["listed_count"] == 2
-            assert led_d["records"][0]["name"] == "lut17.s5p" and led_d["records"][1]["name"] == "v_patch.s5p"
+            assert led_d["loaded_count"] == 3 and led_d["listed_count"] == 3
+            assert led_d["records"][0]["name"] == "lut17.s5p"
+            assert led_d["records"][1]["name"] == "v_patch.s5p"
+            assert led_d["records"][2]["name"] == "cn_lang.s5p"
 
             # 10.1: Verify REAL 05_postboot1.bin Dynamic Menu Rename Hooks (0x073636F2 & 0x073636AC) + Self-Heal!
             def read_utf16(ptr: int) -> str:
@@ -1520,7 +1537,7 @@ def main() -> None:
                     _, ch = run_thumb(g, 0x073636AC, 0x0A002FF0, {RET_TRAP}, h, r0=0x084A, r1=ci, lr=RET_TRAP)
                     chars.append(ch & 0xFFFF)
                 assert chars[-1] == 0 and struct.pack(f"<{len(chars)-1}H", *chars[:-1]).decode("utf-16le") == "Luminol"
-            g.wmem(0x0B1C3D68, bytes([6]))
+            g.wmem(0x0B1C3D68, bytes([1]))
             _, other_ptr = run_thumb(g, 0x073636F2, 0x0A002FF0, {RET_TRAP}, h, r0=0x0849, lr=RET_TRAP)
             assert other_ptr == 0x0A003400 and read_utf16(other_ptr) == "StockOther"
 
@@ -1533,7 +1550,7 @@ def main() -> None:
             _, healed_ptr = run_thumb(g, 0x073636F2, 0x0A002FF0, {RET_TRAP}, h, r0=0x084A, lr=RET_TRAP)
             assert read_utf16(healed_ptr) == "Luminol"
 
-            # 10.2: Open Luminol -> default S5_SUBPAGE root ("Luminol" Power Save Mode list) inside 960x640!
+            # 10.2: Open Luminol -> default S5_SUBPAGE 6-row root ("Luminol" Power Save Mode list) inside 960x640!
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             ust = read_ui_state(g, ui_state_addr)
             assert ust["visible"] == 1 and ust["open_count"] == 1 and c["orig_online_manual"] == 0
@@ -1551,7 +1568,7 @@ def main() -> None:
 
             # Phantom SET guard check + release tick
             def_gate(0x10); def_gate(0x00)
-            # Drill into row 0 ("LUT") -> render LUT sub-page!
+            # Drill into row 0 ("Real-Time LUT") -> render 6-row single-page LUT sub-page!
             def_gate(0x10)
             paints_f1, imgs_f1 = len(canvas.paints), len(canvas.images)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
@@ -1560,27 +1577,34 @@ def main() -> None:
             assert_inside_lcd_960x640("default_lut17")
             canvas.save_png(out_png_dir / "lut17_ui.png", crop=(960, 640))
 
-            # Press SET on row 0 ("启用直出LUT" TOGGLE) -> opens authentic Right-Side Option Drawer!
+            # Press SET on row 0 ("LUT Enable" TOGGLE) -> opens authentic Right-Side Option Drawer!
             def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("lut17_drawer")
             canvas.save_png(out_png_dir / "lut17_drawer.png", crop=(960, 640))
-            # Cancel toggle drawer (LEFT), move DOWN x2 to row 2 ("LUT强度" INT), open INT drawer & capture!
+            # Cancel toggle drawer (LEFT), move DOWN x2 to row 2 ("LUT Strength" INT), open INT drawer & capture!
             def_gate(0x01); def_gate(0x08); def_gate(0x08); def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("lut17_int_drawer")
             canvas.save_png(out_png_dir / "lut17_int_drawer.png", crop=(960, 640))
-            # Cancel INT drawer (LEFT), pop back to Root (LEFT), move to row 1 ("视频解锁"), enter!
-            def_gate(0x01); def_gate(0x01); def_gate(0x08); def_gate(0x10)
+            # Cancel INT drawer (LEFT), pop to Root (LEFT), DOWN x2 -> row 2 ("Video Unlock"), enter!
+            def_gate(0x01); def_gate(0x01); def_gate(0x08); def_gate(0x08); def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("default_vpatch")
             canvas.save_png(out_png_dir / "vpatch_ui.png", crop=(960, 640))
 
-            # Pop to Root (LEFT) -> DOWN ("全局设置") -> SET (L2: 插件列表/配置管理) -> SET (插件列表) -> SET (lut17.s5p detail dialog)!
-            def_gate(0x01); def_gate(0x08); def_gate(0x10); def_gate(0x10)
+            # Pop to Root (LEFT) -> DOWN -> row 3 ("Language Unlock") -> enter & capture cn_lang_ui.png!
+            def_gate(0x01); def_gate(0x08); def_gate(0x10)
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert canvas.snapshot_vg_state() == vg_def_pre
+            assert_inside_lcd_960x640("default_cnlang")
+            canvas.save_png(out_png_dir / "cn_lang_ui.png", crop=(960, 640))
+
+            # Pop to Root (LEFT) -> DOWN -> row 4 ("Plugin List") -> enter -> SET (lut17.s5p detail dialog)!
+            def_gate(0x01); def_gate(0x08); def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("default_global")
@@ -1594,14 +1618,14 @@ def main() -> None:
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 0
             assert c["orig_phys_disp"] == 0, f"Physical keys leaked to stock! leaked={c['orig_phys_disp']}"
 
-            # Pop back: 插件列表 -> 全局设置 (LEFT) -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
-            def_gate(0x01); def_gate(0x01); def_gate(0x2000)
+            # Pop back: Plugin List -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
+            def_gate(0x01); def_gate(0x2000)
             assert "A:\\S5_UI.LOG" in sd_default and b"=== S5_UI_DIAG ===" in sd_default["A:\\S5_UI.LOG"]
             assert b"qw=1024 qh_ok=1 qh=768 used=960x640" in sd_default["A:\\S5_UI.LOG"]
             assert b"vp=960x640" in sd_default["A:\\S5_UI.LOG"]
 
         print(
-            "[PASS] QEMU Test 10 (Default Shipped [lut17.s5p, v_patch.s5p] + 05_postboot1 Rename/Self-Heal + "
+            "[PASS] QEMU Test 10 (Default Shipped [lut17.s5p, v_patch.s5p, cn_lang.s5p] + 05_postboot1 Rename/Self-Heal + "
             "960x640 LCD Scanout + Right Drawer + Modal Dialog + OpenVG Invariance): 20_osdover=0B diff, 0 GPU leaks!"
         )
 
@@ -1807,8 +1831,8 @@ def main() -> None:
             canvas.save_png(hw_1024_png)
 
             # 13C: Run neontst.s5p 15/15 NEON hardware suite using native enable_normal_mmu CPACR/FPEXC + dly_tsk!
-            # Default S5_SUBPAGE starts at L1 root ("LUT"): clear open_guard -> DOWN ("NEON测试") -> SET (enter) -> SET (run all)!
-            press_phys(g, h, (0x00, 0x08, 0x10, 0x10))
+            # Default S5_SUBPAGE starts at L1 root (0=Real-Time LUT, 1=Date Stamp & Perf, 2=NEON Test):
+            press_phys(g, h, (0x00, 0x08, 0x08, 0x10, 0x10))
             neon_log = sd_13_hw.get("A:\\NEON.LOG", b"").decode("utf-8", errors="replace")
             assert "PASS=15/15 FAIL=0" in neon_log, f"13C NEON failed in authentic QEMU:\n{neon_log}"
             assert c["dly_tsk"] >= 16 and c["dly_ms"] >= 170, f"13C dly_tsk not exercised: {c}"

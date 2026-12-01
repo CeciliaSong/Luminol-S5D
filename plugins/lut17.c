@@ -2086,9 +2086,16 @@ static void apply_lut17_nv16_strip(uint32_t y_va, uint32_t c_va, uint32_t w,
         uint32_t t0 = prof ? s5_prof_cyc() : 0u;
         uint32_t y_row_va = y_va + row * ys;
         uint32_t c_row_va = c_va + row * cs;
-        if (y_cached) dcache_clean_inv_span(y_row_va, span);
-        if (c_cached) dcache_clean_inv_span(c_row_va, span);
-        if (y_cached || c_cached) __asm__ volatile("dsb sy" ::: "memory");
+        /* Batch pre-read D-cache invalidation in 16-row tiles (cuts ~4000 -> ~250 SMP dsb sy stalls per 24MP JPEG!) */
+        if ((y_cached || c_cached) && (((row - r_start) & 15u) == 0u)) {
+            uint32_t b_end = row + 16u;
+            if (b_end > r_end) b_end = r_end;
+            for (uint32_t br = row; br < b_end; ++br) {
+                if (y_cached) dcache_clean_inv_span(y_va + br * ys, span);
+                if (c_cached) dcache_clean_inv_span(c_va + br * cs, span);
+            }
+            __asm__ volatile("dsb sy" ::: "memory");
+        }
         uint32_t t1 = prof ? s5_prof_cyc() : 0u;
 
         uint8_t *y_row = (uint8_t *)(uintptr_t)y_row_va;
@@ -2288,9 +2295,15 @@ static void apply_lut33_nv16_strip(uint32_t y_va, uint32_t c_va, uint32_t w,
         uint32_t t0 = prof ? s5_prof_cyc() : 0u;
         uint32_t y_row_va = y_va + row * ys;
         uint32_t c_row_va = c_va + row * cs;
-        if (y_cached) dcache_clean_inv_span(y_row_va, span);
-        if (c_cached) dcache_clean_inv_span(c_row_va, span);
-        if (y_cached || c_cached) __asm__ volatile("dsb sy" ::: "memory");
+        if ((y_cached || c_cached) && (((row - r_start) & 15u) == 0u)) {
+            uint32_t b_end = row + 16u;
+            if (b_end > r_end) b_end = r_end;
+            for (uint32_t br = row; br < b_end; ++br) {
+                if (y_cached) dcache_clean_inv_span(y_va + br * ys, span);
+                if (c_cached) dcache_clean_inv_span(c_va + br * cs, span);
+            }
+            __asm__ volatile("dsb sy" ::: "memory");
+        }
         uint32_t t1 = prof ? s5_prof_cyc() : 0u;
 
         uint8_t *y_row = (uint8_t *)(uintptr_t)y_row_va;
@@ -3696,9 +3709,14 @@ int s5_plugin_init(const S5CoreApi *api) {
         (void)api->register_deinit(lut17_on_deinit);
     }
 
-    /* Register clean L1-only menu tab ("Real-Time LUT") */
-    S5UiHandle l1 = api->ui_add_l1_tab("Real-Time LUT", FOURCC_LUT17);
-    if (l1 < 0)
+    /* Register two clean 1-screen modules (zero 2-page overflow!):
+     *   1. Real-Time LUT     (6 items: Enable, Slot, Strength, Bayer Dither, Photo Style Scope, Live View Sync)
+     *   2. Date Stamp & Perf (5 items: Date Stamp, Stamp Size, Multi-Core SMP, Status, Export Diag Log) */
+    S5UiHandle l1_lut = api->ui_add_l1_tab("Real-Time LUT", FOURCC_LUT17);
+    if (l1_lut < 0)
+        return -3;
+    S5UiHandle l1_aux = api->ui_add_l1_tab("Date Stamp & Perf", FOURCC_LUT17);
+    if (l1_aux < 0)
         return -3;
 
     static const S5UiItemSpec it_en = {
@@ -3758,6 +3776,12 @@ int s5_plugin_init(const S5CoreApi *api) {
         .enum_labels = STAMP_SIZE_LABELS, .enum_count = 3u,
         .ctx = &s_stamp_size, .get_val = get_i32, .set_val = set_stamp_size,
     };
+    static const S5UiItemSpec it_smp = {
+        .plugin_fourcc = FOURCC_LUT17, .item_id = 9u, .kind = S5_UI_TOGGLE,
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+        .label = "Multi-Core SMP",
+        .ctx = &s_smp_en, .get_val = get_i32, .set_val = set_smp_en,
+    };
     static const S5UiItemSpec it_stat = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 7u, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
@@ -3770,26 +3794,18 @@ int s5_plugin_init(const S5CoreApi *api) {
         .label = "Export Diag Log",
         .on_action = on_export_log,
     };
-    static const S5UiItemSpec it_smp = {
-        .plugin_fourcc = FOURCC_LUT17, .item_id = 9u, .kind = S5_UI_TOGGLE,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = "Multi-Core SMP",
-        .ctx = &s_smp_en, .get_val = get_i32, .set_val = set_smp_en,
-    };
 
-    /* Page 1 (rows 0..5): daily shooting workflow controls */
-    if (api->ui_register_item(l1, &it_en)    < 0) return -10;
-    if (api->ui_register_item(l1, &it_mode)  < 0) return -11;
-    if (api->ui_register_item(l1, &it_str)   < 0) return -12;
-    if (api->ui_register_item(l1, &it_lv)    < 0) return -15;
-    if (api->ui_register_item(l1, &it_stamp) < 0) return -19;
-    if (api->ui_register_item(l1, &it_stsz)  < 0) return -20;
-    /* Page 2 (rows 6..10): advanced rendering, performance & diagnostics */
-    if (api->ui_register_item(l1, &it_sty)   < 0) return -14;
-    if (api->ui_register_item(l1, &it_dith)  < 0) return -13;
-    if (api->ui_register_item(l1, &it_smp)   < 0) return -18;
-    if (api->ui_register_item(l1, &it_stat)  < 0) return -16;
-    if (api->ui_register_item(l1, &it_log)   < 0) return -17;
+    if (api->ui_register_item(l1_lut, &it_en)    < 0) return -10;
+    if (api->ui_register_item(l1_lut, &it_mode)  < 0) return -11;
+    if (api->ui_register_item(l1_lut, &it_str)   < 0) return -12;
+    if (api->ui_register_item(l1_lut, &it_dith)  < 0) return -13;
+    if (api->ui_register_item(l1_lut, &it_sty)   < 0) return -14;
+    if (api->ui_register_item(l1_lut, &it_lv)    < 0) return -15;
+    if (api->ui_register_item(l1_aux, &it_stamp) < 0) return -19;
+    if (api->ui_register_item(l1_aux, &it_stsz)  < 0) return -20;
+    if (api->ui_register_item(l1_aux, &it_smp)   < 0) return -18;
+    if (api->ui_register_item(l1_aux, &it_stat)  < 0) return -16;
+    if (api->ui_register_item(l1_aux, &it_log)   < 0) return -17;
 
     api->log_str("[lut17] initialized (CDU A/B + NEON + 3-Core SMP + PMU Profiler)\n");
     return 0;

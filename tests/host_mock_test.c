@@ -456,7 +456,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_is_open() == 1);
     S5UiRailView rv;
     s5_ui_get_rail_view(&rv);
-    assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 2u);
+    assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 3u);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1); /* Enter Slot 0 ("插件功能") -> LIST */
     s5_ui_get_rail_view(&rv);
     assert(rv.focus_zone == S5_UI_FOCUS_LIST);
@@ -528,31 +528,29 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_Q_MENU) == 1); /* cancel -> -1 */
     assert(s5_ui_is_dialog_open() == 0 && m_dlg_res == -1);
 
-    /* 3c. Hierarchy & Theme Switching: LIST -> LEFT (L1) -> DOWN ("全局设置") -> RIGHT (L2) -> RIGHT (LIST) -> SET (Detail Dialog) */
-    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("插件功能", no L2) */
+    /* 3c. Hierarchy & Theme Switching: LIST -> LEFT (L1) -> DOWN ("Plugin List") -> RIGHT (LIST) -> SET (Detail Dialog) -> LEFT -> DOWN ("System Setup") */
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 (slot 0 tab) */
     s5_ui_get_rail_view(&rv);
-    assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 2u && rv.has_l2 == 0u);
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "全局设置" (has L2!) */
+    assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 3u && rv.has_l2 == 0u);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "Plugin List" */
     s5_ui_get_rail_view(&rv);
-    assert(rv.l1_sel == 1u && rv.has_l2 == 1u && rv.l2_count == 2u);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "System Setup") == 0);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l2), "Plugin List") == 0);
-    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> L2 */
-    s5_ui_get_rail_view(&rv);
-    assert(rv.focus_zone == S5_UI_FOCUS_L2);
-    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> LIST (2 plugins!) */
+    assert(rv.l1_sel == 1u && rv.has_l2 == 0u);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "Plugin List") == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (2 plugins!) */
     assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 2u);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* open lut17.s5p detail modal dialog */
     assert(s5_ui_is_dialog_open() == 1);
     assert(strcmp(s5_ui_get_active_dialog()->title, "lut17.s5p") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* dismiss detail dialog */
     assert(s5_ui_is_dialog_open() == 0);
-    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L2 */
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L2 -> "配置管理" (4 items incl. persisted UI theme) */
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("Plugin List") */
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "System Setup" (4 items incl. persisted UI theme) */
+    s5_ui_get_rail_view(&rv);
+    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "System Setup") == 0);
     assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 4u);
     assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
     assert(s5_ui_get_page_fourcc(rv.active_l1) == 0x53595335u); /* "5SYS" */
-    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L2 -> LIST (cursor=0: "界面主题") */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (cursor=0: "UI Style") */
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Open Theme right drawer */
     assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->count == S5_UI_THEME_COUNT);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* select S5_MAIN (1) */
@@ -562,9 +560,9 @@ static void test_ui_framework(void) {
     assert(s5_ui_get_theme() == S5_UI_THEME_MINIMAL);
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);/* Wrap back -> S5_SUBPAGE (0) */
     assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
-    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L2 */
-    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* L2 -> L1 */
-    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "插件功能" */
+    assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("System Setup") */
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "Plugin List" */
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> slot 0 tab */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (cursor=0, LiveCounter index 3 is visible!) */
     /* Snapshot LiveCounter hash once via initial 100ms tick before measuring 3 no-change skips */
     s5_ui_on_poll_tick(100u);

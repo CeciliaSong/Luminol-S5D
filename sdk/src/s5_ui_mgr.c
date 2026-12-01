@@ -1664,86 +1664,83 @@ static void ui_sys_set_theme(void *ctx, int32_t new_val) {
 void s5_ui_finalize_boot(void) {
     s5_ui_set_loading_owner(-1);
 
-    /* Built-in System Setup module:
-     *   - Plugin List   (lists every enabled/listed plugin in LIST.TXT; SET pops detail dialog)
-     *   - Configuration (UI style / save settings / reset defaults / active plugin count) */
-    S5UiHandle l1_global = s5_ui_add_l1_tab("System Setup", S5_UI_FOURCC_SYS);
-    if (l1_global >= 0) {
-        S5UiHandle l2_plgs = s5_ui_add_l2_tab(l1_global, "Plugin List");
-        if (l2_plgs >= 0) {
-            if (g_plugin_ledger.listed_count == 0u) {
-                static const S5UiItemSpec no_plg = {
-                    .plugin_fourcc = S5_UI_FOURCC_SYS,
-                    .item_id       = 0xF100u,
-                    .kind          = S5_UI_INFO,
-                    .label         = "No Plugins Enabled",
-                    .format_val    = ui_sys_fmt_no_plg,
-                };
-                (void)s5_ui_register_item(l2_plgs, &no_plg);
-            } else {
-                for (uint32_t i = 0u; i < g_plugin_ledger.listed_count && i < S5_PLUGIN_MAX_COUNT; ++i) {
-                    S5PluginRecord *rec = &g_plugin_ledger.records[i];
-                    S5UiItemSpec plg_row;
-                    uint8_t *rp = (uint8_t *)&plg_row;
-                    for (uint32_t k = 0u; k < sizeof(plg_row); ++k) rp[k] = 0u;
-                    plg_row.plugin_fourcc = S5_UI_FOURCC_SYS;
-                    plg_row.item_id       = (uint16_t)(0xF100u + i);
-                    plg_row.kind          = S5_UI_ACTION;
-                    plg_row.flags         = (rec->status == S5_PLG_OK) ? S5_UI_FLAG_HIGHLIGHT_ON : S5_UI_FLAG_NONE;
-                    plg_row.label         = rec->name;
-                    plg_row.ctx           = (void *)rec;
-                    plg_row.get_val       = ui_sys_get_plg_ok;
-                    plg_row.format_val    = ui_sys_fmt_plg_status;
-                    plg_row.on_action     = ui_sys_on_plg_detail;
-                    (void)s5_ui_register_item(l2_plgs, &plg_row);
-                }
+    /* Built-in top-level modules (flat Power Save Mode hierarchy — zero extra L2 click!):
+     *   1. Plugin List  (lists every enabled/listed plugin in LIST.TXT; SET pops detail dialog)
+     *   2. System Setup (UI Style / Save Settings / Reset Defaults / Active Plugins) */
+    S5UiHandle l1_plgs = s5_ui_add_l1_tab("Plugin List", S5_UI_FOURCC_SYS);
+    if (l1_plgs >= 0) {
+        if (g_plugin_ledger.listed_count == 0u) {
+            static const S5UiItemSpec no_plg = {
+                .plugin_fourcc = S5_UI_FOURCC_SYS,
+                .item_id       = 0xF100u,
+                .kind          = S5_UI_INFO,
+                .label         = "No Plugins Enabled",
+                .format_val    = ui_sys_fmt_no_plg,
+            };
+            (void)s5_ui_register_item(l1_plgs, &no_plg);
+        } else {
+            for (uint32_t i = 0u; i < g_plugin_ledger.listed_count && i < S5_PLUGIN_MAX_COUNT; ++i) {
+                S5PluginRecord *rec = &g_plugin_ledger.records[i];
+                S5UiItemSpec plg_row;
+                uint8_t *rp = (uint8_t *)&plg_row;
+                for (uint32_t k = 0u; k < sizeof(plg_row); ++k) rp[k] = 0u;
+                plg_row.plugin_fourcc = S5_UI_FOURCC_SYS;
+                plg_row.item_id       = (uint16_t)(0xF100u + i);
+                plg_row.kind          = S5_UI_ACTION;
+                plg_row.flags         = (rec->status == S5_PLG_OK) ? S5_UI_FLAG_HIGHLIGHT_ON : S5_UI_FLAG_NONE;
+                plg_row.label         = rec->name;
+                plg_row.ctx           = (void *)rec;
+                plg_row.get_val       = ui_sys_get_plg_ok;
+                plg_row.format_val    = ui_sys_fmt_plg_status;
+                plg_row.on_action     = ui_sys_on_plg_detail;
+                (void)s5_ui_register_item(l1_plgs, &plg_row);
             }
         }
+    }
 
-        S5UiHandle l2_cfg = s5_ui_add_l2_tab(l1_global, "Configuration");
-        if (l2_cfg >= 0) {
-            static const char *const k_theme_labels[S5_UI_THEME_COUNT] = {
-                "S5 Sub-Page",
-                "S5 Main Menu",
-                "Minimal",
-            };
-            static const S5UiItemSpec sys_theme = {
-                .plugin_fourcc = S5_UI_FOURCC_SYS,
-                .item_id       = 0xF001u,
-                .kind          = S5_UI_ENUM,
-                .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-                .label         = "UI Style",
-                .enum_labels   = k_theme_labels,
-                .enum_count    = S5_UI_THEME_COUNT,
-                .get_val       = ui_sys_get_theme,
-                .set_val       = ui_sys_set_theme,
-            };
-            static const S5UiItemSpec sys_save = {
-                .plugin_fourcc = S5_UI_FOURCC_SYS,
-                .item_id       = 0xF002u,
-                .kind          = S5_UI_ACTION,
-                .label         = "Save Settings",
-                .on_action     = ui_sys_on_save_cfg,
-            };
-            static const S5UiItemSpec sys_reset = {
-                .plugin_fourcc = S5_UI_FOURCC_SYS,
-                .item_id       = 0xF003u,
-                .kind          = S5_UI_ACTION,
-                .label         = "Reset Defaults",
-                .on_action     = ui_sys_on_reset_defaults,
-            };
-            static const S5UiItemSpec sys_cnt = {
-                .plugin_fourcc = S5_UI_FOURCC_SYS,
-                .item_id       = 0xF004u,
-                .kind          = S5_UI_INFO,
-                .label         = "Active Plugins",
-                .format_val    = ui_sys_fmt_global_summary,
-            };
-            (void)s5_ui_register_item(l2_cfg, &sys_theme);
-            (void)s5_ui_register_item(l2_cfg, &sys_save);
-            (void)s5_ui_register_item(l2_cfg, &sys_reset);
-            (void)s5_ui_register_item(l2_cfg, &sys_cnt);
-        }
+    S5UiHandle l1_cfg = s5_ui_add_l1_tab("System Setup", S5_UI_FOURCC_SYS);
+    if (l1_cfg >= 0) {
+        static const char *const k_theme_labels[S5_UI_THEME_COUNT] = {
+            "S5 Sub-Page",
+            "S5 Main Menu",
+            "Minimal",
+        };
+        static const S5UiItemSpec sys_theme = {
+            .plugin_fourcc = S5_UI_FOURCC_SYS,
+            .item_id       = 0xF001u,
+            .kind          = S5_UI_ENUM,
+            .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label         = "UI Style",
+            .enum_labels   = k_theme_labels,
+            .enum_count    = S5_UI_THEME_COUNT,
+            .get_val       = ui_sys_get_theme,
+            .set_val       = ui_sys_set_theme,
+        };
+        static const S5UiItemSpec sys_save = {
+            .plugin_fourcc = S5_UI_FOURCC_SYS,
+            .item_id       = 0xF002u,
+            .kind          = S5_UI_ACTION,
+            .label         = "Save Settings",
+            .on_action     = ui_sys_on_save_cfg,
+        };
+        static const S5UiItemSpec sys_reset = {
+            .plugin_fourcc = S5_UI_FOURCC_SYS,
+            .item_id       = 0xF003u,
+            .kind          = S5_UI_ACTION,
+            .label         = "Reset Defaults",
+            .on_action     = ui_sys_on_reset_defaults,
+        };
+        static const S5UiItemSpec sys_cnt = {
+            .plugin_fourcc = S5_UI_FOURCC_SYS,
+            .item_id       = 0xF004u,
+            .kind          = S5_UI_INFO,
+            .label         = "Active Plugins",
+            .format_val    = ui_sys_fmt_global_summary,
+        };
+        (void)s5_ui_register_item(l1_cfg, &sys_theme);
+        (void)s5_ui_register_item(l1_cfg, &sys_save);
+        (void)s5_ui_register_item(l1_cfg, &sys_reset);
+        (void)s5_ui_register_item(l1_cfg, &sys_cnt);
     }
 
     (void)s5_ui_cfg_load();
