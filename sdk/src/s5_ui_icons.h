@@ -249,6 +249,21 @@ static void ui_draw_rail_arrow(int32_t surf_h, int32_t cx, int32_t cy, int down,
     ui_ico_poly(surf_h, cx, cy, down ? tri_down : tri_up, 3u, col);
 }
 
+/* Authentic Panasonic S5D Headphone Volume open V-chevron (pixel-measured from 02_hpvol_slider.png):
+ * 50x28px sharp-miter 7px vertical-thickness chevron drawn as a filled 6-vert polygon for identical
+ * crisp rendering on DMP hardware OpenVG and software preview without stroke join drift. */
+static void ui_draw_s5_gauge_chevron(int32_t surf_h, int32_t cx, int32_t cy, int down, const uint32_t *col) {
+    static const int8_t chev_up[12] = {
+          0, -14,   25,  14,   19,  14,
+          0,  -7,  -19,  14,  -25,  14,
+    };
+    static const int8_t chev_dn[12] = {
+        -25, -14,  -19, -14,    0,   7,
+         19, -14,   25, -14,    0,  14,
+    };
+    ui_ico_poly(surf_h, cx, cy, down ? chev_dn : chev_up, 6u, col);
+}
+
 /* Authentic Panasonic S5D bottom-left U-turn return touch button (pixel-measured from real 14_power_save_mode.png):
  *   - Open-top U-shaped subtle #171717 (RGB 23,23,23) 3px rounded touch frame @ x=11..95, y=565..639 (r=10 bottom corners)
  *   - Crisp #DCDCDC sleek arrowhead (27,590)-(42,582)-(42,598) + smooth 14px semicircular U-turn (4.5px stroke) */

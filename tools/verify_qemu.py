@@ -1505,8 +1505,8 @@ def main() -> None:
                 assert right_leak == 0.0 and bottom_leak == 0.0, (
                     f"{label}: UI leaked outside 960x640 LCD scanout! right={right_leak} bottom={bottom_leak}"
                 )
-                chevron_band = float(np.max(canvas.fb[72:610, 895:915, :3]))
-                assert chevron_band > 0.1, f"{label}: expected UI content visible near x=904 inside 960px LCD!"
+                chevron_band = float(np.max(canvas.fb[72:610, 850:915, :3]))
+                assert chevron_band > 0.1, f"{label}: expected UI content visible near x=850..915 inside 960px LCD!"
 
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
@@ -1583,8 +1583,11 @@ def main() -> None:
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("lut17_drawer")
             canvas.save_png(out_png_dir / "lut17_drawer.png", crop=(960, 640))
-            # Cancel toggle drawer (LEFT), move DOWN x2 to row 2 ("LUT Strength" INT), open INT drawer & capture!
+            # Cancel toggle drawer (LEFT), move DOWN x2 to row 2 ("LUT Strength" INT), open INT drawer,
+            # step DOWN x6 (100% -> 70%) to exercise live vertical gauge fill + capture, then cancel (LEFT)!
             def_gate(0x01); def_gate(0x08); def_gate(0x08); def_gate(0x10)
+            for _ in range(6):
+                def_gate(0x08)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("lut17_int_drawer")

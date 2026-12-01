@@ -77,12 +77,16 @@
 #define S5_FDL_SIZE_S5_HDR     32u  /* S5-Native Style 2: Top category header above L-frame in Main Menu */
 #define S5_FDL_SIZE_S5_TITLE   40u  /* S5-Native Style 3: Power Save Mode blue sub-page title (desc=[40,40]) */
 #define S5_FDL_SIZE_S5_SUB     24u  /* S5-Native Style 1: Page counter / toast / secondary hints */
+#define S5_FDL_SIZE_S5_BIG     76u  /* S5-Native Style 5: Headphone Volume large numeric readout (cap ~65px) */
+#define S5_FDL_SIZE_S5_TICK    26u  /* S5-Native Style 6: Headphone Volume scale ticks & LEVEL label */
 
-#define S5_UI_STYLE_MAIN       0u
-#define S5_UI_STYLE_SUB        1u
-#define S5_UI_STYLE_S5_HDR     2u
-#define S5_UI_STYLE_S5_TITLE   3u
-#define S5_UI_STYLE_S5_VAL     4u
+#define S5_UI_STYLE_MAIN         0u
+#define S5_UI_STYLE_SUB          1u
+#define S5_UI_STYLE_S5_HDR       2u
+#define S5_UI_STYLE_S5_TITLE     3u
+#define S5_UI_STYLE_S5_VAL       4u
+#define S5_UI_STYLE_S5_GAUGE_NUM 5u
+#define S5_UI_STYLE_S5_TICK      6u
 
 /* Design Tokens — Luminol Minimal Theme (IEEE-754 float32 bit patterns — ZERO FPU/VFP!) */
 static const uint32_t C_BLACK[4]        = { F32_0_0,     F32_0_0,     F32_0_0,     F32_1_0 };
@@ -415,10 +419,12 @@ static uint32_t ui_color_rgba(uint32_t color_id) {
 
 static void ui_style_wh(uint32_t style, uint8_t *out_w, uint8_t *out_h) {
     if (ui_is_s5_theme()) {
-        if (style == S5_UI_STYLE_SUB)      { *out_w = 22u; *out_h = S5_FDL_SIZE_S5_SUB;   return; }
-        if (style == S5_UI_STYLE_S5_HDR)   { *out_w = 30u; *out_h = S5_FDL_SIZE_S5_HDR;   return; }
-        if (style == S5_UI_STYLE_S5_TITLE) { *out_w = 38u; *out_h = S5_FDL_SIZE_S5_TITLE; return; }
-        if (style == S5_UI_STYLE_S5_VAL)   { *out_w = 35u; *out_h = S5_FDL_SIZE_S5_MAIN;  return; }
+        if (style == S5_UI_STYLE_SUB)          { *out_w = 22u; *out_h = S5_FDL_SIZE_S5_SUB;   return; }
+        if (style == S5_UI_STYLE_S5_HDR)       { *out_w = 30u; *out_h = S5_FDL_SIZE_S5_HDR;   return; }
+        if (style == S5_UI_STYLE_S5_TITLE)     { *out_w = 38u; *out_h = S5_FDL_SIZE_S5_TITLE; return; }
+        if (style == S5_UI_STYLE_S5_VAL)       { *out_w = 35u; *out_h = S5_FDL_SIZE_S5_MAIN;  return; }
+        if (style == S5_UI_STYLE_S5_GAUGE_NUM) { *out_w = 68u; *out_h = S5_FDL_SIZE_S5_BIG;   return; }
+        if (style == S5_UI_STYLE_S5_TICK)      { *out_w = 24u; *out_h = S5_FDL_SIZE_S5_TICK;  return; }
         *out_w = 38u; *out_h = S5_FDL_SIZE_S5_MAIN;
         return;
     }
@@ -766,9 +772,9 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
     int32_t div_x = vp_w - 347; /* 613 on 960px LCD */
     if (div_x < vp_w / 2) div_x = vp_w / 2;
 
-    /* 1. Left 80% black scrim + 5px #323232 divider + #010101 right drawer backdrop */
+    /* 1. Left 80% black scrim + 5px #323232 divider (y=10..vp_h, exact match to 02_hpvol_slider.png) + #000000 right panel */
     ui_fill_solid_rect(surf_h, 0, 0, div_x, vp_h, C_S5_SCRIM_80);
-    ui_fill_solid_rect(surf_h, div_x, 0, 5, vp_h, C_S5_DRAWER_DIV);
+    ui_fill_solid_rect(surf_h, div_x, 10, 5, vp_h - 10, C_S5_DRAWER_DIV);
     ui_fill_solid_rect(surf_h, div_x + 5, 0, vp_w - (div_x + 5), vp_h, C_S5_BG);
 
     int32_t rx = div_x + 16; /* 629 on 960px LCD */
@@ -818,30 +824,114 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
             ui_fill_solid_rect(surf_h, vp_w - 10, thumb_y, 5, thumb_h, C_S5_SCROLL_THM);
         }
     } else if (drw->kind == S5_UI_DRAWER_INT) {
-        int32_t cx = rx + rw / 2;
-        int32_t y_up  = ry0 + rh + rh / 2;
-        int32_t y_box = ry0 + 2 * rh;
-        int32_t y_dn  = ry0 + 3 * rh + rh / 2;
-        int32_t y_rng = ry0 + 4 * rh + (rh - (int32_t)S5_FDL_SIZE_S5_SUB) / 2;
+        /* Authentic Panasonic S5D Headphone Volume Vertical Segmented Bar Gauge
+         * Pixel-calibrated 1:1 to real S5D__V29.bin `02_hpvol_slider.png`:
+         *   - Top crisp #DCDCDC large numeric readout (no loud amber box!)
+         *   - 15 vertical segments (25x22px, 2px black gaps, x=765..789, y=194..551)
+         *     filled bottom-up in #FFB316 amber over #282828 dark charcoal
+         *   - 3 right-aligned scale ticks (max / mid / min) to the left of the bar
+         *   - 2 sleek 50x28px sharp-miter open V-chevrons (up/down) to the right of the bar */
+        int32_t panel_x = div_x + 5;
+        int32_t panel_w = vp_w - panel_x;
+        int32_t bar_x   = div_x + 152; /* 765 on 960px LCD */
+        int32_t bar_w   = 25;
+        int32_t seg_h   = 22;
+        int32_t seg_gap = 2;
+        int32_t bar_y0  = 194;
+        if (vp_h > 640) {
+            bar_y0 += (vp_h - 640) / 2;
+        } else if (bar_y0 + 15 * (seg_h + seg_gap) > vp_h - 36) {
+            seg_h = (vp_h - bar_y0 - 36) / 15 - seg_gap;
+            if (seg_h < 10) seg_h = 10;
+        }
+        int32_t pitch = seg_h + seg_gap;
+        int32_t span  = (int32_t)sp->int_max - (int32_t)sp->int_min;
 
-        ui_draw_rail_arrow(surf_h, cx, y_up, 0, (drw->cur_val < sp->int_max) ? C_S5_WHITE_FG : C_S5_ICON_MUTED);
-        ui_fill_solid_rect(surf_h, rx, y_box, rw, rh, C_S5_AMBER);
+        /* 1. Top Large Readout (numeric + unit / LEVEL, or custom formatted string) */
+        if (!sp->format_val) {
+            char nbuf[14];
+            ui_fmt_i32_local(nbuf, sizeof(nbuf), drw->cur_val);
+            int32_t num_w = s5_ui_gfx_measure_text(S5_UI_STYLE_S5_GAUGE_NUM, nbuf);
+            int32_t y_num = bar_y0 - 140; /* 54 on 640px LCD -> cap 60..124 */
+            if (y_num < 18) y_num = 18;
 
-        char vbuf[S5_UI_VAL_TEXT_MAX];
-        s5_ui_format_int_value(drw->item, drw->cur_val, vbuf, sizeof(vbuf));
-        int32_t ty = y_box + (rh - (int32_t)S5_FDL_SIZE_S5_MAIN) / 2 - 1;
-        ui_draw_text_centered(surf_h, S5_UI_COL_DARK, S5_UI_STYLE_S5_VAL, rx + 10, ty, rw - 20, vbuf);
+            if (sp->int_unit && sp->int_unit[0]) {
+                int32_t unit_w  = s5_ui_gfx_measure_text(S5_UI_STYLE_S5_HDR, sp->int_unit);
+                int32_t tot_w   = num_w + 8 + unit_w;
+                int32_t start_x = panel_x + (panel_w - tot_w) / 2;
+                if (start_x < panel_x + 12) start_x = panel_x + 12;
+                ui_draw_text_col(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_GAUGE_NUM, start_x, y_num, nbuf);
+                ui_draw_text_col(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_HDR,
+                                 start_x + num_w + 8, y_num + 38, sp->int_unit);
+            } else {
+                const char *lbl = "LEVEL";
+                int32_t lbl_w   = s5_ui_gfx_measure_text(S5_UI_STYLE_S5_TICK, lbl);
+                int32_t tot_w   = lbl_w + 18 + num_w;
+                int32_t start_x = panel_x + (panel_w - tot_w) / 2;
+                if (start_x < panel_x + 12) start_x = panel_x + 12;
+                ui_draw_text_col(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_TICK, start_x, y_num + 43, lbl);
+                ui_draw_text_col(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_GAUGE_NUM,
+                                 start_x + lbl_w + 18, y_num, nbuf);
+            }
+        } else {
+            char vbuf[S5_UI_VAL_TEXT_MAX];
+            s5_ui_format_int_value(drw->item, drw->cur_val, vbuf, sizeof(vbuf));
+            int32_t y_txt = bar_y0 - 104;
+            if (y_txt < 24) y_txt = 24;
+            ui_draw_text_centered(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_VAL,
+                                  panel_x + 12, y_txt, panel_w - 24, vbuf);
+        }
 
-        ui_draw_rail_arrow(surf_h, cx, y_dn, 1, (drw->cur_val > sp->int_min) ? C_S5_WHITE_FG : C_S5_ICON_MUTED);
+        /* 2. 15 Vertical Segmented Bars (pure integer math — ZERO FPU!) */
+        int32_t filled = 0;
+        if (span > 0) {
+            int32_t rel = drw->cur_val - (int32_t)sp->int_min;
+            if (rel <= 0) {
+                filled = 0;
+            } else if (rel >= span) {
+                filled = 15;
+            } else {
+                filled = (rel * 15 + span / 2) / span;
+                if (filled < 1) filled = 1;
+                if (filled > 14) filled = 14;
+            }
+        }
+        for (int32_t s = 0; s < 15; ++s) {
+            int lit = ((15 - s) <= filled);
+            ui_fill_solid_rect(surf_h, bar_x, bar_y0 + s * pitch, bar_w, seg_h,
+                               lit ? C_S5_AMBER : C_S5_DLG_BTN_BG);
+        }
 
-        char rbuf[32], nbuf[14];
-        rbuf[0] = '\0';
-        ui_fmt_i32_local(nbuf, sizeof(nbuf), (int32_t)sp->int_min);
-        ui_str_append(rbuf, sizeof(rbuf), nbuf);
-        ui_str_append(rbuf, sizeof(rbuf), " .. ");
-        ui_fmt_i32_local(nbuf, sizeof(nbuf), (int32_t)sp->int_max);
-        ui_str_append(rbuf, sizeof(rbuf), nbuf);
-        ui_draw_text_centered(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_SUB, rx + 8, y_rng, rw - 16, rbuf);
+        /* 3. Scale Tick Labels (max / mid / min) right-aligned to the left of the bar */
+        int32_t tick_x = panel_x + 8;
+        int32_t tick_w = (bar_x - 16) - tick_x;
+        if (tick_w > 24) {
+            char tbuf[14];
+            if (span > 0) {
+                ui_fmt_i32_local(tbuf, sizeof(tbuf), (int32_t)sp->int_max);
+                ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_TICK,
+                                 tick_x, bar_y0 - 11, tick_w, 1, tbuf);
+            }
+            if (span >= 2) {
+                int32_t mid_v = ((int32_t)sp->int_min + (int32_t)sp->int_max + 1) / 2;
+                ui_fmt_i32_local(tbuf, sizeof(tbuf), mid_v);
+                ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_TICK,
+                                 tick_x, bar_y0 + 7 * pitch - 11, tick_w, 1, tbuf);
+            }
+            ui_fmt_i32_local(tbuf, sizeof(tbuf), (int32_t)sp->int_min);
+            ui_draw_text_fit(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_TICK,
+                             tick_x, bar_y0 + 14 * pitch + seg_h - 10, tick_w, 1, tbuf);
+        }
+
+        /* 4. Sleek Sharp-Miter Open Chevrons (Up / Down) to the right of the bar */
+        int32_t chev_x = bar_x + bar_w + 70; /* 860 on 960px LCD */
+        if (chev_x + 28 > vp_w) chev_x = vp_w - 28;
+        int32_t chev_up_y = bar_y0 + 76;              /* 270 on 640px LCD */
+        int32_t chev_dn_y = bar_y0 + 15 * pitch - 84; /* 470 on 640px LCD */
+        ui_draw_s5_gauge_chevron(surf_h, chev_x, chev_up_y, 0,
+                                 (drw->cur_val < sp->int_max) ? C_S5_WHITE_FG : C_S5_FRAME);
+        ui_draw_s5_gauge_chevron(surf_h, chev_x, chev_dn_y, 1,
+                                 (drw->cur_val > sp->int_min) ? C_S5_WHITE_FG : C_S5_FRAME);
     }
 
     /* 3. Redraw crisp bottom-left return button ON TOP of the 80% scrim (exact match to 15_sleep_mode_sub.png!) */

@@ -46,7 +46,6 @@
 
 #define BG_IO_CHUNK_BYTES      4096u
 #define BG_MODE_COUNT          10u /* 0=Off, 1=Built-in, 2..9 = 01.S5B..08.S5B */
-#define BG_OPACITY_COUNT       4u
 
 typedef void     (*page_compose_fn)(uint32_t page, uint32_t a1, uint32_t a2, uint32_t a3);
 typedef void     (*vg_finish_fn)(void);
@@ -65,8 +64,8 @@ static page_compose_fn  s_next_comp0 = 0;
 static page_compose_fn  s_next_comp1 = 0;
 
 /* User-configurable settings (persisted in A:\S5_UD_A/B.BIN via S5_UI_FLAG_PERSIST) */
-static int32_t          s_bg_mode     = 0; /* 0=Off, 1=Built-in, 2..9=SD 01..08 */
-static int32_t          s_opacity_idx = 1; /* 0=15%, 1=25%, 2=35%, 3=50% */
+static int32_t          s_bg_mode     = 0;  /* 0=Off, 1=Built-in, 2..9=SD 01..08 */
+static int32_t          s_opacity_pct = 25; /* 5..60% (step 5%, default 25% -> alpha=64) */
 static uint8_t          s_bg_ready    = 0u;
 static uint16_t        *s_bg_buf      = 0; /* 1.17 MiB RGB565 buffer from Core managed DRAM heap */
 
@@ -76,16 +75,10 @@ static uint32_t         s_last_blend_ms   = 0u;
 static uint32_t         s_last_finish_ms  = 0u;
 static uint32_t         s_last_dirty_rows = 0u;
 
-static const uint8_t OPACITY_ALPHA[BG_OPACITY_COUNT] = { 38u, 64u, 90u, 128u }; /* 15%, 25%, 35%, 50% */
-
 static const char *const BG_MODE_LABELS[BG_MODE_COUNT] = {
-    "关闭(原厂纯黑)", "内置暗纹",
-    "壁纸 01", "壁纸 02", "壁纸 03", "壁纸 04",
-    "壁纸 05", "壁纸 06", "壁纸 07", "壁纸 08",
-};
-
-static const char *const BG_OPACITY_LABELS[BG_OPACITY_COUNT] = {
-    "15% (极淡)", "25% (标准)", "35% (清晰)", "50% (浓郁)",
+    "OFF", "Built-in",
+    "Wallpaper 01", "Wallpaper 02", "Wallpaper 03", "Wallpaper 04",
+    "Wallpaper 05", "Wallpaper 06", "Wallpaper 07", "Wallpaper 08",
 };
 
 static inline int is_dark_page_marker(uint32_t v) {
@@ -374,10 +367,10 @@ static void blend_official_menu_fb(uint32_t fb_low_va) {
     const uint16_t *bg  = s_bg_buf;
     if (!bg) return;
 
-    int32_t op_i = s_opacity_idx;
-    if (op_i < 0) op_i = 0;
-    if (op_i >= (int32_t)BG_OPACITY_COUNT) op_i = (int32_t)(BG_OPACITY_COUNT - 1u);
-    uint8_t alpha    = OPACITY_ALPHA[op_i];
+    int32_t pct = s_opacity_pct;
+    if (pct < 5) pct = 5;
+    if (pct > 60) pct = 60;
+    uint8_t alpha    = (uint8_t)(((uint32_t)pct * 255u + 50u) / 100u);
     uint8_t slope_q7 = (uint8_t)(((uint32_t)alpha * 128u + 67u) / 68u);
 
     uint32_t dirty_rows = 0u;
@@ -534,15 +527,15 @@ static void bg_set_mode(void *ctx, int32_t v) {
     int rc = bg_apply_current();
     if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
         s_api->ui_invalidate();
-        if (rc == 0 && v > 0) s_api->ui_toast("退出回到官方菜单即生效", 1500u);
-        else if (rc == -10)   s_api->ui_toast("未找到 A:\\BG\\0X.S5B", 1500u);
-        else if (rc != 0)     s_api->ui_toast("壁纸格式无效(需960x640 RGB565)", 1500u);
+        if (rc == 0 && v > 0) s_api->ui_toast("Active in Panasonic Menu", 1500u);
+        else if (rc == -10)   s_api->ui_toast("Missing A:\\BG\\0X.S5B", 1500u);
+        else if (rc != 0)     s_api->ui_toast("Invalid BG (960x640 RGB565)", 1500u);
     }
 }
 
 static void bg_set_opacity(void *ctx, int32_t v) {
-    if (v < 0) v = 0;
-    if (v >= (int32_t)BG_OPACITY_COUNT) v = (int32_t)(BG_OPACITY_COUNT - 1u);
+    if (v < 5) v = 5;
+    if (v > 60) v = 60;
     *(int32_t *)ctx = v;
     if (s_api) s_api->ui_invalidate();
 }
@@ -552,9 +545,9 @@ static void bg_act_reload(void *ctx) {
     int rc = bg_apply_current();
     if (s_api) {
         s_api->ui_invalidate();
-        if (rc == 0) s_api->ui_toast(s_bg_ready ? "官方菜单壁纸已重载" : "已恢复原厂纯黑菜单", 1500u);
-        else if (rc == -10) s_api->ui_toast("未找到对应壁纸文件", 1500u);
-        else s_api->ui_toast("壁纸加载失败", 1500u);
+        if (rc == 0) s_api->ui_toast(s_bg_ready ? "Wallpaper Reloaded" : "Restored Pure Black Menu", 1500u);
+        else if (rc == -10) s_api->ui_toast("Wallpaper File Not Found", 1500u);
+        else s_api->ui_toast("Wallpaper Load Failed", 1500u);
     }
 }
 
@@ -564,7 +557,7 @@ static void bg_fmt_status(void *ctx, char *buf, uint32_t cap) {
     if (cap < 8u) return;
     buf[0] = '\0';
     if (!s_bg_ready || !s_bg_buf) {
-        str_append(buf, &pos, cap, "未启用 (0KB)");
+        str_append(buf, &pos, cap, "OFF (0KB)");
         return;
     }
     if (bg_has_heap()) {
@@ -604,11 +597,11 @@ int s5_plugin_init(const S5CoreApi *api) {
             .ctx = &s_bg_mode, .get_val = bg_get_i32, .set_val = bg_set_mode,
         },
         {
-            .plugin_fourcc = FOURCC_MNBG, .item_id = 2u, .kind = S5_UI_ENUM,
+            .plugin_fourcc = FOURCC_MNBG, .item_id = 2u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "Opacity",
-            .enum_labels = BG_OPACITY_LABELS, .enum_count = BG_OPACITY_COUNT,
-            .ctx = &s_opacity_idx, .get_val = bg_get_i32, .set_val = bg_set_opacity,
+            .int_min = 5, .int_max = 60, .int_step = 5, .int_fast_step = 15, .int_unit = "%",
+            .ctx = &s_opacity_pct, .get_val = bg_get_i32, .set_val = bg_set_opacity,
         },
         {
             .plugin_fourcc = FOURCC_MNBG, .item_id = 5u, .kind = S5_UI_INFO,
