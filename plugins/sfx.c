@@ -106,15 +106,15 @@ static const uint8_t SLOT_ORDER[SFX_SLOT_COUNT] = {
 };
 
 static const char *const SLOT_ENUM_LABELS[SFX_SLOT_COUNT] = {
-    "01 对焦音1", "02 对焦音2", "03 对焦音3",
-    "20 电快单1", "21 电快单2", "22 电快单3",
-    "11 电快连1", "12 电快连2", "13 电快连3",
-    "00 自拍音",
-    "14 慢门开1", "15 慢门开2", "16 慢门开3",
-    "17 慢门闭1", "18 慢门闭2", "19 慢门闭3",
-    "24 定时音",  "08 短单音",  "10 双音尾",  "09 长单音",
-    "04 警告音",  "05 状态长",  "06 录制音",  "07 长完成",
-    "23 极短音",  "25 备用25",  "26 备用26",  "27 循环警",
+    "01 AF Beep 1",   "02 AF Beep 2",   "03 AF Beep 3",
+    "20 E-Shut Sgl 1","21 E-Shut Sgl 2","22 E-Shut Sgl 3",
+    "11 E-Shut Con 1","12 E-Shut Con 2","13 E-Shut Con 3",
+    "00 Self-Timer",
+    "14 Slow Open 1", "15 Slow Open 2", "16 Slow Open 3",
+    "17 Slow Close 1","18 Slow Close 2","19 Slow Close 3",
+    "24 Timer Beep",  "08 Short Beep",  "10 Double Tail", "09 Long Beep",
+    "04 Warning",     "05 Status Long", "06 Rec Start",   "07 Long Done",
+    "23 Micro Beep",  "25 Spare 25",    "26 Spare 26",    "27 Loop Alert",
 };
 
 /* ============================================================================
@@ -673,7 +673,7 @@ static void sfx_fmt_pool_status(void *ctx, char *buf, uint32_t max_len) {
     if (max_len < 8u) return;
     buf[0] = '\0';
     str_append_u32(buf, &pos, max_len, sfx_custom_count());
-    str_append(buf, &pos, max_len, "槽 ");
+    str_append(buf, &pos, max_len, "s ");
     str_append_u32(buf, &pos, max_len, (sfx_used_bytes() + 1023u) / 1024u);
     str_append(buf, &pos, max_len, "K");
     if (sfx_has_heap()) {
@@ -694,13 +694,13 @@ static void sfx_fmt_slot_state(void *ctx, char *buf, uint32_t max_len) {
     if (max_len < 8u) return;
     buf[0] = '\0';
     if (s_mute_focus && is_focus_beep_slot(slot)) {
-        str_append(buf, &pos, max_len, "已静音(安全)");
+        str_append(buf, &pos, max_len, "Muted (Safe)");
     } else if (s_slot_has_custom[slot]) {
-        str_append(buf, &pos, max_len, "自定义 ");
+        str_append(buf, &pos, max_len, "Custom ");
         str_append_u32(buf, &pos, max_len, (s_slot_pcm_size[slot] + 1023u) / 1024u);
         str_append(buf, &pos, max_len, "KB");
     } else {
-        str_append(buf, &pos, max_len, "原厂 ");
+        str_append(buf, &pos, max_len, "Stock ");
         str_append_u32(buf, &pos, max_len, (s_stock_tbl[slot].size + 1023u) / 1024u);
         str_append(buf, &pos, max_len, "KB");
     }
@@ -715,11 +715,11 @@ static void sfx_act_load_all(void *ctx) {
     if (s_api) {
         s_api->ui_invalidate();
         if (n > 0u && too_large > 0u)
-            s_api->ui_toast("已加载部分(有WAV超3.0s)", 1800u);
+            s_api->ui_toast("Partial load (WAV > 3.0s)", 1800u);
         else if (n == 0u && too_large > 0u)
-            s_api->ui_toast("WAV超时(单槽最长3.0s)", 1800u);
+            s_api->ui_toast("WAV too long (max 3.0s/slot)", 1800u);
         else
-            s_api->ui_toast(n > 0u ? "已加载并保存自定义提示音" : "未找到卡内提示音文件", 1600u);
+            s_api->ui_toast(n > 0u ? "Loaded & saved custom SFX" : "No WAV files found on SD", 1600u);
     }
 }
 
@@ -732,7 +732,7 @@ static void sfx_act_restore_all(void *ctx) {
     sfx_persist_now(1);
     if (s_api) {
         s_api->ui_invalidate();
-        s_api->ui_toast("已恢复全部28槽原厂提示音", 1600u);
+        s_api->ui_toast("Restored all 28 stock sounds", 1600u);
     }
 }
 
@@ -747,15 +747,15 @@ static void sfx_act_load_cur(void *ctx) {
     if (s_api) {
         s_api->ui_invalidate();
         if (rc == 0)
-            s_api->ui_toast("当前槽位已更新并保存", 1500u);
+            s_api->ui_toast("Slot updated & saved", 1500u);
         else if (rc == -6)
-            s_api->ui_toast("WAV超时(单槽最长3.0s)", 1800u);
+            s_api->ui_toast("WAV too long (max 3.0s/slot)", 1800u);
         else if (rc == -5)
-            s_api->ui_toast("动态内存池空间不足", 1600u);
+            s_api->ui_toast("DRAM heap pool full", 1600u);
         else if (rc == -10)
-            s_api->ui_toast("未找到对应WAV提示音文件", 1600u);
+            s_api->ui_toast("Slot WAV file not found", 1600u);
         else
-            s_api->ui_toast("WAV格式不支持(仅16位PCM)", 1600u);
+            s_api->ui_toast("Unsupported WAV (16-bit PCM)", 1600u);
     }
 }
 
@@ -765,7 +765,7 @@ static void sfx_act_preview_cur(void *ctx) {
     audio_play_fn play = (audio_play_fn)(uintptr_t)(VA_AUDIO_PLAY | 1u);
     play(slot, SFX_PREVIEW_VOL_HIGH);
     if (s_api)
-        s_api->ui_toast("已触发当前槽位试听", 1200u);
+        s_api->ui_toast("Previewing sound slot", 1200u);
 }
 
 static void sfx_act_restore_cur(void *ctx) {
@@ -778,7 +778,7 @@ static void sfx_act_restore_cur(void *ctx) {
     sfx_persist_now(1);
     if (s_api) {
         s_api->ui_invalidate();
-        s_api->ui_toast("当前槽位已恢复原厂并保存", 1500u);
+        s_api->ui_toast("Slot restored to stock", 1500u);
     }
 }
 

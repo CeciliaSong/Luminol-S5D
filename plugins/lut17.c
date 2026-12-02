@@ -3726,16 +3726,26 @@ int s5_plugin_init(const S5CoreApi *api) {
         .ctx = &s_enabled, .get_val = get_i32, .set_val = set_enabled,
         .help = "Apply a 3D LUT to JPEG\nphotos in real time.\nRAW files stay untouched.",
     };
+    static const char *s_lut_enum_labels[255];
+    uint32_t lut_enum_cnt = 1u;
+    if (s_catalog_cnt == 0u) {
+        s_lut_enum_labels[0] = "No LUT";
+    } else {
+        uint32_t cap = (s_catalog_cnt > 254u) ? 254u : s_catalog_cnt;
+        s_lut_enum_labels[0] = "OFF";
+        for (uint32_t i = 0u; i < cap; ++i)
+            s_lut_enum_labels[i + 1u] = s_catalog[i].title;
+        lut_enum_cnt = cap + 1u;
+    }
     static S5UiItemSpec it_mode = {
-        .plugin_fourcc = FOURCC_LUT17, .item_id = 2u, .kind = S5_UI_INT,
+        .plugin_fourcc = FOURCC_LUT17, .item_id = 2u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "LUT Slot",
-        .int_min = 0, .int_max = 0, .int_step = 1, .int_fast_step = 1,
         .ctx = &s_mode, .get_val = get_i32, .set_val = set_mode, .format_val = format_mode,
-        .help = "Select a .s5l LUT file\nfrom A:\\LUTS or B:\\LUTS\non the SD card.",
+        .help = "Select a .S5L/.VLT/.CUBE\nLUT file from A:\\LUT or\nB:\\LUT on the SD card.",
     };
-    it_mode.int_max = (int16_t)s_catalog_cnt;
-    it_mode.int_fast_step = (s_catalog_cnt >= 20u) ? 10 : 1;
+    it_mode.enum_labels = s_lut_enum_labels;
+    it_mode.enum_count  = (uint8_t)lut_enum_cnt;
     static const S5UiItemSpec it_str = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 3u, .kind = S5_UI_INT,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
@@ -3766,12 +3776,21 @@ int s5_plugin_init(const S5CoreApi *api) {
         .ctx = &s_lv_sync, .get_val = get_i32, .set_val = set_lv_sync,
         .help = "Preview the active LUT\nin LCD / EVF Live View\nvia ISP View Assist.",
     };
+    static const char *const STAMP_FMT_LABELS[7] = {
+        "OFF",
+        "'YY M D",
+        "M D 'YY",
+        "D HH:MM",
+        "'YY MM DD",
+        "YYYY.MM.DD",
+        "'YY M D HM",
+    };
     static const S5UiItemSpec it_stamp = {
-        .plugin_fourcc = FOURCC_LUT17, .item_id = 10u, .kind = S5_UI_INT,
+        .plugin_fourcc = FOURCC_LUT17, .item_id = 10u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
         .refresh_ms = 1000u,
         .label = "Date Stamp",
-        .int_min = 0, .int_max = 6, .int_step = 1, .int_fast_step = 1,
+        .enum_labels = STAMP_FMT_LABELS, .enum_count = 7u,
         .ctx = &s_stamp_fmt, .get_val = get_i32, .set_val = set_stamp_fmt,
         .format_val = format_stamp_fmt,
         .help = "Imprint a retro amber\ndate stamp onto captured\nJPEG photos.",

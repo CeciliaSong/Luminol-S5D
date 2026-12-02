@@ -1338,13 +1338,13 @@ static void fl_set_ttl_mode(void *ctx, int32_t v) {
         *(int32_t *)ctx = prev;
     if (s_api && s_api->ui_is_open()) {
         if (!ok) {
-            s_api->ui_toast("TTL 补丁字节校验失败，已中止", 2200u);
+            s_api->ui_toast("TTL byte guard failed, aborted", 2200u);
         } else if (v != TTL_MODE_OFF && !s_hss_warned) {
             s_hss_warned = 1;
             static const S5UiDialogSpec dlg = {
-                .title       = "HSS 高速同步安全提示",
-                .message     = "开启 TTL 延迟优化后，若使用 HSS 高速同步闪光，\n请务必先将此项切回「原厂关闭」，\n否则可能导致照片严重过曝。",
-                .btn_left    = "知道了",
+                .title       = "HSS Safety Notice",
+                .message     = "Turn TTL Delay Fix back to\nStock OFF before using HSS,\nor shots may severely overexpose.",
+                .btn_left    = "Got It",
                 .btn_right   = 0,
                 .default_btn = 0u,
                 .on_result   = 0,
@@ -1371,7 +1371,7 @@ static void fl_set_pf_fallback(void *ctx, int32_t v) {
     if (s_ttl_mode == TTL_MODE_SAFE_SINGLE) {
         int ok = ttl_apply(s_ttl_mode, s_ttl_compat);
         if (s_api && s_api->ui_is_open() && !ok)
-            s_api->ui_toast("单闪功率写入失败，已中止", 2000u);
+            s_api->ui_toast("Single flash write failed", 2000u);
     }
 }
 
@@ -1405,7 +1405,7 @@ static void fl_action_reset_params(void *ctx) {
     if (s_api) {
         s_api->ui_mark_cfg_dirty();
         s_api->ui_invalidate();
-        s_api->ui_toast("TTL 调校参数已恢复默认", 1600u);
+        s_api->ui_toast("TTL tuning defaults restored", 1600u);
     }
 }
 
@@ -1417,7 +1417,7 @@ static void fl_set_fps_mode(void *ctx, int32_t v) {
     if (!ok)
         *(int32_t *)ctx = prev;
     if (s_api && s_api->ui_is_open() && !ok)
-        s_api->ui_toast("帧率钩子校验失败，已中止", 2200u);
+        s_api->ui_toast("FPS hook verify failed, aborted", 2200u);
 }
 
 static void fl_set_mburst(void *ctx, int32_t v) {
@@ -1429,9 +1429,9 @@ static void fl_set_mburst(void *ctx, int32_t v) {
         *(int32_t *)ctx = prev;
     if (s_api && s_api->ui_is_open()) {
         if (!ok)
-            s_api->ui_toast("M档连拍挂钩失败，已回滚", 2200u);
+            s_api->ui_toast("M-burst hook failed, reverted", 2200u);
         else if (en)
-            s_api->ui_toast("M档连拍已开启 (TTL/关闪自动透传)", 1800u);
+            s_api->ui_toast("M-burst ON (TTL auto-bypass)", 1800u);
     }
 }
 
@@ -1444,9 +1444,9 @@ static void fl_set_fn2(void *ctx, int32_t v) {
         *(int32_t *)ctx = prev;
     if (s_api && s_api->ui_is_open()) {
         if (!ok)
-            s_api->ui_toast("Fn2 预览挂钩失败，已回滚", 2200u);
+            s_api->ui_toast("Fn2 hook failed, reverted", 2200u);
         else if (en)
-            s_api->ui_toast("需设机身 Fn2=关 且 始终显示预览=开", 2200u);
+            s_api->ui_toast("Set body Fn2=OFF & Constant Prev=ON", 2200u);
     }
 }
 
@@ -1465,7 +1465,7 @@ static void fl_action_reset_all(void *ctx) {
     if (s_api) {
         s_api->ui_mark_cfg_dirty();
         s_api->ui_invalidate();
-        s_api->ui_toast("全部闪光灯补丁已逐字节回滚原厂", 1800u);
+        s_api->ui_toast("All flash patches reverted", 1800u);
     }
 }
 
@@ -1474,35 +1474,35 @@ static void fl_fmt_fps(void *ctx, char *buf, uint32_t cap) {
     uint32_t pos = 0u;
     uint32_t fps = *(const volatile uint32_t *)(uintptr_t)ADDR_LIVE_FPS;
     str_append_u32(buf, &pos, cap, fps);
-    str_append(buf, &pos, cap, "fps / 切");
+    str_append(buf, &pos, cap, "fps (#");
     str_append_u32(buf, &pos, cap, s_f120.switches);
-    str_append(buf, &pos, cap, "次");
+    str_append(buf, &pos, cap, ")");
 }
 
 static void fl_fmt_ttl_stat(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     if (s_ttl_mode == TTL_MODE_OFF) {
-        str_copy(buf, "原厂关闭", cap);
+        str_copy(buf, "Stock OFF", cap);
         return;
     }
     if (s_ttl_mode == TTL_MODE_STOCK_OPT) {
-        str_copy(buf, "双闪提速 P=280", cap);
+        str_copy(buf, "Dual Fast P=280", cap);
         return;
     }
     uint32_t pos = 0u;
     if (s_ttl_mode == TTL_MODE_SAFE_SINGLE) {
-        str_append(buf, &pos, cap, "稳妥单闪 P=");
+        str_append(buf, &pos, cap, "Safe P=");
         str_append_u32(buf, &pos, cap, (uint32_t)s_pf_fallback);
         return;
     }
     static const char *const TIER_NAMES[6] = {
-        "亮区", "极速低", "极速中", "极速高", "未稳", "近距"
+        "BRT", "LO", "MID", "HI", "RAW", "NEAR"
     };
     static const char *const FAIL_NAMES[5] = {
         "", "(G0)", "(G1)", "(TV)", "(SV)"
     };
     uint8_t t = s_ttl.tier;
-    str_append(buf, &pos, cap, (t < 6u) ? TIER_NAMES[t] : "待机");
+    str_append(buf, &pos, cap, (t < 6u) ? TIER_NAMES[t] : "IDLE");
     if (t == 4u && s_ttl_hw_fail < 5u)
         str_append(buf, &pos, cap, FAIL_NAMES[s_ttl_hw_fail]);
     str_append(buf, &pos, cap, " P=");
@@ -1515,11 +1515,11 @@ static void fl_fmt_ttl_dist(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t pos = 0u;
     uint8_t b = s_ttl.last_bounce;
-    str_append(buf, &pos, cap, (b == 1u) ? "跳闪 " : ((b == 2u) ? "兼容 " : "直闪 "));
+    str_append(buf, &pos, cap, (b == 1u) ? "BNC " : ((b == 2u) ? "CMP " : "DIR "));
     if (s_ttl.last_dist_mm == 0u)
-        str_append(buf, &pos, cap, "距离N/A");
+        str_append(buf, &pos, cap, "N/A");
     else if (s_ttl.last_dist_mm == 0xFFFFu)
-        str_append(buf, &pos, cap, "无穷远");
+        str_append(buf, &pos, cap, "INF");
     else {
         str_append_u32(buf, &pos, cap, s_ttl.last_dist_mm);
         str_append(buf, &pos, cap, "mm");
@@ -1529,7 +1529,7 @@ static void fl_fmt_ttl_dist(void *ctx, char *buf, uint32_t cap) {
 static void fl_fmt_mb_stat(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     static const char *const MB_FAIL[6] = {
-        "就绪", "关", "拦RDY0", "拦TTL", "拦HND", "拦CFG0"
+        "RDY", "OFF", "RDY0", "TTL", "HND", "CFG0"
     };
     uint32_t pos = 0u;
     uint8_t f = s_mb_fail;
@@ -1544,11 +1544,11 @@ static void fl_fmt_fn2_stat(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t pos = 0u;
     if (!s_fn2_en) {
-        str_copy(buf, "未开启", cap);
+        str_copy(buf, "Disabled", cap);
         return;
     }
     uint8_t ph = s_fn2.phase;
-    str_append(buf, &pos, cap, (ph == 2u) ? "预览 " : ((ph == 1u) ? "切 " : "待 "));
+    str_append(buf, &pos, cap, (ph == 2u) ? "PRV " : ((ph == 1u) ? "SW " : "IDLE "));
     str_append(buf, &pos, cap, "T=");
     str_append_u32(buf, &pos, cap, s_fn2.tick_count % 10000u);
     str_append(buf, &pos, cap, " S=");
@@ -1560,10 +1560,10 @@ static void fl_fmt_fn2_stat(void *ctx, char *buf, uint32_t cap) {
 static void fl_fmt_guards(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     if (s_guard_err_mask == 0u) {
-        str_copy(buf, "全部守卫正常", cap);
+        str_copy(buf, "All Guards OK", cap);
     } else {
         uint32_t pos = 0u;
-        str_append(buf, &pos, cap, "异常码=");
+        str_append(buf, &pos, cap, "ERR=");
         str_append_u32(buf, &pos, cap, s_guard_err_mask);
     }
 }
@@ -1603,63 +1603,70 @@ int s5_plugin_init(const S5CoreApi *api) {
         return -2;
     }
 
-    /* 2. Register Luminol UI Tab: "闪光灯优化" -> "功能开关" / "参数调校" / "运行状态" */
-    S5UiHandle l1 = api->ui_add_l1_tab("闪光灯优化", FOURCC_FLSH);
+    /* 2. Register Luminol UI Tab: "Flash Tuning" -> "Controls" / "Parameters" / "Status" */
+    S5UiHandle l1 = api->ui_add_l1_tab("Flash Tuning", FOURCC_FLSH);
     if (l1 < 0) return -10;
 
-    S5UiHandle l2_ctl = api->ui_add_l2_tab(l1, "功能开关");
+    S5UiHandle l2_ctl = api->ui_add_l2_tab(l1, "Controls");
     if (l2_ctl < 0) return -11;
 
     static const char *const TTL_LABELS[4] = {
-        "原厂关闭", "自适应 v4.5", "稳妥单闪", "双闪提速",
+        "Stock OFF", "Adaptive v4.5", "Safe Single", "Dual Fast",
     };
     static const char *const FPS_LABELS[5] = {
-        "原厂 60fps", "插灯120(EVF)", "插灯120(DFD)", "锁120(EVF)", "锁120(DFD)",
+        "Stock 60fps", "Flash 120 (EVF)", "Flash 120 (DFD)", "Lock 120 (EVF)", "Lock 120 (DFD)",
     };
 
     static const S5UiItemSpec ctl_items[7] = {
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "TTL延迟优化",
+            .label = "TTL Delay Fix",
             .enum_labels = TTL_LABELS, .enum_count = 4u,
             .ctx = &s_ttl_mode, .get_val = fl_get_i32, .set_val = fl_set_ttl_mode,
+            .help = "Reduce TTL pre-flash\nshutter lag via adaptive\nor single-pulse metering.",
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 2u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "旧副厂灯兼容",
+            .label = "3rd-Party Compat",
             .ctx = &s_ttl_compat, .get_val = fl_get_i32, .set_val = fl_set_ttl_compat,
+            .help = "Treat legacy 3rd-party\nflashes without bounce\nreporting as bounce-ready.",
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 7u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "回退锁单闪功率",
+            .label = "Fallback Power Lock",
             .ctx = &s_ttl_fb_lock, .get_val = fl_get_i32, .set_val = fl_set_ttl_fb_lock,
+            .help = "Lock fallback pre-flash\npower to Single/FB value\non bright scenes.",
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "帧率策略",
+            .label = "Live View FPS",
             .enum_labels = FPS_LABELS, .enum_count = 5u,
             .ctx = &s_fps_mode, .get_val = fl_get_i32, .set_val = fl_set_fps_mode,
+            .help = "Keep 120fps Live View\nwhen flash is mounted\n(EVF or DFD mode).",
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 4u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "M档连拍修复",
+            .label = "M-Mode Burst Fix",
             .ctx = &s_mburst_en, .get_val = fl_get_i32, .set_val = fl_set_mburst,
+            .help = "Fix manual-flash burst\nlockout while auto-passing\nTTL and flash-off shots.",
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 5u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "Fn2实时预览",
+            .label = "Fn2 Live Preview",
             .ctx = &s_fn2_en, .get_val = fl_get_i32, .set_val = fl_set_fn2,
+            .help = "Use Fn2 to toggle Live\nView exposure preview\nwith studio strobes.",
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 6u, .kind = S5_UI_ACTION,
-            .label = "全部恢复原厂",
+            .label = "Restore All Stock",
             .on_action = fl_action_reset_all,
+            .help = "Revert every flash patch\nbyte-for-byte back to\nstock firmware.",
         },
     };
     for (uint32_t i = 0u; i < 7u; ++i) {
@@ -1667,42 +1674,42 @@ int s5_plugin_init(const S5CoreApi *api) {
             return -12;
     }
 
-    S5UiHandle l2_tune = api->ui_add_l2_tab(l1, "参数调校");
+    S5UiHandle l2_tune = api->ui_add_l2_tab(l1, "Parameters");
     if (l2_tune < 0) return -15;
 
     static const S5UiItemSpec tune_items[7] = {
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 30u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "单闪/回退功率",
+            .label = "Single/FB Power",
             .int_min = 100, .int_max = 450, .int_step = 5, .int_fast_step = 25,
             .ctx = &s_pf_fallback, .get_val = fl_get_i32, .set_val = fl_set_pf_fallback,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 31u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "极速低档功率",
+            .label = "Fast Low Power",
             .int_min = 100, .int_max = 400, .int_step = 5, .int_fast_step = 25,
             .ctx = &s_pf_low, .get_val = fl_get_i32, .set_val = fl_set_pf_low,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 32u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "极速中档功率",
+            .label = "Fast Mid Power",
             .int_min = 80, .int_max = 320, .int_step = 5, .int_fast_step = 25,
             .ctx = &s_pf_mid, .get_val = fl_get_i32, .set_val = fl_set_pf_mid,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 33u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "极速高档功率",
+            .label = "Fast High Power",
             .int_min = 60, .int_max = 280, .int_step = 5, .int_fast_step = 25,
             .ctx = &s_pf_high, .get_val = fl_get_i32, .set_val = fl_set_pf_high,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 34u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "亮区回退阈值",
+            .label = "Bright Threshold",
             .int_min = 10, .int_max = 60, .int_step = 2, .int_fast_step = 10,
             .int_unit = "k",
             .ctx = &s_amb_thresh_k, .get_val = fl_get_i32, .set_val = fl_set_amb_thresh_k,
@@ -1710,14 +1717,13 @@ int s5_plugin_init(const S5CoreApi *api) {
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 35u, .kind = S5_UI_INT,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "亮区回退格数",
+            .label = "Bright Min Zones",
             .int_min = 1, .int_max = 36, .int_step = 1, .int_fast_step = 5,
-            .int_unit = "格",
             .ctx = &s_bright_min, .get_val = fl_get_i32, .set_val = fl_set_bright_min,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 36u, .kind = S5_UI_ACTION,
-            .label = "重置参数默认",
+            .label = "Reset Parameters",
             .on_action = fl_action_reset_params,
         },
     };
@@ -1726,43 +1732,43 @@ int s5_plugin_init(const S5CoreApi *api) {
             return -16;
     }
 
-    S5UiHandle l2_stat = api->ui_add_l2_tab(l1, "运行状态");
+    S5UiHandle l2_stat = api->ui_add_l2_tab(l1, "Status");
     if (l2_stat < 0) return -20;
 
     static const S5UiItemSpec stat_items[7] = {
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 20u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
-            .label = "实时帧率", .format_val = fl_fmt_fps,
+            .label = "Current FPS", .format_val = fl_fmt_fps,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 21u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
-            .label = "TTL 测光状态", .format_val = fl_fmt_ttl_stat,
+            .label = "TTL Metering", .format_val = fl_fmt_ttl_stat,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 22u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
-            .label = "灯头与对焦距", .format_val = fl_fmt_ttl_dist,
+            .label = "Head & Focus Dist", .format_val = fl_fmt_ttl_dist,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 23u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
-            .label = "M档连拍统计", .format_val = fl_fmt_mb_stat,
+            .label = "M-Burst Stats", .format_val = fl_fmt_mb_stat,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 24u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE, .refresh_ms = 250u,
-            .label = "Fn2 预览状态", .format_val = fl_fmt_fn2_stat,
+            .label = "Fn2 Preview State", .format_val = fl_fmt_fn2_stat,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 25u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "字节守卫状态", .format_val = fl_fmt_guards,
+            .label = "Guard Integrity", .format_val = fl_fmt_guards,
         },
         {
             .plugin_fourcc = FOURCC_FLSH, .item_id = 26u, .kind = S5_UI_INFO,
-            .label = "插件版本", .format_val = fl_fmt_version,
+            .label = "Plugin Version", .format_val = fl_fmt_version,
         },
     };
     for (uint32_t i = 0u; i < 7u; ++i) {
