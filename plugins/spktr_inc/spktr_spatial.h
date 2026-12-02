@@ -1525,14 +1525,14 @@ static SPK_NOINLINE void spk_opt_apply_row_u8_direct_neon(uint8_t *y_row, int8_t
     }
 }
 
-static SPK_HOT_NOINLINE void spk_opt_hf5_encode4_neon(const float prev[3][4],
-                                                      const float cur[3][4],
-                                                      const float nxt[3][4],
-                                                      const float acc_pair[3][2],
+static SPK_HOT_NOINLINE void spk_opt_hf5_encode4_neon(const float (*prev)[4],
+                                                      const float (*cur)[4],
+                                                      const float (*nxt)[4],
+                                                      const float (*acc_pair)[2],
                                                       int do_lr,
                                                       SpkOptScratch *sc,
                                                       uint8_t *yp,
-                                                      float pair_rgb[3][2]) {
+                                                      float (*pair_rgb)[2]) {
     const SpkOptPlan *plan = sc->plan;
     for (uint32_t c = 0u; c < 3u; ++c) {
         float32x4_t vp = vld1q_f32(prev[c]);

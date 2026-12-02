@@ -48,6 +48,7 @@ def main() -> None:
     exp = mod_man["exported_symbols"]
     ledger_addr = int(exp["g_plugin_ledger"], 16)
     core_shutdown_addr = int(exp["core_shutdown"], 16)
+    set_theme_fn = int(exp["s5_ui_set_theme"], 16) | 1
 
     with tempfile.TemporaryDirectory(prefix="s5-cnlang-qemu-") as td:
         td_path = Path(td)
@@ -121,10 +122,15 @@ def main() -> None:
             g.wmem(0x0B1C3D6C, struct.pack("<I", 1))
             g.wmem(0x0B14BF4C, struct.pack("<I", 0x0B14BF50))
 
-            # 2. Open Control Panel -> Row 0 ("Language Override") -> step right: Stock(0) -> SC(1, ID 6)
+            # 2. Open Control Panel (Minimal theme) -> Row 0 ("Language Override") -> step right: Stock(0) -> SC(1, ID 6)
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
 
             def key(b0: int = 0, b1: int = 0) -> None:
+                if b1 == 0x01:
+                    b1 = 0x04
+                elif b1 == 0x02:
+                    b1 = 0x08
                 pkt = bytearray(0x58)
                 struct.pack_into("<I", pkt, 4, b0)
                 struct.pack_into("<I", pkt, 0x14, b1)
