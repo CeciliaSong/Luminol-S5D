@@ -338,6 +338,7 @@ def main() -> None:
     exp = mod_man["exported_symbols"]
     ledger_addr = int(exp["g_plugin_ledger"], 16)
     core_shutdown_addr = int(exp["core_shutdown"], 16)
+    set_theme_fn = int(exp["s5_ui_set_theme"], 16) | 1
 
     orig_y, orig_c = make_test_nv16()
     s5l_id = bake_s5l.bake_s5l_bytes(bake_s5l.preset_identity, "Identity Test")
@@ -493,10 +494,17 @@ def main() -> None:
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             led = vq.read_ledger(g, ledger_addr)
             assert led["loaded_count"] == 1 and led["records"][0]["name"] == "lut17.s5p", f"Load failed: {led}"
-            # Open Control Panel (focus lands directly on L1 "高精度LUT" -> Right List Row 0!)
+            # Open Control Panel in Minimal theme (focus lands directly on L1 "LUT" -> Right List Row 0!)
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
 
             def key(b0: int = 0, b1: int = 0):
+                # Real DC-S5 hardware Front Dial bits are 0x01=CW (DIAL_R), 0x02=CCW (DIAL_L);
+                # translate legacy test calls (0x01=DIAL_L, 0x02=DIAL_R) to Rear Dial 0x04/0x08.
+                if b1 == 0x01:
+                    b1 = 0x04
+                elif b1 == 0x02:
+                    b1 = 0x08
                 pkt = bytearray(0x58)
                 struct.pack_into("<I", pkt, 4, b0)
                 struct.pack_into("<I", pkt, 0x14, b1)
@@ -1890,10 +1898,11 @@ def main() -> None:
             pkt_b0_after = struct.unpack("<I", g.rmem(0x0A002FF0 + 0x48 + 4, 4))[0]
             assert pkt_b0_after == 0x00000100, f"Expected surgical strip 0x00000100, got 0x{pkt_b0_after:08X}"
 
-            # Open Luminol -> L1(LEFT) -> 全局设置(DOWN) -> L2(RIGHT) -> 按键映射(DOWN x2) -> Row 0 (RIGHT) -> SET (Learn)
+            # Open Luminol -> L1(LEFT) -> Plugin List(DOWN) -> 按键映射(DOWN) -> Row 0 (RIGHT) -> SET (Learn)
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             assert phys_tick(b0=0) == 1
-            for seq_b0 in (0x01, K_DOWN, 0x02, K_DOWN, K_DOWN, 0x02, K_SET):
+            for seq_b0 in (0x01, K_DOWN, K_DOWN, 0x02, K_SET):
                 assert phys_tick(b0=seq_b0) == 1, f"Luminol key nav step 0x{seq_b0:X} failed"
             # Learn dialog active -> capture Lens Fn (b1=0x8000)
             assert phys_tick(b1=0x8000) == 1, "Key Learn did not capture Lens Fn!"

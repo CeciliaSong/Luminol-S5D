@@ -170,6 +170,7 @@
     { "name": "s5_fw_osd_get_lang",         "domain": "postboot1", "addr": "0x073636A6", "isa": "thumb", "kind": "func", "ret": "uint8_t",          "args": "void", "group": "ui" },
     { "name": "s5_fw_osd_get_char",         "domain": "postboot1", "addr": "0x073636AC", "isa": "thumb", "kind": "func", "ret": "uint16_t",         "args": "uint32_t str_id, uint32_t char_idx", "group": "ui" },
     { "name": "s5_fw_osd_get_str",          "domain": "postboot1", "addr": "0x073636F2", "isa": "thumb", "kind": "func", "ret": "const uint16_t *", "args": "uint32_t str_id", "group": "ui" },
+    { "name": "s5_fw_ui_release_message",   "domain": "program",   "addr": "0x067F0DD0", "isa": "thumb", "kind": "func", "ret": "void",             "args": "void *message", "group": "ui", "note": "Return UI message payload to the stock RTOS pool" },
     { "name": "s5_fw_avio_set_wfm",         "domain": "program",   "addr": "0x0678DA82", "isa": "thumb", "kind": "func", "ret": "void",             "args": "uint32_t type, uint32_t h_pos, uint32_t v_pos, uint32_t h_size, uint32_t v_size", "group": "osd" },
     { "name": "s5_fw_pb1_wfm_update",       "domain": "postboot1", "addr": "0x0733E5C8", "isa": "thumb", "kind": "func", "ret": "void",             "args": "void", "group": "osd" },
 
@@ -199,6 +200,7 @@
     { "id": "key_dispatch_call",    "domain": "program",   "addr": "0x064759C6", "kind": "bl_callsite",     "expected_target": "0x06643680" },
     { "id": "ui_heartbeat_call",    "domain": "program",   "addr": "0x06475E62", "kind": "bl_callsite",     "expected_target": "0x06832C1C" },
     { "id": "phys_key_gate_call",   "domain": "program",   "addr": "0x06642F5C", "kind": "bl_callsite",     "expected_target": "0x066BFD22" },
+    { "id": "ui_touch_message_call", "domain": "program",  "addr": "0x06475BCC", "kind": "bl_callsite",     "expected_target": "0x0686697C", "note": "uiTSK001 message 0x11F410, rear touch packet before native dispatch" },
     { "id": "online_manual_call",         "domain": "program",   "addr": "0x0685942A", "kind": "bl_callsite",     "expected_target": "0x068A35A6" },
     { "id": "setup_pixel_ref_call",       "domain": "program",   "addr": "0x068596AE", "kind": "bl_callsite",     "expected_target": "0x06825F18" },
     { "id": "fn_lut_select_call",         "domain": "program",   "addr": "0x0686A074", "kind": "bl_callsite",     "expected_target": "0x06465A02" },
