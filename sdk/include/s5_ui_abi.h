@@ -344,6 +344,7 @@ int  s5_ui_is_rendering(void);
 /* Internal Core <-> UI Manager API (linked into S5_DEVKIT.BIN) */
 void       s5_ui_init(void);
 void       s5_ui_install_hooks(void);
+void       s5_ui_install_egl_hook(void);
 void       s5_ui_set_loading_owner(int32_t owner_slot);
 void       s5_ui_rollback_owner(int32_t owner_slot);
 void       s5_ui_finalize_boot(void);
@@ -381,6 +382,23 @@ void       s5_ui_render_overlay(uint32_t dpy, uint32_t surf);
 void       s5_ui_gfx_fill_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgba8);
 void       s5_ui_gfx_draw_text(int32_t x, int32_t y, uint8_t style, uint8_t color_id, const char *utf8);
 int32_t    s5_ui_gfx_measure_text(uint8_t style, const char *utf8);
+
+/* Internal touch actions emitted by the current rendered hit regions. */
+enum {
+    S5_UI_TOUCH_KEY = 1,
+    S5_UI_TOUCH_L1,
+    S5_UI_TOUCH_L2,
+    S5_UI_TOUCH_ITEM,
+    S5_UI_TOUCH_OPTION,
+    S5_UI_TOUCH_GAUGE,
+    S5_UI_TOUCH_DIALOG,
+    S5_UI_TOUCH_SCROLL,
+    S5_UI_TOUCH_BACK,
+    S5_UI_TOUCH_TOAST,
+};
+#define S5_UI_TOUCH_ACTION(kind, index) (((uint16_t)(kind) << 8) | (uint8_t)(index))
+uint16_t s5_ui_touch_hit(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+uint32_t s5_ui_get_touch_epoch(void);
 
 /* Right-side option drawer state (authentic Panasonic S5 Sleep Mode right drawer) */
 #define S5_UI_DRAWER_NONE         0u
