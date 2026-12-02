@@ -1954,24 +1954,16 @@ def main() -> None:
             touch_frame()
             touch(180, 510)  # System Setup.
             touch_frame()
+            # When EVF/LVF is active (0x0B14BFC0 == 1), rear-LCD touch MUST be ignored!
+            g.wmem(0x0B14BFC0, struct.pack("<I", 1))
+            touch(180, 120)
+            touch_frame()
+            assert "S5 Sub-Page" in text_draws and "Minimal" not in text_draws, text_draws
+            g.wmem(0x0B14BFC0, struct.pack("<I", 0))
+            touch_frame()
             touch(180, 120)  # UI Style.
             touch_frame()
-            touch(780, 200)  # S5 Main Menu.
-            touch_frame()
-            assert "<" in text_draws and "UI Style" in text_draws, text_draws
-            canvas.save_png(out_png_dir / "s5_main_lcd.png", crop=(960, 640))
-            render_display(True)
-            # The seventh zebra row is drawn even when the active page has fewer items.
-            assert canvas.fb[710, 300, 0] > 0.03 and canvas.fb[753, 300, 0] < 0.02
-            canvas.save_png(out_png_dir / "evf_s5_main.png")
-            def_gate(0x40)
-            render_display(True)
-            assert canvas.fb[162, 425, 0] > 0.5  # Tooltip follows S5 Main's first content row.
-            def_gate(0x40)
-            render_display(False)
-            touch(430, 100)
-            touch_frame()
-            touch(780, 280)  # Minimal.
+            touch(780, 200)  # Minimal (row 1).
             touch_frame()
             assert "Luminol" in text_draws and text_draws.get("<") == (26, 26), text_draws
             touch(28, 28)  # Back to the rail.

@@ -1316,7 +1316,7 @@ int s5_ui_handle_key(uint32_t key) {
     S5UiHandle active_l1 = (l1_cnt > 0u) ? l1_ids[s_l1_sel] : S5_UI_PAGE_ROOT;
     uint32_t l2_cnt = ui_collect_l2_tabs(active_l1, l2_ids, S5_UI_MAX_PAGES);
     int is_subpage_theme = (s_ui_theme == S5_UI_THEME_S5_SUBPAGE);
-    int use_drawer = (s_ui_theme == S5_UI_THEME_S5_SUBPAGE || s_ui_theme == S5_UI_THEME_S5_MAIN);
+    int use_drawer = (s_ui_theme == S5_UI_THEME_S5_SUBPAGE);
 
     /* 2. Left Primary Vertical Rail / Sub-Page Root Module List (一级菜单 / 根子项页) */
     if (s_focus_zone == S5_UI_FOCUS_L1) {
@@ -1948,7 +1948,6 @@ void s5_ui_finalize_boot(void) {
     if (l1_cfg >= 0) {
         static const char *const k_theme_labels[S5_UI_THEME_COUNT] = {
             "S5 Sub-Page",
-            "S5 Main Menu",
             "Minimal",
         };
         static const S5UiItemSpec sys_theme = {
@@ -1961,7 +1960,7 @@ void s5_ui_finalize_boot(void) {
             .enum_count    = S5_UI_THEME_COUNT,
             .get_val       = ui_sys_get_theme,
             .set_val       = ui_sys_set_theme,
-            .help          = "Select menu style:\nS5 Sub-Page, S5 Main\nMenu, or Minimal.",
+            .help          = "Select menu style:\nS5 Sub-Page or Minimal.",
         };
         static const S5UiItemSpec sys_save = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
@@ -2374,6 +2373,13 @@ static void ui_hook_rear_touch(uint16_t *packet) {
     uint32_t x = packet[0];
     uint32_t y = packet[1];
     s5_fw_ui_release_message(packet);
+    /* Disable rear-LCD touch whenever LVF/EVF is active (0x0B14BFC0 != 0 -> EVF 1024x768)
+     * so nose/cheek contact while viewing through the EVF can never trigger Luminol UI! */
+    if (*(const volatile uint32_t *)(uintptr_t)0x0B14BFC0u != 0u) {
+        s_touch_down = 0u;
+        s_touch_cur  = 0u;
+        return;
+    }
     uint16_t action = overlay ? ui_track_rear_touch(event, (int32_t)x, (int32_t)y) : 0u;
     if (event == REAR_TOUCH_DOWN || event == REAR_TOUCH_UP)
         s5_ui_diag_event("TOUC", event, (x << 16) | y, action);
@@ -2775,6 +2781,7 @@ uint8_t s5_ui_get_theme(void) {
 }
 
 void s5_ui_set_theme(uint8_t theme) {
+    if (theme == 2u) theme = S5_UI_THEME_MINIMAL; /* upgrade legacy KV value */
     s_ui_theme = (theme < S5_UI_THEME_COUNT) ? theme : S5_UI_THEME_S5_SUBPAGE;
     ui_sync_active_content_page(0);
 }

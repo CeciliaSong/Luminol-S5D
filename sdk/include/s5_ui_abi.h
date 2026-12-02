@@ -85,9 +85,8 @@ typedef enum {
 
 /* Built-in UI visual themes (persisted under __core__ in A:\S5_UD_A.BIN) */
 #define S5_UI_THEME_S5_SUBPAGE    0u    /* Authentic S5 Power Save Mode sub-page + right drawer (default) */
-#define S5_UI_THEME_S5_MAIN       1u    /* Authentic S5 3-zone color-coded main menu + right drawer */
-#define S5_UI_THEME_MINIMAL       2u    /* Original Luminol minimal pure-black layout */
-#define S5_UI_THEME_COUNT         3u
+#define S5_UI_THEME_MINIMAL       1u    /* Original Luminol minimal pure-black layout */
+#define S5_UI_THEME_COUNT         2u
 #define S5_UI_THEME_S5_NATIVE     S5_UI_THEME_S5_SUBPAGE
 
 /* Standard UI key codes (matching verified DC-S5 V2.9 0x0663EB5A / 0x06F10054 table:

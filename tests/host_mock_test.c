@@ -579,15 +579,11 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (cursor=0: "UI Style") */
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Open Theme right drawer */
     assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->count == S5_UI_THEME_COUNT);
-    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* select S5_MAIN (1) */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* confirm -> S5_MAIN */
-    assert(s5_ui_is_drawer_open() == 0 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
-    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
-    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
-    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1); /* Select Sub-Page inside the drawer. */
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
-    assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* select MINIMAL (1) */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* confirm -> MINIMAL */
+    assert(s5_ui_is_drawer_open() == 0 && s5_ui_get_theme() == S5_UI_THEME_MINIMAL);
+    /* In Minimal theme, DIAL_R/DIAL_L step cursor in LIST; SET steps enum back to S5_SUBPAGE */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1 && s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("System Setup") */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "Plugin List" */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> slot 0 tab */
@@ -614,13 +610,17 @@ static void test_ui_framework(void) {
     assert(g_ui_state.live_diff_redraws == 1u && g_ui_state.total_commits == c_before + 1u);
 
     /* 5. Unified KV Config Save, Reset, Cold Reload, & Corrupt Slot Rejection */
-    s5_ui_set_theme(S5_UI_THEME_S5_MAIN);
+    s5_ui_set_theme(S5_UI_THEME_S5_SUBPAGE);
     s5_ui_open(sub_pg);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
     assert(s5_ui_is_drawer_open());
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1 && m_int == 45);
-    s5_ui_close(1); /* Shooting controls close the menu while the drawer is previewing. */
+    s5_ui_close(0); /* Shooting controls close the menu while the drawer is previewing. */
     assert(!s5_ui_is_open() && !s5_ui_is_drawer_open() && m_int == 40);
+    s5_ui_set_theme(S5_UI_THEME_MINIMAL);
+    s5_ui_mark_cfg_dirty();
+    s5_ui_open(S5_UI_PAGE_ROOT);
+    s5_ui_close(1);
     assert(g_ui_state.cfg_saved_records == 4u); /* ToggleA, EnumA, IntSub, UI Theme */
     int slot_a = vsd_find("A:\\S5_UD_A.BIN");
     assert(g_ui_state.cfg_status == S5_UI_CFG_SAVED && slot_a >= 0 && v_files[slot_a].len > 36u);
@@ -628,7 +628,7 @@ static void test_ui_framework(void) {
     s5_ui_set_theme(S5_UI_THEME_S5_SUBPAGE);
     s5_kv_init(0u);
     assert(s5_ui_cfg_load() == 4);
-    assert(m_toggle == 1 && m_enum == 1 && m_int == 40 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN &&
+    assert(m_toggle == 1 && m_enum == 1 && m_int == 40 && s5_ui_get_theme() == S5_UI_THEME_MINIMAL &&
            g_ui_state.cfg_status == S5_UI_CFG_LOADED);
 
     /* Reset defaults MUST restore S5_UI_THEME_S5_SUBPAGE */
