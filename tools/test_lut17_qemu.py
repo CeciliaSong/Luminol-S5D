@@ -426,6 +426,8 @@ def main() -> None:
             "A:\\LUT\\009.CUB": cub_nc_bytes,
         }
 
+        sd_pristine = dict(sd)  # KV persistence mutates sd across scenarios
+
         loads = [
             (prog_bin, 0x06280000),
             (pb1_bin, 0x07267000),
@@ -2093,6 +2095,67 @@ def main() -> None:
         finally:
             qb.__exit__(None, None, None)
 
+        # --- Scenario 16: MY PHOTO STYLE <-> LUT binding (格调 LUT sub-page) ---
+        # MY PHOTO STYLE 1 (style 0x1E) bound to 002.S5L TealOrange while the global LUT stays 001 Identity:
+        # JPEG + LV 9^3 table follow the slot; Standard (0x00) keeps the global LUT; opt-in rename/restore.
+        qb, g, h, c, _, key = boot_lut17(dict(sd_pristine))
+        try:
+            MYPS_NAME_VA = 0x062AF35C
+            seed_name = "MY PHOTO STYLE 1".encode("utf-16-le") + b"\x00\x00"
+            g.wmem(MYPS_NAME_VA, seed_name.ljust(46, b"\x00"))
+            STOCK_SLOT1_PTR = 0x0E001200
+            g.wmem(STOCK_SLOT1_PTR, struct.pack("<HH", 0xBEEF, 1))
+            g.wmem(0x08A9D47C + 4, struct.pack("<I", STOCK_SLOT1_PTR))
+            g.wmem(0x08AA0CA7, b"\x01")
+            g.wmem(0x08AA45B5, b"\x00")
+            g.wmem(0x08CC1864, b"\x00")
+            key(b0=0)
+            for _ in range(7): key(b0=K_DOWN)   # row 7 (Bayer防断层)
+            key(b0=K_SET)                       # dither OFF (bit-exact identity)
+            for _ in range(4): key(b0=0x04)     # UP x4 -> row 3 (实时预览)
+            key(b0=K_SET)                       # s_lv_sync = 1
+            for _ in range(9): key(b0=K_DOWN)   # row 12 (格调 LUT sub-page)
+            key(b0=K_SET)                       # push sub-page, cursor row 0 = MY PHOTO STYLE 1
+            key(b1=0x02); key(b1=0x02)          # bind 0 -> 2 (002.S5L TealOrange)
+
+            def lv_table(style: int) -> bytes:
+                g.wmem(0x08CC1864, bytes([style]))
+                vq.run_thumb(g, VA_LV_UPDATE_ALL, 0x0A002FF0, {RET_TRAP}, h, lr=RET_TRAP)
+                p = struct.unpack("<I", g.rmem(0x08A9D47C + 4, 4))[0]
+                assert p != STOCK_SLOT1_PTR, f"LV LUT not active for style {style:#x}"
+                return g.rmem(p, 1472 * 2)
+
+            lv_std = lv_table(0x00)
+            lv_my1 = lv_table(0x1E)
+            lv_std2 = lv_table(0x00)
+            assert lv_my1 != lv_std, "MY PHOTO STYLE 1 did not swap the LV 9^3 table!"
+            assert lv_std2 == lv_std, "Leaving MY PHOTO STYLE 1 did not restore the global LV table!"
+
+            g.wmem(0x08CC1864, b"\x1E")
+            my_y, my_c = run_shot(qb, g, h)
+            ry, rc = eval_ground_truth_rmse(orig_y, orig_c, my_y, my_c, bake_s5l.preset_teal_orange, 1.0)
+            assert ry < 1.5 and rc < 1.5, f"MYPS slot LUT not applied: RMSE Y={ry:.3f} C={rc:.3f}"
+
+            g.wmem(Y_ADDR, orig_y); g.wmem(C_ADDR, orig_c)
+            g.wmem(0x08CC1864, b"\x00")
+            st_y, st_c = run_shot(qb, g, h)
+            sy, sc = eval_ground_truth_rmse(orig_y, orig_c, st_y, st_c, bake_s5l.preset_identity, 1.0)
+            assert sy < 1.0 and sc < 1.0, f"Standard style did not keep the global Identity LUT: RMSE Y={sy:.3f} C={sc:.3f}"
+
+            # Opt-in rename: row 4 toggle writes the LUT title, toggling off restores the original name
+            for _ in range(4): key(b0=K_DOWN)
+            key(b0=K_SET)
+            nm = g.rmem(MYPS_NAME_VA, 46).decode("utf-16-le").split("\x00")[0]
+            assert nm.startswith("Cinema TealOrange"), f"MYPS rename wrote {nm!r}"
+            key(b0=K_SET)
+            assert g.rmem(MYPS_NAME_VA, len(seed_name)) == seed_name, "MYPS rename was not restored!"
+            print(
+                f"[PASS] QEMU Test 16 (MY PHOTO STYLE 1 -> 002.S5L: JPEG RMSE Y={ry:.3f}/C={rc:.3f}, "
+                f"LV 9^3 swap + global restore, Standard=Identity RMSE {sy:.3f}, rename {nm!r} + restore): 100% PASS!"
+            )
+        finally:
+            qb.__exit__(None, None, None)
+
         # Save side-by-side comparison PNG (Original | 100% TealOrange 17^3+Bayer | 50% Strength)
         im_orig = nv16_to_pil(orig_y, orig_c, W, H, scale=2)
         im_100  = nv16_to_pil(to100_y, to100_c, W, H, scale=2)
@@ -2103,7 +2166,7 @@ def main() -> None:
         cmp.paste(im_50, (im_orig.width * 2 + 16, 0))
         cmp_path = DEVKIT_ROOT / "out" / "lut17_qemu_compare.png"
         cmp.save(cmp_path)
-        print(f"[DONE] All 15/15 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
+        print(f"[DONE] All 16/16 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
 
 
 if __name__ == "__main__":

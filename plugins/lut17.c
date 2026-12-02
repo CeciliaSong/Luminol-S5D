@@ -253,6 +253,44 @@ static uint32_t         s_last_w       = 0u;
 static uint32_t         s_last_h       = 0u;
 static char             s_active_title[24];
 
+/* ============================================================================
+ * MY PHOTO STYLE <-> LUT binding ("LUT inside the official Photo Style selector")
+ *
+ * Verified DC-S5 V2.9 03_program (static RE, see docs/research/LUT_IN_PHOTO_STYLE.md):
+ *   - Photo Style enum 0x1E..0x27 = MY PHOTO STYLE 1..10
+ *     (0x066A0280: style-0x1E < 10 -> slot 0..9, otherwise 10 = "not a MY PHOTO STYLE").
+ *   - 0x06828A58 seeds per-slot UTF-16 titles "MY PHOTO STYLE n" (22 chars max,
+ *     23-u16 stride) into the live settings block 0x062AF000 + 0x35C.
+ * Each bound slot owns a fully pre-baked, strength-blended LUT + its own 9^3 0xBEEF
+ * Live View table, so switching Photo Style is an O(1) pointer swap inside the CDU
+ * pass (serialized by Core's CDU lock) and a 2.9 KB table copy in the LV style gate:
+ * zero SD I/O on any hot path, and the official selector's own live preview just works.
+ * ============================================================================ */
+#define MYPS_SLOTS            4u          /* DC-S5 exposes MY PHOTO STYLE 1..4 (fw tables hold 10) */
+#define MYPS_STYLE_BASE       0x1Eu
+#define MYPS_NAME_VA          0x062AF35Cu /* UTF-16 slot titles, live settings block */
+#define MYPS_NAME_STRIDE_U16  23u
+#define MYPS_NAME_MAX_U16     22u
+
+typedef struct {
+    S5LLoadBuf *buf;                        /* own heap buffer (strength-blended ycbcr + y17) */
+    uint16_t   *beef;                       /* own 9^3 0xBEEF LV table (1472 x u16, 64B aligned) */
+    volatile uint8_t ready;                 /* published last, after D-Cache clean */
+    uint8_t     grid;
+    uint8_t     mono;
+    uint8_t     renamed;                    /* 1 while our title sits in the official slot name */
+    int32_t     loaded;                     /* catalog index (1-based) baked into buf; 0 = none */
+    char        title[24];
+    uint16_t    orig_name[MYPS_NAME_STRIDE_U16];
+} Lut17MypsSet;
+
+static int32_t       s_myps_bind[MYPS_SLOTS];  /* 0 = follow global LUT, 1..N = SD catalog entry */
+static int32_t       s_myps_rename = 0;        /* opt-in: show LUT title in official style list */
+static Lut17MypsSet  s_myps[MYPS_SLOTS];
+static uint16_t      s_beef_glob[S5L_BEEF9_WORDS] __attribute__((aligned(64))); /* global LV table */
+static volatile int32_t s_beef_sel = -1;        /* table currently in s_beef_act: -1 global, n slot */
+static const char   *s_exif_title = 0;          /* per-pass EXIF title override (CDU lock held) */
+
 static S5ProfSession    s_cur_prof;
 static S5LvLutState     s_lv;
 static S5SmpPool        s_smp         __attribute__((aligned(64)));
@@ -659,9 +697,55 @@ static int lut17_style_allows(uint8_t ps) {
     return (want == LUT_STYLE_NONE || lut17_style_of_ps(ps) == want) ? 1 : 0;
 }
 
+static int myps_slot_of_style(uint32_t style) {
+    uint32_t s = (style & 0xFFu) - MYPS_STYLE_BASE;
+    return (s < MYPS_SLOTS) ? (int)s : -1;
+}
+
+/* Ready per-slot LUT set for a Photo Style enum, or NULL (=> global LUT rules apply) */
+static const Lut17MypsSet *myps_active_set(uint32_t style) {
+    int n = myps_slot_of_style(style);
+    if (n < 0 || s_myps_bind[n] <= 0 || !s_myps[n].ready)
+        return 0;
+    return &s_myps[n];
+}
+
+static int myps_any_ready(void) {
+    for (uint32_t n = 0u; n < MYPS_SLOTS; ++n)
+        if (s_myps_bind[n] > 0 && s_myps[n].ready)
+            return 1;
+    return 0;
+}
+
+/* Keep a pristine copy of the global LV table so per-slot tables can be swapped in and out */
+static void publish_global_beef(void) {
+    mem_copy_u8(s_beef_glob, s_beef_act, sizeof(s_beef_glob));
+    s_beef_sel = -1;
+}
+
+/* Swap the 9^3 0xBEEF table backing s_lv (always s_beef_act) to the one this style needs */
+static void lv_select_beef_for_style(uint32_t style) {
+    const Lut17MypsSet *ms = myps_active_set(style);
+    int32_t want = ms ? (int32_t)(ms - s_myps) : -1;
+    if (want == s_beef_sel)
+        return;
+    const uint16_t *src = ms ? ms->beef : s_beef_glob;
+    for (uint32_t i = 0u; i < S5L_BEEF9_WORDS; ++i)
+        s_beef_act[i] = src[i];
+    if (s_api && s_api->dcache_clean)
+        s_api->dcache_clean((uint32_t)(uintptr_t)&s_beef_act[0], S5L_BEEF9_WORDS * 2u);
+    s5_dmb_sy();
+    s_beef_sel = want;
+    s_lv.pending_dirty = 1u; /* same slot-1 pointer, new contents: AVIO must re-upload */
+}
+
 static int lv_lut_should_enable(uint32_t style) {
-    return s_lv_sync && s_enabled && s_mode != MODE_OFF &&
-           s_strength > 0 && s_beef_ready &&
+    if (!s_lv_sync || !s_enabled || s_strength <= 0)
+        return 0;
+    lv_select_beef_for_style(style);
+    if (s_beef_sel >= 0)
+        return s5_lv_lut_beef_valid(&s_lv);
+    return s_mode != MODE_OFF && s_beef_ready &&
            s5_lv_lut_beef_valid(&s_lv) &&
            lut17_style_allows((uint8_t)style);
 }
@@ -1927,6 +2011,7 @@ static int __attribute__((noinline)) load_catalog_s5l(uint32_t idx_0based) {
  *   - LUT + Time Stamp:      "Cinema TealOrange (50%) | TimeStamp"
  *   - Stamp only:            "TimeStamp" */
 static __attribute__((noinline)) void lut17_format_exif_note(int do_lut, int do_stamp,
+                                                             const char *title_override,
                                                              char *out, uint32_t cap) {
     if (!out || cap == 0u)
         return;
@@ -1939,8 +2024,9 @@ static __attribute__((noinline)) void lut17_format_exif_note(int do_lut, int do_
         char name[24];
         uint32_t npos = 0u;
         int started = 0;
-        for (uint32_t i = 0u; i < sizeof(s_active_title) && s_active_title[i] != '\0' && npos + 1u < sizeof(name); ++i) {
-            uint8_t c = (uint8_t)s_active_title[i];
+        const char *title = title_override ? title_override : s_active_title;
+        for (uint32_t i = 0u; i < sizeof(s_active_title) && title[i] != '\0' && npos + 1u < sizeof(name); ++i) {
+            uint8_t c = (uint8_t)title[i];
             if (c < 0x20u || c > 0x7Eu || c == '"' || c == '|' || c == '/')
                 continue;
             if (!started && c == ' ')
@@ -1952,7 +2038,7 @@ static __attribute__((noinline)) void lut17_format_exif_note(int do_lut, int do_
             npos--;
         name[npos] = '\0';
 
-        if (npos == 0u && s_catalog && s_mode > 0 && (uint32_t)(s_mode - 1) < s_catalog_cnt) {
+        if (npos == 0u && !title_override && s_catalog && s_mode > 0 && (uint32_t)(s_mode - 1) < s_catalog_cnt) {
             const char *fn = s_catalog[s_mode - 1].fname;
             for (uint32_t i = 0u; fn[i] != '\0' && fn[i] != '.' && npos + 1u < sizeof(name); ++i)
                 name[npos++] = fn[i];
@@ -1976,10 +2062,12 @@ static __attribute__((noinline)) void lut17_format_exif_note(int do_lut, int do_
 
 static void lut17_on_exif(void *ctx, char *out_note, uint32_t cap) {
     (void)ctx;
-    int do_lut = (s_enabled && s_lut_ready && s_lut_buf != 0 && s_strength > 0 &&
-                  lut17_style_allows(s5_photo_style_read())) ? 1 : 0;
+    const Lut17MypsSet *ms = myps_active_set(s5_photo_style_read());
+    int do_lut = ms ? ((s_enabled && s_strength > 0) ? 1 : 0)
+                    : ((s_enabled && s_lut_ready && s_lut_buf != 0 && s_strength > 0 &&
+                        lut17_style_allows(s5_photo_style_read())) ? 1 : 0);
     int do_stamp = (s_stamp_fmt > 0) ? 1 : 0;
-    lut17_format_exif_note(do_lut, do_stamp, out_note, cap);
+    lut17_format_exif_note(do_lut, do_stamp, ms ? ms->title : 0, out_note, cap);
 }
 
 /* Drain any in-flight CDU pass (and its s_smp usage) under Core lock before mutating s_lut_buf or s_smp */
@@ -1995,16 +2083,19 @@ static void lut17_sync_photo_state(void) {
     if (!s_api || s_photo_h == S5_PHOTO_INVALID_HANDLE)
         return;
     int do_lut   = (s_enabled && s_lut_ready && s_lut_buf != 0 && s_strength > 0);
+    int do_myps  = (s_enabled && s_strength > 0 && myps_any_ready());
     int do_stamp = (s_stamp_fmt > 0);
-    int active   = (do_lut || do_stamp) ? 1 : 0;
+    int active   = (do_lut || do_myps || do_stamp) ? 1 : 0;
     (void)s_api->photo_set_active(s_photo_h, active);
     s_api->photo_notify_cfg_changed(s_photo_h);
     if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, photo_set_exif) + sizeof(s_api->photo_set_exif)) &&
         s_api->photo_set_exif) {
-        int style_lut = (do_lut && lut17_style_allows(s5_photo_style_read())) ? 1 : 0;
+        const Lut17MypsSet *ms = myps_active_set(s5_photo_style_read());
+        int style_lut = ms ? ((s_enabled && s_strength > 0) ? 1 : 0)
+                           : ((do_lut && lut17_style_allows(s5_photo_style_read())) ? 1 : 0);
         if (style_lut || do_stamp) {
             char note[S5_PHOTO_EXIF_NOTE_MAX];
-            lut17_format_exif_note(style_lut, do_stamp, note, sizeof(note));
+            lut17_format_exif_note(style_lut, do_stamp, ms ? ms->title : 0, note, sizeof(note));
             (void)s_api->photo_set_exif(s_photo_h, note);
         } else {
             (void)s_api->photo_set_exif(s_photo_h, 0);
@@ -2044,6 +2135,7 @@ static void apply_current_mode(void) {
     if (load_catalog_s5l((uint32_t)(s_mode - 1))) {
         s_lut_ready = 1u;
         rebuild_active_lut();
+        publish_global_beef();
         s5_dmb_sy();
     } else {
         s_lut_ready = 0u;
@@ -2051,6 +2143,201 @@ static void apply_current_mode(void) {
     }
     lut17_sync_photo_state();
     sync_liveview_isp();
+}
+
+/* ============================================================================
+ * MY PHOTO STYLE slot sets: preload / re-blend / official title write-back
+ * All callers run in UI context under lut17_reconfig_enter() with the CDU drained.
+ * ============================================================================ */
+
+typedef struct {
+    S5LLoadBuf *buf;
+    uint8_t     grid, mono, ready, beef_ready, sd_err, drv, rebaked;
+    char        title[24];
+} Lut17GlobalSnap;
+
+static void myps_borrow_begin(Lut17GlobalSnap *g, S5LLoadBuf *slot_buf) {
+    g->buf        = s_lut_buf;
+    g->grid       = s_lut_grid;
+    g->mono       = s_lut_is_mono;
+    g->ready      = s_lut_ready;
+    g->beef_ready = s_beef_ready;
+    g->sd_err     = s_sd_err;
+    g->drv        = s_loaded_drv;
+    g->rebaked    = s_last_rebaked;
+    mem_copy_u8(g->title, s_active_title, sizeof(g->title));
+    s_lut_buf = slot_buf;
+}
+
+static void myps_borrow_end(const Lut17GlobalSnap *g) {
+    s_lut_buf      = g->buf;
+    s_lut_grid     = g->grid;
+    s_lut_is_mono  = g->mono;
+    s_lut_ready    = g->ready;
+    s_beef_ready   = g->beef_ready;
+    s_sd_err       = g->sd_err;
+    s_loaded_drv   = g->drv;
+    s_last_rebaked = g->rebaked;
+    mem_copy_u8(s_active_title, g->title, sizeof(s_active_title));
+    /* rebuild_active_lut() rewrote s_beef_act with the slot table: put the global one back */
+    mem_copy_u8(s_beef_act, s_beef_glob, sizeof(s_beef_glob));
+    if (s_api && s_api->dcache_clean)
+        s_api->dcache_clean((uint32_t)(uintptr_t)&s_beef_act[0], S5L_BEEF9_WORDS * 2u);
+    s_beef_sel = -1;
+    s5_dmb_sy();
+}
+
+static inline volatile uint16_t *myps_name_ptr(uint32_t n) {
+    return (volatile uint16_t *)(uintptr_t)(MYPS_NAME_VA + n * MYPS_NAME_STRIDE_U16 * 2u);
+}
+
+/* Only ever touch a slot title that already looks like a NUL-terminated UTF-16 string */
+static int myps_name_plausible(const volatile uint16_t *p) {
+    for (uint32_t i = 0u; i < MYPS_NAME_STRIDE_U16; ++i) {
+        uint16_t c = p[i];
+        if (c == 0u)
+            return i > 0u;
+        if (c < 0x20u || (c > 0x7Eu && c < 0x00A0u) || c >= 0xFFFEu)
+            return 0;
+    }
+    return 0;
+}
+
+/* UTF-8 (1..3 byte) title -> UTF-16 official slot name (22 chars max, NUL terminated) */
+static void myps_write_name(uint32_t n, const char *utf8) {
+    volatile uint16_t *dst = myps_name_ptr(n);
+    uint32_t o = 0u;
+    const uint8_t *p = (const uint8_t *)utf8;
+    while (*p && o < MYPS_NAME_MAX_U16) {
+        uint32_t cp = *p++;
+        if (cp >= 0xE0u && p[0] && p[1]) {
+            cp = ((cp & 0x0Fu) << 12) | ((uint32_t)(p[0] & 0x3Fu) << 6) | (uint32_t)(p[1] & 0x3Fu);
+            p += 2;
+        } else if (cp >= 0xC0u && p[0]) {
+            cp = ((cp & 0x1Fu) << 6) | (uint32_t)(p[0] & 0x3Fu);
+            p += 1;
+        } else if (cp >= 0x80u) {
+            continue;
+        }
+        if (cp < 0x20u)
+            continue;
+        dst[o++] = (uint16_t)cp;
+    }
+    dst[o] = 0u;
+    s5_dmb_sy();
+}
+
+static void myps_restore_name(uint32_t n) {
+    Lut17MypsSet *ms = &s_myps[n];
+    if (!ms->renamed)
+        return;
+    volatile uint16_t *dst = myps_name_ptr(n);
+    for (uint32_t i = 0u; i < MYPS_NAME_STRIDE_U16; ++i)
+        dst[i] = ms->orig_name[i];
+    ms->renamed = 0u;
+    s5_dmb_sy();
+}
+
+static void myps_apply_name(uint32_t n) {
+    Lut17MypsSet *ms = &s_myps[n];
+    if (!s_myps_rename || !ms->ready || s_unloading) {
+        myps_restore_name(n);
+        return;
+    }
+    volatile uint16_t *dst = myps_name_ptr(n);
+    if (!ms->renamed) {
+        if (!myps_name_plausible(dst))
+            return;
+        for (uint32_t i = 0u; i < MYPS_NAME_STRIDE_U16; ++i)
+            ms->orig_name[i] = dst[i];
+        ms->renamed = 1u;
+    }
+    myps_write_name(n, ms->title[0] ? ms->title : "LUT");
+}
+
+static void myps_release(uint32_t n) {
+    Lut17MypsSet *ms = &s_myps[n];
+    ms->ready = 0u;
+    s5_dmb_sy();
+    myps_restore_name(n);
+    if (s_api && s_api->heap_free) {
+        if (ms->buf)  s_api->heap_free(ms->buf);
+        if (ms->beef) s_api->heap_free(ms->beef);
+    }
+    ms->buf    = 0;
+    ms->beef   = 0;
+    ms->loaded = 0;
+}
+
+/* (Re)load slot n from its bound SD catalog entry and bake the current strength into it */
+static int myps_prepare_slot(uint32_t n) {
+    if (n >= MYPS_SLOTS || !s_api)
+        return 0;
+    Lut17MypsSet *ms = &s_myps[n];
+    int32_t b = s_myps_bind[n];
+    ms->ready = 0u;
+    s5_dmb_sy();
+    if (b <= 0 || !s_catalog || (uint32_t)b > s_catalog_cnt) {
+        myps_release(n);
+        return 1;
+    }
+    if (!s_api->heap_alloc)
+        return 0;
+    if (!ms->buf)
+        ms->buf = (S5LLoadBuf *)s_api->heap_alloc((uint32_t)sizeof(S5LLoadBuf), 64u);
+    if (!ms->beef)
+        ms->beef = (uint16_t *)s_api->heap_alloc(S5L_BEEF9_WORDS * 2u, 64u);
+    if (!ms->buf || !ms->beef) {
+        myps_release(n);
+        return 0;
+    }
+
+    Lut17GlobalSnap g;
+    myps_borrow_begin(&g, ms->buf);
+    int ok = load_catalog_s5l((uint32_t)(b - 1));
+    if (ok) {
+        s_lut_ready = 1u;
+        rebuild_active_lut();
+        mem_copy_u8(ms->beef, s_beef_act, S5L_BEEF9_WORDS * 2u);
+        ms->grid = s_lut_grid;
+        ms->mono = s_lut_is_mono;
+        str_copy(ms->title, s_active_title, sizeof(ms->title));
+        ms->loaded = b;
+    }
+    myps_borrow_end(&g);
+
+    if (!ok) {
+        myps_release(n);
+        return 0;
+    }
+    s_api->dcache_clean((uint32_t)(uintptr_t)ms->beef, S5L_BEEF9_WORDS * 2u);
+    s5_dmb_sy();
+    ms->ready = 1u;
+    myps_apply_name(n);
+    return 1;
+}
+
+/* Strength changed: re-blend every ready slot from its pristine ycbcr_raw (no SD I/O) */
+static void myps_reblend_all(void) {
+    for (uint32_t n = 0u; n < MYPS_SLOTS; ++n) {
+        Lut17MypsSet *ms = &s_myps[n];
+        if (!ms->ready || !ms->buf || !ms->beef)
+            continue;
+        ms->ready = 0u;
+        s5_dmb_sy();
+        Lut17GlobalSnap g;
+        myps_borrow_begin(&g, ms->buf);
+        s_lut_grid  = ms->grid;
+        s_lut_ready = 1u;
+        rebuild_active_lut();
+        mem_copy_u8(ms->beef, s_beef_act, S5L_BEEF9_WORDS * 2u);
+        ms->mono = s_lut_is_mono;
+        myps_borrow_end(&g);
+        if (s_api && s_api->dcache_clean)
+            s_api->dcache_clean((uint32_t)(uintptr_t)ms->beef, S5L_BEEF9_WORDS * 2u);
+        s5_dmb_sy();
+        ms->ready = 1u;
+    }
 }
 
 /* ============================================================================
@@ -3904,10 +4191,7 @@ static void apply_quartz_date_stamp(uint32_t y_va, uint32_t c_va,
         __asm__ volatile("dsb sy" ::: "memory");
 }
 
-static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
-    (void)ctx;
-    if (!pass)
-        return;
+static void lut17_on_photo_pass_impl(S5PhotoPass *pass, int myps) {
 
     if (pass->site == 'A') s_calls_a++;
     else                   s_calls_b++;
@@ -3934,8 +4218,8 @@ static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
     rec->dt_ms    = 0u;
 
     int do_stamp = (s_stamp_fmt > 0);
-    int do_lut   = (s_enabled && s_lut_ready && s_lut_buf != 0 && s_strength > 0);
-    if (!lut17_style_allows(pass->photo_style))
+    int do_lut   = (s_enabled && s_lut_buf != 0 && s_strength > 0 && (myps || s_lut_ready));
+    if (!myps && !lut17_style_allows(pass->photo_style))
         do_lut = 0;
 
     if (pass->decimated && !do_lut) {
@@ -4007,12 +4291,39 @@ static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
 
     if (pass->set_exif) {
         char exif_note[S5_PHOTO_EXIF_NOTE_MAX];
-        lut17_format_exif_note(do_lut, do_stamp, exif_note, sizeof(exif_note));
+        lut17_format_exif_note(do_lut, do_stamp, myps ? s_exif_title : 0, exif_note, sizeof(exif_note));
         pass->set_exif(pass, exif_note);
     }
 
     pass->modified        = 1u;
     pass->touched_partial = do_lut ? 0u : 1u;
+}
+
+/* Core CDU pass entry (serialized under Core's CDU ticket lock): when the shot's Photo Style is a
+ * bound MY PHOTO STYLE slot, swap that slot's pre-baked LUT in for the duration of this pass only. */
+static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
+    (void)ctx;
+    if (!pass)
+        return;
+    const Lut17MypsSet *ms = myps_active_set(pass->photo_style);
+    if (!ms) {
+        lut17_on_photo_pass_impl(pass, 0);
+        return;
+    }
+    S5LLoadBuf *g_buf  = s_lut_buf;
+    uint8_t     g_grid = s_lut_grid;
+    uint8_t     g_mono = s_lut_is_mono;
+    s_lut_buf     = ms->buf;
+    s_lut_grid    = ms->grid;
+    s_lut_is_mono = ms->mono;
+    s_exif_title  = ms->title;
+    s5_dmb_sy();
+    lut17_on_photo_pass_impl(pass, 1);
+    s_lut_buf     = g_buf;
+    s_lut_grid    = g_grid;
+    s_lut_is_mono = g_mono;
+    s_exif_title  = 0;
+    s5_dmb_sy();
 }
 
 /* Hot-unload & warm-reboot cleanup: signal unload -> detach Photo effect (drains CDU & drops DAG refcount) ->
@@ -4061,7 +4372,13 @@ static void lut17_on_deinit(void) {
     /* 3. Shut down SMP worker tasks cleanly before our code/stack memory is zeroed */
     int smp_rc = s5_smp_pool_shutdown(&s_smp, s_api);
 
-    /* 4. Restore stock Live View ISP 0xBEEF pointer if previously redirected to s_beef_act */
+    /* 4. Restore stock Live View ISP 0xBEEF pointer if previously redirected to s_beef_act,
+     *    and hand the official MY PHOTO STYLE titles back to the firmware */
+    for (uint32_t n = 0u; n < MYPS_SLOTS; ++n) {
+        s_myps[n].ready = 0u;
+        myps_restore_name(n);
+    }
+    s5_dmb_sy();
     sync_liveview_isp();
 
     /* 5. Release managed DRAM heap buffers ONLY when both UI reconfig & SMP workers are 100% quiescent */
@@ -4075,6 +4392,8 @@ static void lut17_on_deinit(void) {
             s_api->heap_free(s_lut_buf);
             s_lut_buf = 0;
         }
+        for (uint32_t n = 0u; n < MYPS_SLOTS; ++n)
+            myps_release(n);
         if (s_catalog) {
             s_api->heap_free(s_catalog);
             s_catalog = 0;
@@ -4333,12 +4652,14 @@ static void set_strength(void *ctx, int32_t v) {
     if (s_lut_ready && s_lut_buf) {
         lut17_drain_cdu_for_reconfig();
         rebuild_active_lut();
+        publish_global_beef();
         s5_dmb_sy();
-        lut17_sync_photo_state();
-        sync_liveview_isp();
     } else {
         apply_current_mode();
     }
+    myps_reblend_all();
+    lut17_sync_photo_state();
+    sync_liveview_isp();
     if (!s_unloading)
         lut17_invalidate_hud();
     lut17_reconfig_leave();
@@ -4458,6 +4779,69 @@ static void format_picker_key(void *ctx, char *buf, uint32_t max_len) {
     }
     uint32_t idx = (s_picker_key >= 0 && s_picker_key <= PICKER_KEY_OFF) ? (uint32_t)s_picker_key : 0u;
     str_copy(buf, PICKER_KEY_LABELS[idx], max_len);
+}
+
+/* MY PHOTO STYLE n -> LUT binding items (ctx = &s_myps_bind[n]) */
+static uint32_t myps_slot_of_ctx(void *ctx) {
+    return (uint32_t)((int32_t *)ctx - s_myps_bind);
+}
+
+static void set_myps_bind(void *ctx, int32_t v) {
+    uint32_t n = myps_slot_of_ctx(ctx);
+    if (n >= MYPS_SLOTS || !lut17_reconfig_enter())
+        return;
+    if (v < 0) v = 0;
+    if (v > (int32_t)s_catalog_cnt) v = (int32_t)s_catalog_cnt;
+    s_myps_bind[n] = v;
+    lut17_drain_cdu_for_reconfig();
+    int ok = myps_prepare_slot(n);
+    lut17_sync_photo_state();
+    sync_liveview_isp();
+    if (!s_unloading) {
+        lut17_invalidate_hud();
+        if (!ok && s_api && s_api->ui_toast)
+            s_api->ui_toast("LUT 读取失败", 1600u);
+    }
+    lut17_reconfig_leave();
+}
+
+static void format_myps_bind(void *ctx, char *buf, uint32_t max_len) {
+    uint32_t n = myps_slot_of_ctx(ctx);
+    if (n >= MYPS_SLOTS) {
+        buf[0] = '\0';
+        return;
+    }
+    int32_t b = s_myps_bind[n];
+    if (b <= 0 || s_catalog_cnt == 0u) {
+        str_copy(buf, "跟随全局", max_len);
+        return;
+    }
+    uint32_t pos = 0u;
+    buf[0] = '\0';
+    str_append_u32(buf, &pos, max_len, (uint32_t)b);
+    str_append(buf, &pos, max_len, "/");
+    str_append_u32(buf, &pos, max_len, s_catalog_cnt);
+    str_append(buf, &pos, max_len, " ");
+    const Lut17MypsSet *ms = &s_myps[n];
+    if (ms->ready && ms->title[0]) {
+        if (ms->grid == 33u)
+            str_append(buf, &pos, max_len, "[33]");
+        str_append(buf, &pos, max_len, ms->title);
+    } else if (s_catalog && (uint32_t)b <= s_catalog_cnt) {
+        const S5LutEntry *e = &s_catalog[b - 1];
+        str_append(buf, &pos, max_len, e->title[0] ? e->title : e->fname);
+        str_append(buf, &pos, max_len, " (未加载)");
+    }
+}
+
+static void set_myps_rename(void *ctx, int32_t v) {
+    (void)ctx;
+    if (!lut17_reconfig_enter())
+        return;
+    s_myps_rename = v ? 1 : 0;
+    for (uint32_t n = 0u; n < MYPS_SLOTS; ++n)
+        myps_apply_name(n);
+    lut17_reconfig_leave();
 }
 
 /* ============================================================================
@@ -4625,15 +5009,16 @@ static void lut17_draw_text_trunc(int32_t x, int32_t y, uint8_t style, uint8_t c
 }
 
 static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
-    if (!s_enabled || !s_lut_ready || s_mode <= 0)
+    const Lut17MypsSet *ms = myps_active_set(s5_photo_style_read());
+    if (!s_enabled || (!ms && (!s_lut_ready || s_mode <= 0)))
         return;
+    const char *title = ms ? ms->title : s_active_title;
 
     char badge[48];
     uint32_t pos = 0u;
-    str_append(badge, &pos, sizeof(badge), "LUT | ");
-    str_append(badge, &pos, sizeof(badge),
-               s_active_title[0] ? s_active_title : "Custom");
-    int paused = !lut17_style_allows(s5_photo_style_read());
+    str_append(badge, &pos, sizeof(badge), ms ? "MYPS | " : "LUT | ");
+    str_append(badge, &pos, sizeof(badge), title[0] ? title : "Custom");
+    int paused = (!ms && !lut17_style_allows(s5_photo_style_read()));
     if (paused) {
         str_append(badge, &pos, sizeof(badge), "  格调不符");
     } else if (s_strength < 100) {
@@ -5179,6 +5564,51 @@ int s5_plugin_init(const S5CoreApi *api) {
     if (api->ui_register_item(l1, &it_stat)   < 0) return -16;
     if (api->ui_register_item(l1, &it_log)    < 0) return -17;
     if (api->ui_register_item(l1, &it_picker) < 0) return -21;
+
+    /* "格调 LUT" sub-page: bind SD LUTs to the official MY PHOTO STYLE 1..4 slots */
+    {
+        static const char *const MYPS_LABELS[MYPS_SLOTS] = {
+            "MY PHOTO STYLE 1", "MY PHOTO STYLE 2", "MY PHOTO STYLE 3", "MY PHOTO STYLE 4",
+        };
+        S5UiHandle pg = api->ui_create_page("格调 LUT", FOURCC_LUT17);
+        if (pg >= 0) {
+            static S5UiItemSpec it_bind[MYPS_SLOTS];
+            for (uint32_t n = 0u; n < MYPS_SLOTS; ++n) {
+                S5UiItemSpec *it = &it_bind[n];
+                mem_zero_u8(it, (uint32_t)sizeof(*it));
+                it->plugin_fourcc = FOURCC_LUT17;
+                it->item_id       = (uint16_t)(20u + n);
+                it->kind          = S5_UI_INT;
+                it->flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON;
+                it->label         = MYPS_LABELS[n];
+                it->int_min       = 0;
+                it->int_max       = (int16_t)s_catalog_cnt;
+                it->int_step      = 1;
+                it->int_fast_step = (s_catalog_cnt >= 20u) ? 10 : 1;
+                it->ctx           = &s_myps_bind[n];
+                it->get_val       = get_i32;
+                it->set_val       = set_myps_bind;
+                it->format_val    = format_myps_bind;
+                it->help          = "在原厂「照片格调」里选中此 MY PHOTO STYLE 时\n自动套用这里绑定的 LUT（含实时预览与直出）\n跟随全局 = 沿用「当前LUT」设置";
+                (void)api->ui_register_item(pg, it);
+            }
+            static const S5UiItemSpec it_ren = {
+                .plugin_fourcc = FOURCC_LUT17, .item_id = 30u, .kind = S5_UI_TOGGLE,
+                .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+                .label = "格调列表显示LUT名(实验)",
+                .ctx = &s_myps_rename, .get_val = get_i32, .set_val = set_myps_rename,
+                .help = "把绑定的 LUT 名写进原厂 MY PHOTO STYLE 名称\n关闭/卸载时恢复原名",
+            };
+            (void)api->ui_register_item(pg, &it_ren);
+            static S5UiItemSpec it_sub = {
+                .plugin_fourcc = FOURCC_LUT17, .item_id = 31u, .kind = S5_UI_SUBPAGE,
+                .flags = 0u,
+                .label = "格调 LUT (MY PHOTO STYLE)",
+            };
+            it_sub.target_page = pg;
+            (void)api->ui_register_item(l1, &it_sub);
+        }
+    }
 
     if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_register_action) + sizeof(api->key_register_action)) &&
         api->key_register_action) {
