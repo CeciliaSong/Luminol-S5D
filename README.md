@@ -9,6 +9,22 @@
 
 ---
 
+## 界面预览（`960×640` 原厂 FDL 矢量字库实渲）
+
+| S5 Sub-Page 原厂风格主菜单 | 常驻 `DISP.` 锚定说明气泡（简体中文） |
+| :---: | :---: |
+| ![S5 Sub-Page 主菜单](docs/images/ui_root_subpage.png) | ![常驻 DISP. 说明气泡](docs/images/ui_disp_help_sc.png) |
+
+| 27 国原生文字语言抽屉（零缺字方块） | 15 段竖直琥珀量条（`Headphone Volume` 规范） |
+| :---: | :---: |
+| ![27 国原生文字语言抽屉](docs/images/ui_lang_27_drawer.png) | ![15 段竖直琥珀量条](docs/images/ui_int_gauge.png) |
+
+| 多语言实时联动（日本語 / 繁中 / 简中 / EN） | 原厂居中确认弹窗（80% 压暗遮罩） |
+| :---: | :---: |
+| ![多语言实时联动](docs/images/ui_lang_ja.png) | ![原厂居中确认弹窗](docs/images/ui_modal_dialog.png) |
+
+---
+
 ## 本分支核心定制亮点
 
 ### 1. 1:1 完整搬运松下原厂菜单逻辑与触控体验（`S5 Sub-Page` & `S5 Main`）
