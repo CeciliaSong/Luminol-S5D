@@ -871,6 +871,9 @@ def main() -> None:
             assert (lv_calls[-1]["slot"], lv_calls[-1]["lcd"], lv_calls[-1]["hdmi"]) == (0, 0, 0), (
                 f"Playback V-Log View Assist was not suppressed (would double-LUT & thrash zoom)! got {lv_calls[-1]}"
             )
+            assert lv_calls[-1]["force_dirty"] == b"\x01\x01", (
+                f"Playback entry did not force-dirty AVIO LUT off (non-V-Log Auto Review double-LUT risk)! got {lv_calls[-1]}"
+            )
             assert lv_calls[-1]["slot1_ptr"] == STOCK_SLOT1_PTR, (
                 f"Playback did not restore stock slot1_ptr! got 0x{lv_calls[-1]['slot1_ptr']:08X}"
             )
