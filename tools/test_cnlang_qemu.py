@@ -3,8 +3,8 @@
 
 Verifies on real Panasonic V2.90 03_program + 05_postboot1 binaries:
   1. Clean plugin load (Zero-FPU, Zero-ARM-BLX, max_stack <= 64B, 0 EEPROM / 0 NAND writes).
-  2. Default Stock (EU) passthrough preserves native language ID untouched.
-  3. Switching to SC (ID 26) / TC (ID 27) / JA (ID 0) intercepts 0x0727B8F4 & 0x073635D8 cleanly.
+  2. Default Stock passthrough preserves native language ID untouched.
+  3. Switching to SC (ID 6) / TC (ID 7) / JA (ID 0) intercepts 0x0727B8F4 & 0x073635D8 cleanly.
   4. Compact 5-item wraparound (Stock -> SC -> TC -> JA -> EN -> Stock) & Extended 27-language mode.
   5. Stock Setup->Language priority auto-sync: explicit native switch releases RAM override to Stock.
   6. Clean hot-unload deinit restores 0x0727B8F4 & 0x073635D8 to exact stock bytes with 0 leaks.
@@ -22,7 +22,6 @@ from pathlib import Path
 
 DEVKIT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DEVKIT_ROOT / "tools"))
-import shutil
 import verify_qemu as vq
 
 VA_OSD_SET_LANG   = 0x0727B8F4
@@ -34,18 +33,13 @@ RET_TRAP          = 0x070FD000
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="QEMU Cortex-A7 E2E verifier for cn_lang.s5p")
-    ap.add_argument("--firmware", default=str(DEVKIT_ROOT / "out" / "S5___V29_DEVKIT_BASE.bin"))
-    ap.add_argument("--mod-bin", default=str(DEVKIT_ROOT / "out" / "S5_DK.BIN"))
-    ap.add_argument("--mods-dir", default=str(DEVKIT_ROOT / "out" / "mods"))
-    ap.add_argument("--mod-manifest", default=str(DEVKIT_ROOT / "build" / "mod_manifest.json"))
-    default_qemu = str(DEVKIT_ROOT / "qemu" / "build" / "qemu-system-arm")
-    if not Path(default_qemu).exists():
-        default_qemu = shutil.which("qemu-system-arm") or "qemu-system-arm"
-    ap.add_argument("--qemu", default=default_qemu)
+    ap = vq.add_common_qemu_args(
+        argparse.ArgumentParser(description="QEMU Cortex-A7 E2E verifier for cn_lang.s5p")
+    )
     args = ap.parse_args()
 
     t0 = time.perf_counter()
+    qemu_bin = vq.resolve_qemu_bin(args.qemu)
     fw_bin = Path(args.firmware)
     mod_bin = Path(args.mod_bin)
     cn_bin = Path(args.mods_dir) / "cn_lang.s5p"
@@ -75,7 +69,7 @@ def main() -> None:
         }
         loads = [(prog_bin, 0x06280000), (pb1_bin, VA_PB1_BASE)]
 
-        with vq.QemuBox(args.qemu, "3G", loads, td_path / "run") as qb:
+        with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run") as qb:
             g = qb.gdb
             g.wmem(RET_TRAP, b"\x00\xbf\x00\xbf")
             g.wmem(0x064C3CDE, bytes.fromhex("0120bde8f081"))
@@ -127,7 +121,7 @@ def main() -> None:
             g.wmem(0x0B1C3D6C, struct.pack("<I", 1))
             g.wmem(0x0B14BF4C, struct.pack("<I", 0x0B14BF50))
 
-            # 2. Open Control Panel -> Row 0 ("Language Override") -> step right: Stock(0) -> SC(1, ID 26)
+            # 2. Open Control Panel -> Row 0 ("Language Override") -> step right: Stock(0) -> SC(1, ID 6)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
 
             def key(b0: int = 0, b1: int = 0) -> None:

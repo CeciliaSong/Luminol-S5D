@@ -45,12 +45,12 @@ typedef uint32_t (*get_saved_lang_fn)(void);
 #define MODE_COUNT          28
 
 static const char *const LANG_MODE_LABELS[MODE_COUNT] = {
-    "Stock (EU)",
+    "Stock",
     "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87",                         /* 简体中文 */
     "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87",                         /* 繁體中文 */
     "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E",                                     /* 日本語 */
     "English",
-    "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4",                                     /* 한국어 */
+    "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 (KR)",                                /* 한국어 (KR) */
     "Deutsch",
     "Fran\xC3\xA7" "ais",
     "Espa\xC3\xB1" "ol",
@@ -69,10 +69,10 @@ static const char *const LANG_MODE_LABELS[MODE_COUNT] = {
     "Dansk",
     "Svenska",
     "Ti\xE1\xBA\xBF" "ng Vi\xE1\xBB\x87" "t",                                   /* Tiếng Việt */
-    "\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2",                                     /* ไทย */
-    "\xE0\xA4\xB9\xE0\xA4\xBF\xE0\xA4\xA8\xE0\xA5\x8D\xE0\xA4\xA6\xE0\xA5\x80", /* हिन्दी */
-    "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9",                 /* العربية */
-    "\xD9\x81\xD8\xA7\xD8\xB1\xD8\xB3\xDB\x8C",                                 /* فارسی */
+    "\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 (TH)",                                /* ไทย (TH) */
+    "\xE0\xA4\xB9\xE0\xA4\xBF\xE0\xA4\xA8\xE0\xA5\x8D\xE0\xA4\xA6\xE0\xA5\x80 (HI)", /* हिन्दी (HI) */
+    "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9 (AR)",            /* العربية (AR) */
+    "\xD9\x81\xD8\xA7\xD8\xB1\xD8\xB3\xDB\x8C (FA)",                            /* فارسی (FA) */
 };
 
 static const uint8_t MODE_TO_LANG_ID[MODE_COUNT] = {
@@ -157,6 +157,8 @@ static void hook_pb1_set_lang(uint32_t lang_id) {
         s_last_stock_lang = lid;
         if (s_lang_mode != MODE_STOCK) {
             s_lang_mode = MODE_STOCK;
+            /* Sync persisted item_id=1 ("_ui.1") immediately so cold reboot stays in Stock;
+             * can be replaced once Core exposes a dedicated UI item persistence helper. */
             if (s_api && s_kv_h != S5_KV_INVALID_HANDLE && s_api->kv_set_i32) {
                 (void)s_api->kv_set_i32(s_kv_h, "_ui.1", MODE_STOCK);
                 if (s_api->kv_flush)
@@ -297,7 +299,7 @@ static void on_apply_now(void *ctx) {
     if (!s_api) return;
     int rc = apply_live_lang_if_ready();
     if (s_lang_mode == MODE_STOCK) {
-        s_api->ui_toast("Stock EU mode active", 1400u);
+        s_api->ui_toast("Stock mode active", 1400u);
     } else if (rc > 0) {
         s_api->ui_toast("OSD language switched", 1400u);
     } else {
