@@ -1691,7 +1691,7 @@ def main() -> None:
             # Cancel the toggle drawer, navigate to LUT Strength using both physical dials,
             # then open its numeric drawer explicitly.
             def_gate(0x01)
-            def_gate(0, 0x02)  # Front dial clockwise: LUT Select.
+            def_gate(0, 0x01)  # Front dial clockwise: LUT Select.
             def_gate(0, 0x08)  # Rear dial clockwise: LUT Strength.
             def_gate(0x10)
             create_path = h[0x072A09B6]
@@ -1708,6 +1708,19 @@ def main() -> None:
             drawer_text.clear()
             for _ in range(6):
                 def_gate(0x08)
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert "70 %" in drawer_text, drawer_text
+            # Verify all 3 physical dials: CW increases (+5%) and CCW decreases (-5%)!
+            drawer_text.clear()
+            def_gate(0, 0x01)        # Front dial CW -> 75 %
+            def_gate(0, 0x08)        # Rear top dial CW -> 80 %
+            def_gate(0x08000000)     # Control dial CW -> 85 %
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert "85 %" in drawer_text, drawer_text
+            drawer_text.clear()
+            def_gate(0x04000000)     # Control dial CCW -> 80 %
+            def_gate(0, 0x02)        # Front dial CCW -> 75 %
+            def_gate(0, 0x04)        # Rear top dial CCW -> 70 %
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert "70 %" in drawer_text, drawer_text
             h[0x072A09B6] = create_path

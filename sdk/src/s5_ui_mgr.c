@@ -2427,10 +2427,12 @@ static uint32_t ui_decode_phys_pkt(const uint32_t *pkt) {
      *     bit0 (0x01)=KEY_LEFT, bit1 (0x02)=KEY_RIGHT, bit2 (0x04)=KEY_UP, bit3 (0x08)=KEY_DOWN,
      *     bit4 (0x10)=KEY_CENTER, bit5 (0x20)=KEY_PLAY, bit6 (0x40)=KEY_DISPLAY,
      *     bit7 (0x80)=KEY_DELETE/BACK, bit13 (0x2000)=KEY_Q_MENU,
-     *     bit26 (0x04000000)=CONTROL_DIAL_LEFT (UP), bit27 (0x08000000)=CONTROL_DIAL_RIGHT (DOWN)
+     *     bit26 (0x04000000)=CONTROL_DIAL_LEFT (CCW -> DIAL_L),
+     *     bit27 (0x08000000)=CONTROL_DIAL_RIGHT (CW -> DIAL_R)
      *   pkt[5] (+0x14 b1_trig):
-     *     bits 0,2,4,6 (0x55)=Front/Rear/Grip Dial CCW (DIAL_L),
-     *     bits 1,3,5,7 (0xAA)=Front/Rear/Grip Dial CW  (DIAL_R),
+     *     bit0 (0x01)=Front Dial CW (DIAL_R), bit1 (0x02)=Front Dial CCW (DIAL_L),
+     *     bit2 (0x04)=Rear Dial CCW (DIAL_L), bit3 (0x08)=Rear Dial CW (DIAL_R),
+     *     bits 4,6 (0x50)=Grip Dial CCW (DIAL_L), bits 5,7 (0xA0)=Grip Dial CW (DIAL_R),
      *     bit14 (0x4000)=BACK, bit21 (0x00200000)=KEY_SET / AF-ON
      *   pkt[9] (+0x24 b2_trig) & pkt[10] (+0x28 b2_rep) (Joystick + Grip):
      *     0x01|0x20=LEFT, 0x02|0x40=RIGHT, 0x04|0x80=UP, 0x08|0x100=DOWN, 0x10|0x200=CENTER */
@@ -2442,12 +2444,12 @@ static uint32_t ui_decode_phys_pkt(const uint32_t *pkt) {
     uint32_t b0_nav  = b0_trig | b0_rep;
     uint32_t b2_nav  = b2_trig | b2_rep;
 
-    if ((b0_nav & 0x00000004u) || (b2_nav & 0x00000084u) || (b0_trig & 0x04000000u)) return S5_UI_KEY_UP;
-    if ((b0_nav & 0x00000008u) || (b2_nav & 0x00000108u) || (b0_trig & 0x08000000u)) return S5_UI_KEY_DOWN;
-    if ((b0_nav & 0x00000001u) || (b2_nav & 0x00000021u))                            return S5_UI_KEY_LEFT;
-    if ((b0_nav & 0x00000002u) || (b2_nav & 0x00000042u))                            return S5_UI_KEY_RIGHT;
-    if (b1_trig & 0x00000055u)                                                       return S5_UI_KEY_DIAL_L;
-    if (b1_trig & 0x000000AAu)                                                       return S5_UI_KEY_DIAL_R;
+    if ((b0_nav & 0x00000004u) || (b2_nav & 0x00000084u)) return S5_UI_KEY_UP;
+    if ((b0_nav & 0x00000008u) || (b2_nav & 0x00000108u)) return S5_UI_KEY_DOWN;
+    if ((b0_nav & 0x00000001u) || (b2_nav & 0x00000021u)) return S5_UI_KEY_LEFT;
+    if ((b0_nav & 0x00000002u) || (b2_nav & 0x00000042u)) return S5_UI_KEY_RIGHT;
+    if ((b1_trig & 0x00000056u) || (b0_trig & 0x04000000u)) return S5_UI_KEY_DIAL_L;
+    if ((b1_trig & 0x000000A9u) || (b0_trig & 0x08000000u)) return S5_UI_KEY_DIAL_R;
     if ((b0_trig & 0x00000010u) || (b2_trig & 0x00000210u) || (b1_trig & 0x00200000u)) return S5_UI_KEY_CENTER;
     if (b0_trig & 0x00000040u)                                                       return S5_UI_KEY_DISP;
     if ((b0_trig & 0x000020A0u) || (b1_trig & 0x00004000u))                          return S5_UI_KEY_Q_MENU;
