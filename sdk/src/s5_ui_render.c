@@ -1162,8 +1162,10 @@ static S5UiTextSize ui_text_size(uint32_t style) {
 
 static const S5UiLangGlyph *ui_find_lang_glyph(const char *s) {
     if (s && ((uint8_t)s[0] >= 0x80u)) {
+        char c0 = s[0];
         for (uint32_t i = 0u; i < sizeof(k_s5_lang_glyphs) / sizeof(k_s5_lang_glyphs[0]); ++i)
-            if (s5_i18n_streq(s, k_s5_lang_glyphs[i].utf8_key)) return &k_s5_lang_glyphs[i];
+            if (k_s5_lang_glyphs[i].utf8_key[0] == c0 && s5_i18n_streq(s, k_s5_lang_glyphs[i].utf8_key))
+                return &k_s5_lang_glyphs[i];
     }
     return 0;
 }
@@ -1219,7 +1221,8 @@ static void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize siz
     int swapped = 0;
     int draw_counted = 0;
 
-    if (ui_has_non_ascii(utf8)) {
+    if (*(const volatile uint32_t *)(uintptr_t)S5_FDL_BANK_ID_VA != S5_FDL_BANK_SC &&
+        ui_has_non_ascii(utf8)) {
         /* Mark FDL draw active + full barrier BEFORE checking s_fdl_sc_closing / snapshotting
          * s_fdl_sc_ctx so ui_fdl_close_sc_ctx_for_sleep() cannot close sc_ctx underneath us! */
         s5_atomic_fetch_add_u32(&s_fdl_draw_busy, 1u);
@@ -1487,10 +1490,11 @@ static void ui_str_append(char *dst, uint32_t max_len, const char *src) {
 
 static void ui_draw_text_centered(int32_t surf_h, uint32_t color_id, uint32_t style,
                                   int32_t x, int32_t y_top, int32_t w, const char *s) {
+    s = s5_ui_tr(s);
     if (!s || !s[0] || w <= 0) return;
-    int32_t tw = s5_ui_gfx_measure_text((uint8_t)style, s);
+    int32_t tw = ui_measure_styled_text(style, s);
     if (tw <= w) {
-        ui_draw_text_col(surf_h, color_id, style, x + (w - tw) / 2, y_top, s);
+        ui_draw_fdl_str(surf_h, color_id, style, x + (w - tw) / 2, y_top, s);
     } else {
         ui_draw_text_fit(surf_h, color_id, style, x, y_top, w, 0, s);
     }
@@ -2424,7 +2428,7 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
         if (vbuf[0] == '\0') {
             int32_t full_w = (rx + rw - 24) - lbl_x;
             ui_draw_text_fit(surf_h, tcol, S5_UI_STYLE_MAIN, lbl_x, text_y, full_w, 0, lbl);
-            if (r < S5_UI_DIAG_MAX_ROWS) {
+            if (!g_ui_diag.captured && r < S5_UI_DIAG_MAX_ROWS) {
                 g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, lbl);
                 g_ui_diag.rows[r].vw = 0;
                 g_ui_diag.rows[r].lbl_w = full_w;
@@ -2436,7 +2440,7 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
             if (lbl_max_w < 120) lbl_max_w = 120;
             ui_draw_text_fit(surf_h, tcol, S5_UI_STYLE_MAIN, lbl_x, text_y, lbl_max_w, 0, lbl);
             ui_draw_text_adaptive_box(surf_h, tcol, S5_UI_STYLE_S5_VAL, val_col_x + 8, ry, val_col_w - 16, rh, 1, vbuf);
-            if (r < S5_UI_DIAG_MAX_ROWS) {
+            if (!g_ui_diag.captured && r < S5_UI_DIAG_MAX_ROWS) {
                 g_ui_diag.rows[r].lw = s5_ui_gfx_measure_text(S5_UI_STYLE_MAIN, lbl);
                 g_ui_diag.rows[r].vw = s5_ui_gfx_measure_text(S5_UI_STYLE_S5_VAL, vbuf);
                 g_ui_diag.rows[r].lbl_w = lbl_max_w;

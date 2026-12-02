@@ -335,12 +335,16 @@ static const S5UiTrEntry k_s5_ui_tr[] = {
 
 static const char *s5_ui_tr(const char *s) {
     if (!s || !s[0]) return s;
+    /* Fast-path: non-ASCII strings (already localized/native scripts) never match ASCII keys. */
+    uint8_t c0 = (uint8_t)s[0];
+    if (c0 >= 0x80u)
+        return s;
     /* Simplified Chinese (ID 6) -> SC UI; all other 26 camera languages -> English default. */
     if (s5_ui_active_osd_lang() != 6u)
         return s;
     uint32_t cnt = (uint32_t)(sizeof(k_s5_ui_tr) / sizeof(k_s5_ui_tr[0]));
     for (uint32_t i = 0u; i < cnt; ++i) {
-        if (s5_i18n_streq(s, k_s5_ui_tr[i].en))
+        if ((uint8_t)k_s5_ui_tr[i].en[0] == c0 && s5_i18n_streq(s, k_s5_ui_tr[i].en))
             return k_s5_ui_tr[i].sc ? k_s5_ui_tr[i].sc : s;
     }
     return s;
