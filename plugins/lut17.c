@@ -40,7 +40,7 @@
 #define S5L33_TOTAL_SIZE       (S5L_HEADER_SIZE + S5L_BEEF9_WORDS * 2u + S5L_YCBCR33_NODES * 4u)
 
 #define MODE_OFF               0
-#define MAX_SD_LUTS            256u
+#define MAX_SD_LUTS            254u /* 0=OFF + 1..254 = 255 entries, exact uint8_t enum_count max */
 #define AUTO_SCAN_MAX          100u
 #define AUTO_SCAN_MISS_LIMIT   3u
 #define AUTO_SCAN_EMPTY_LIMIT  2u

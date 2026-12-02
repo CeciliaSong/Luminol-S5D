@@ -163,6 +163,7 @@ static S5HookId           s_hk_ui_touch_msg    = S5_HOOK_INVALID_ID;
 static uint8_t            s_touch_suppressed  = 0u;
 static uint16_t           s_touch_down        = 0u;
 static uint16_t           s_touch_cur         = 0u;
+static uint32_t           s_touch_down_epoch  = 0u;
 static volatile uint32_t  s_pending_touch     = 0u;
 
 static S5HookId s_hk_online_manual   = S5_HOOK_INVALID_ID;
@@ -1186,6 +1187,17 @@ static void ui_toggle_disp_help(void) {
 }
 
 int s5_ui_handle_key(uint32_t key) {
+    /* Any physical key / dial input invalidates any in-flight touchscreen gesture so
+     * pressing down on Page A, switching to Page B via physical key, then lifting
+     * can NEVER activate an item on Page B. */
+    if (s_dialog.active || g_ui_state.visible) {
+        s_touch_epoch++;
+#ifndef S5_HOST_TEST
+        s_touch_down = 0u;
+        s_touch_cur  = 0u;
+#endif
+    }
+
     /* 0. Active Modal Dialog captures ALL keys exclusively until dismissed! */
     if (s_dialog.active) {
         g_ui_state.key_events++;
@@ -2016,6 +2028,7 @@ static void ui_touch_jump_page(uint32_t target_sel, uint32_t page_idx) {
         s_l1_sel     = (uint8_t)target;
         s_focus_zone = S5_UI_FOCUS_L1;
         ui_sync_active_content_page(1);
+        ui_refresh_disp_help();
         ui_commit_now(1);
     } else if (target_sel == 3u) {
         S5UiHandle l1_ids[S5_UI_MAX_PAGES];
@@ -2029,6 +2042,7 @@ static void ui_touch_jump_page(uint32_t target_sel, uint32_t page_idx) {
         s_l2_sel     = (uint8_t)target;
         s_focus_zone = S5_UI_FOCUS_L2;
         ui_sync_active_content_page(1);
+        ui_refresh_disp_help();
         ui_commit_now(1);
     } else if (target_sel == 0u && g_ui_state.nav_depth > 0u) {
         S5UiNavFrame *top = &s_nav[g_ui_state.nav_depth - 1u];
@@ -2039,6 +2053,7 @@ static void ui_touch_jump_page(uint32_t target_sel, uint32_t page_idx) {
         top->scroll_top = target;
         top->cursor     = target;
         s_focus_zone    = S5_UI_FOCUS_LIST;
+        ui_refresh_disp_help();
         ui_commit_now(1);
     }
 }
@@ -2116,6 +2131,7 @@ static void ui_apply_touch(uint32_t command) {
             return;
         }
         if (preview) {
+            ui_refresh_disp_help();
             ui_commit_now(1);
         } else {
             s_touch_epoch++;
@@ -2130,6 +2146,7 @@ static void ui_apply_touch(uint32_t command) {
             top->cursor = i;
             s_focus_zone = S5_UI_FOCUS_LIST;
             if (preview) {
+                ui_refresh_disp_help();
                 ui_commit_now(1);
             } else {
                 s_touch_epoch++;
@@ -2262,6 +2279,7 @@ static uint16_t ui_track_rear_touch(uint32_t event, int32_t x, int32_t y) {
                                        REAR_TOUCH_WIDTH, REAR_TOUCH_HEIGHT);
         s_touch_down = hit;
         s_touch_cur = hit;
+        s_touch_down_epoch = epoch;
         uint32_t kind = hit >> 8;
         if (kind == S5_UI_TOUCH_GAUGE) {
             ui_queue_touch(epoch, 0u, hit);
@@ -2274,6 +2292,11 @@ static uint16_t ui_track_rear_touch(uint32_t event, int32_t x, int32_t y) {
     uint16_t start = s_touch_down;
     uint32_t kind = start >> 8;
     if (!start) return 0u;
+    if (epoch != s_touch_down_epoch) {
+        s_touch_down = 0u;
+        s_touch_cur = 0u;
+        return 0u;
+    }
 
     uint16_t hit = s5_ui_touch_hit((uint32_t)x + 1u, (uint32_t)y + 1u,
                                    REAR_TOUCH_WIDTH, REAR_TOUCH_HEIGHT);
