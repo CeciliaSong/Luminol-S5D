@@ -392,13 +392,15 @@ static void test_ui_framework(void) {
     S5UiItemSpec it_tog = {
         .plugin_fourcc = 0x48504C41u, .item_id = 1u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = "ToggleA", .ctx = &m_toggle, .get_val = t_get_i32, .set_val = t_set_i32
+        .label = "ToggleA", .ctx = &m_toggle, .get_val = t_get_i32, .set_val = t_set_i32,
+        .help = "Toggle help",
     };
     S5UiItemSpec it_enum = {
         .plugin_fourcc = 0x48504C41u, .item_id = 2u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST, .label = "EnumA",
         .enum_labels = M_ENUM_LBLS, .enum_count = 3u,
-        .ctx = &m_enum, .get_val = t_get_i32, .set_val = t_set_i32
+        .ctx = &m_enum, .get_val = t_get_i32, .set_val = t_set_i32,
+        .help = "Enum help",
     };
     S5UiHandle sub_pg = s5_ui_create_page("SubA", 0x48504C41u);
     S5UiItemSpec it_int = {
@@ -470,15 +472,37 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
     assert(s5_ui_is_drawer_open() == 0 && m_toggle == 1 && g_ui_state.cfg_status == S5_UI_CFG_DIRTY);
 
-    /* EnumA via Right-Side Drawer cancel (LEFT) then quick DIAL_R */
+    /* Drawer cancel preserves the enum. Outside the drawer both dials move focus. */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* In S5_SUBPAGE, RIGHT opens drawer without mutating! */
     assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->kind == S5_UI_DRAWER_ENUM && m_enum == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* preview idx 1 in drawer */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* cancel -> m_enum MUST remain 0! */
     assert(s5_ui_is_drawer_open() == 0 && m_enum == 0);
-    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1); /* Dial CW adjusts EnumA: 0 -> 1 */
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);
+    assert(m_enum == 0 && g_ui_state.nav_depth == 1u);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_is_drawer_open() && s5_ui_get_active_drawer()->kind == S5_UI_DRAWER_ENUM);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);
+    assert(m_enum == 0 && s5_ui_get_active_drawer()->sel == 1u);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1 && m_enum == 1);
+
+    /* While DISP. help is on, both dial directions move focus without changing values. */
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(s5_ui_get_active_help() && strcmp(s5_ui_get_active_help()->title, "EnumA") == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1);
     assert(m_enum == 1);
+    assert(s5_ui_get_active_help() && strcmp(s5_ui_get_active_help()->title, "ToggleA") == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);
+    assert(m_toggle == 1);
+    assert(s5_ui_get_active_help() && strcmp(s5_ui_get_active_help()->title, "EnumA") == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1); /* SubA has no help. */
+    assert(!s5_ui_get_active_help());
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1);
+    assert(s5_ui_get_active_help() && strcmp(s5_ui_get_active_help()->title, "EnumA") == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DISP) == 1);
+    assert(!s5_ui_get_active_help());
 
     /* SubA subpage push/pop + INT drawer (live adjust + cancel restore + confirm) */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
@@ -488,6 +512,8 @@ static void test_ui_framework(void) {
     assert(g_ui_state.nav_depth == 1u && s5_ui_get_current_page() == S5_UI_PAGE_ROOT);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Push SubA again via SET */
     assert(g_ui_state.nav_depth == 2u && s5_ui_get_current_page() == sub_pg);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1 && m_int == 20 && m_act == 0);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1 && m_int == 20 && m_act == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* Open IntSub right drawer (orig=20) */
     assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->kind == S5_UI_DRAWER_INT);
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* live step 20 -> 25 */
@@ -503,11 +529,11 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_Q_MENU) == 1); /* Pop back to Root */
     assert(g_ui_state.nav_depth == 1u && s5_ui_get_current_page() == S5_UI_PAGE_ROOT);
 
-    /* Scroll down to item 7 (index 7 -> scroll_top MUST advance to 2 with 6 rows/page in S5_SUBPAGE!) */
+    /* Scroll down to item 7 (index 7 -> Page 2: scroll_top MUST snap to 6 with 6 rows/page in S5_SUBPAGE!) */
     for (int k = 0; k < 5; ++k) assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
     uint32_t cur = 0u, stop = 0u, dep = 0u;
     s5_ui_get_nav_view(&cur, &stop, 0, &dep);
-    assert(cur == 7u && stop == 2u && dep == 1u);
+    assert(cur == 7u && stop == 6u && dep == 1u);
 
     /* 3b. Modal Dialog Popup (2-button confirm + key isolation + cancel) */
     m_dlg_res = -99;
@@ -556,9 +582,11 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* select S5_MAIN (1) */
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* confirm -> S5_MAIN */
     assert(s5_ui_is_drawer_open() == 0 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
-    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);/* Step theme -> Luminol Minimal (2) */
-    assert(s5_ui_get_theme() == S5_UI_THEME_MINIMAL);
-    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);/* Wrap back -> S5_SUBPAGE (0) */
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1 && s5_ui_get_theme() == S5_UI_THEME_S5_MAIN);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1); /* Select Sub-Page inside the drawer. */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
     assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("System Setup") */
     assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* L1 -> "Plugin List" */
@@ -587,7 +615,13 @@ static void test_ui_framework(void) {
 
     /* 5. Unified KV Config Save, Reset, Cold Reload, & Corrupt Slot Rejection */
     s5_ui_set_theme(S5_UI_THEME_S5_MAIN);
-    assert(s5_ui_cfg_save() == 4); /* ToggleA, EnumA, IntSub, UI Theme */
+    s5_ui_open(sub_pg);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_is_drawer_open());
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1 && m_int == 45);
+    s5_ui_close(1); /* Shooting controls close the menu while the drawer is previewing. */
+    assert(!s5_ui_is_open() && !s5_ui_is_drawer_open() && m_int == 40);
+    assert(g_ui_state.cfg_saved_records == 4u); /* ToggleA, EnumA, IntSub, UI Theme */
     int slot_a = vsd_find("A:\\S5_UD_A.BIN");
     assert(g_ui_state.cfg_status == S5_UI_CFG_SAVED && slot_a >= 0 && v_files[slot_a].len > 36u);
     m_toggle = 0; m_enum = 0; m_int = 0;

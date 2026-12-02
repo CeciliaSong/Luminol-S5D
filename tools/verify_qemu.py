@@ -307,19 +307,24 @@ def f32_to_u32(f: float) -> int:
 
 
 def tessellate_path(segs: list[int], coords: list[float], scale: float, bias: float, surf_h: int):
+    contours: list[tuple[list[tuple[float, float]], bool]] = []
     pts: list[tuple[float, float]] = []
     ci = 0
-    closed = False
     cx, cy = 0.0, 0.0
     for s in segs:
         cmd = s & 0x1E
         if cmd == 0x00:
-            closed = True
+            if pts:
+                contours.append((pts, True))
+                cx, cy = pts[0]
+                pts = []
         elif cmd == 0x02:  # MOVE_TO
+            if pts:
+                contours.append((pts, False))
             cx = coords[ci] * scale + bias
             cy = surf_h - (coords[ci + 1] * scale + bias)
             ci += 2
-            pts.append((cx, cy))
+            pts = [(cx, cy)]
         elif cmd == 0x04:  # LINE_TO
             cx = coords[ci] * scale + bias
             cy = surf_h - (coords[ci + 1] * scale + bias)
@@ -339,7 +344,9 @@ def tessellate_path(segs: list[int], coords: list[float], scale: float, bias: fl
                 py = it * it * sy + 2.0 * it * t * qy + t * t * ey
                 pts.append((px, py))
             cx, cy = ex, ey
-    return pts, closed
+    if pts:
+        contours.append((pts, False))
+    return contours
 
 
 class OpenVGCanvas:
@@ -434,20 +441,21 @@ class OpenVGCanvas:
         assert self.state[0x1130] == 0, "VG_MASKING (0x1130) was NOT disabled before drawing!"
         assert self.state[0x1131] == 0, "VG_SCISSORING (0x1131) was NOT disabled before drawing!"
         assert self.state[0x1170] == 0, "VG_COLOR_TRANSFORM (0x1170) was NOT disabled before drawing!"
-        pts_raw, closed = tessellate_path(segs, coords, scale, bias, self.h)
-        if not pts_raw:
+        contours = tessellate_path(segs, coords, scale, bias, self.h)
+        if not contours:
             return
         # Apply real OpenVG VG_MATRIX_PATH_USER_TO_SURFACE (0x1400) affine transform!
         # Catches missing vgLoadIdentity() when native Panasonic mat_p is non-identity (e.g. 2.67x/-2.67x)!
         m = self.matrices[0x1400]
-        pts = []
-        for px, py_top in pts_raw:
+        def transform(px: float, py_top: float) -> tuple[float, float]:
             py_vg = self.h - py_top
             tx = m[0] * px + m[3] * py_vg + m[6]
             ty_vg = m[1] * px + m[4] * py_vg + m[7]
-            pts.append((tx, self.h - ty_vg))
-        xs = [p[0] for p in pts]
-        ys = [p[1] for p in pts]
+            return tx, self.h - ty_vg
+
+        paths = [([transform(*p) for p in points], closed) for points, closed in contours]
+        xs = [p[0] for points, _ in paths for p in points]
+        ys = [p[1] for points, _ in paths for p in points]
         lw = float(self.state[0x1110])
         pad = int(math.ceil(lw)) + 2
         x0 = max(0, int(math.floor(min(xs))) - pad)
@@ -458,17 +466,36 @@ class OpenVGCanvas:
             return
         bw, bh = x1 - x0, y1 - y0
         ss = 2
-        local_pts = [((p[0] - x0) * ss, (p[1] - y0) * ss) for p in pts]
+        local_paths = [([((x - x0) * ss, (y - y0) * ss) for x, y in points], closed)
+                       for points, closed in paths]
         if modes & 2:
             m_img = Image.new("L", (bw * ss, bh * ss), 0)
-            ImageDraw.Draw(m_img).polygon(local_pts, fill=255)
+            if len(local_paths) == 1:
+                ImageDraw.Draw(m_img).polygon(local_paths[0][0], fill=255)
+            else:
+                even_odd = self.state[0x1101] == 0x1900
+                winding = np.zeros((bh * ss, bw * ss), dtype=np.int16)
+                for points, _ in local_paths:
+                    if len(points) < 3:
+                        continue
+                    area = sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in
+                               zip(points, points[1:] + points[:1]))
+                    if area == 0:
+                        continue
+                    layer = Image.new("L", m_img.size)
+                    ImageDraw.Draw(layer).polygon(points, fill=1)
+                    winding += np.asarray(layer, dtype=np.int16) * (1 if even_odd or area > 0 else -1)
+                covered = (winding & 1) != 0 if even_odd else winding != 0
+                m_img = Image.fromarray(covered.astype(np.uint8) * 255)
             mask = np.asarray(m_img.resize((bw, bh), Image.Resampling.BOX), dtype=np.float32) / 255.0
             rgba = np.array(self.paints[self.bound_paints[2]][0x1A01], dtype=np.float32)
             self._composite_straight(mask, rgba, x0, y0, x1, y1)
         if modes & 1:
             m_img = Image.new("L", (bw * ss, bh * ss), 0)
-            stroke_pts = local_pts + ([local_pts[0]] if closed else [])
-            ImageDraw.Draw(m_img).line(stroke_pts, fill=255, width=max(1, int(round(lw * ss))), joint="curve")
+            stroke = ImageDraw.Draw(m_img)
+            for points, closed in local_paths:
+                stroke.line(points + (points[:1] if closed else []), fill=255,
+                            width=max(1, int(round(lw * ss))), joint="curve")
             mask = np.asarray(m_img.resize((bw, bh), Image.Resampling.BOX), dtype=np.float32) / 255.0
             rgba = np.array(self.paints[self.bound_paints[1]][0x1A01], dtype=np.float32)
             self._composite_straight(mask, rgba, x0, y0, x1, y1)
@@ -522,11 +549,12 @@ class OpenVGCanvas:
                 ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
                 ("/System/Library/Fonts/Helvetica.ttc", 0),
             ) if ascii_only else (
-                ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
                 ("/tmp/NotoSansSC-VF.ttf", 0),
                 ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 2),
-                ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
                 ("/System/Library/Fonts/PingFang.ttc", 0),
+                ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+                ("/usr/share/fonts/opentype/ipafont-gothic/ipagp.ttf", 0),
+                ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", 0),
                 ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
             )
             for cand, idx in cands:
@@ -1299,6 +1327,8 @@ def main() -> None:
         stock_om_bytes     = prog_raw[0x0685942A - 0x06280000:0x0685942A - 0x06280000 + 4]
         stock_osdstr_bytes = pb1_raw[0x073636F2 - 0x07267000:0x073636F2 - 0x07267000 + 4]
         stock_osdchr_bytes = pb1_raw[0x073636AC - 0x07267000:0x073636AC - 0x07267000 + 4]
+        touch_msg_call = 0x06475BCC
+        stock_touch_bytes = prog_raw[touch_msg_call - 0x06280000:touch_msg_call - 0x06280000 + 4]
         stock_pb3_bytes    = pb3_raw[0x877537A2 - 0x87707000:0x877537A2 - 0x87707000 + 4]
         stock_lut17_sites  = {
             va: prog_raw[va - 0x06280000:va - 0x06280000 + 4]
@@ -1494,6 +1524,51 @@ def main() -> None:
         vg_def_pre = vg_def.snapshot_vg_state()
         with QemuBox(args.qemu, "3G", QEMU_LOADS, td_path / "t10def") as qb:
             g, h, c, canvas = init_box(qb, sd_default, vg_def)
+            delivered_events = []
+            released_packets = []
+            touch_down, touch_up, touch_move = 1, 2, 3
+            touch_packet = 0x0A003500
+            ui_message = 0x0A003520
+
+            def record_stock_input(gdb: GDB):
+                delivered_events.append(struct.unpack("<H", gdb.rmem(gdb.rreg(0) + 8, 2))[0])
+                gdb.wreg(0, 0)  # Stop before stock rendering.
+
+            def release_ui_packet(gdb: GDB):
+                released_packets.append(gdb.rreg(0))
+                gdb.wreg(0, 0)
+
+            # Run the stock uiTSK message dispatcher and, if passed, its touch handler.
+            # Select the stock menu branch and stop at its touch packet validation.
+            for handler, callback in (
+                (0x06866704, record_stock_input),
+                (0x067F0DD0, release_ui_packet),
+                (0x066AE46E, lambda gdb: gdb.wreg(0, 1)),
+            ):
+                h[handler] = callback
+                g.bp(handler)
+            g.wmem(0x08CC49E0, b"\0\0")
+            g.bp(0x06475E66)
+
+            def dispatch_input(event: int, x: int = 0, y: int = 0):
+                raw_x, raw_y = x * 640 // 960, y * 480 // 640
+                g.wmem(touch_packet, struct.pack("<11H", raw_x, raw_y, 0, 0, event, *([0] * 6)))
+                g.wmem(ui_message, struct.pack("<5I", 0, 0, 0x11F410, touch_packet, 0x16))
+                released_before = len(released_packets)
+                _, handled = run_thumb(g, 0x06475886, 0x0A002FF0, {RET_TRAP}, h, r0=ui_message, lr=RET_TRAP)
+                assert handled == 1
+                assert released_packets[released_before:] == [touch_packet], released_packets[released_before:]
+
+            def drain_touch():
+                run_thumb(g, 0x06475E62, 0x0A002FF0, {0x06475E66}, h)
+
+            def touch(x: int, y: int, end_y: int | None = None):
+                dispatch_input(touch_down, x, y)
+                if end_y is not None:
+                    dispatch_input(touch_move, x, end_y)
+                dispatch_input(touch_up, x, y if end_y is None else end_y)
+                drain_touch()
+
             # Populate exact Panasonic postboot1 Mode-0 Rear LCD display descriptor (0x07287E56 / 0x0728823E):
             g.wmem(0x0B14BFC0, struct.pack("<III", 0, 0xFFFFFFFF, 0))
             g.wmem(0x0B3742EC, struct.pack("<HH", 1024, 768))
@@ -1558,18 +1633,32 @@ def main() -> None:
             _, healed_ptr = run_thumb(g, 0x073636F2, 0x0A002FF0, {RET_TRAP}, h, r0=0x084A, lr=RET_TRAP)
             assert read_utf16(healed_ptr) == "Luminol"
 
+            assert g.rmem(touch_msg_call, 4) != stock_touch_bytes, "Rear touch hook was not installed"
+            for event in (touch_down, touch_move, touch_up):
+                dispatch_input(event)
+            assert delivered_events == [touch_down, touch_move, touch_up], delivered_events
+            delivered_events.clear()
+
             # 10.2: Open Luminol -> default S5_SUBPAGE 6-row root ("Luminol" Power Save Mode list) inside 960x640!
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             ust = read_ui_state(g, ui_state_addr)
             assert ust["visible"] == 1 and ust["open_count"] == 1 and c["orig_online_manual"] == 0
+            before_touch = ust["key_events"]
+            for event in (touch_down, touch_move, touch_up):
+                dispatch_input(event)
+            assert delivered_events == [], f"Touch passed to the stock menu: {delivered_events}"
+            assert read_ui_state(g, ui_state_addr)["key_events"] == before_touch
+            delivered_events.clear()
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert len(canvas.paints) == 2 and len(canvas.images) == 0 and len(canvas.fdl_paths) == 0 and canvas.fdl_draws > 0
             assert_inside_lcd_960x640("default_root")
             canvas.save_png(out_png_dir / "s5_subpage_root.png", crop=(960, 640))
 
-            def def_gate(b0: int):
-                pkt = bytearray(0x58); struct.pack_into("<I", pkt, 4, b0)
+            def def_gate(b0: int, b1: int = 0):
+                pkt = bytearray(0x58)
+                struct.pack_into("<I", pkt, 4, b0)
+                struct.pack_into("<I", pkt, 20, b1)
                 g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
                 _, rv = run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
                 assert rv == 1
@@ -1599,12 +1688,29 @@ def main() -> None:
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("lut17_drawer")
             canvas.save_png(out_png_dir / "lut17_drawer.png", crop=(960, 640))
-            # Cancel toggle drawer (LEFT), move DOWN x2 to row 2 ("LUT Strength" INT), open INT drawer,
-            # step DOWN x6 (100% -> 70%) to exercise live vertical gauge fill + capture, then cancel (LEFT)!
-            def_gate(0x01); def_gate(0x08); def_gate(0x08); def_gate(0x10)
+            # Cancel the toggle drawer, navigate to LUT Strength using both physical dials,
+            # then open its numeric drawer explicitly.
+            def_gate(0x01)
+            def_gate(0, 0x02)  # Front dial clockwise: LUT Select.
+            def_gate(0, 0x08)  # Rear dial clockwise: LUT Strength.
+            def_gate(0x10)
+            create_path = h[0x072A09B6]
+            drawer_text: set[str] = set()
+
+            def record_drawer_text(gdb: GDB):
+                raw = gdb.rmem(gdb.rreg(1), 128).split(b"\0", 1)[0]
+                drawer_text.add(raw.decode("utf-8"))
+                create_path(gdb)
+
+            h[0x072A09B6] = record_drawer_text
+            run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert "100 %" in drawer_text, drawer_text
+            drawer_text.clear()
             for _ in range(6):
                 def_gate(0x08)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert "70 %" in drawer_text, drawer_text
+            h[0x072A09B6] = create_path
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("lut17_int_drawer")
             canvas.save_png(out_png_dir / "lut17_int_drawer.png", crop=(960, 640))
@@ -1622,6 +1728,70 @@ def main() -> None:
             assert_inside_lcd_960x640("default_cnlang")
             canvas.save_png(out_png_dir / "cn_lang_ui.png", crop=(960, 640))
 
+            # Compare the actual FDL descriptors sent by all four localized Luminol menus.
+            text_draws: dict[str, tuple[int, int]] = {}
+            vector_draws: set[int] = set()
+            create_path = h[0x072A09B6]
+            draw_path = h[0x065DA884]
+
+            def record_text(gdb: GDB):
+                w, h_px = gdb.rmem(gdb.rreg(0), 2)
+                label = gdb.rmem(gdb.rreg(1), 128).split(b"\0", 1)[0].decode("utf-8")
+                text_draws[label] = (w, h_px)
+                create_path(gdb)
+
+            def record_vector(gdb: GDB):
+                if gdb.rreg(2) == 0x3E000000:  # Regional names use 1/8-pixel path coordinates.
+                    vector_draws.add(struct.unpack("<I", gdb.rmem(gdb.rreg(13), 4))[0])
+                draw_path(gdb)
+
+            h[0x072A09B6] = record_text
+            h[0x065DA884] = record_vector
+            osd_ready = g.rmem(0x0B1C3D6C, 4)
+            g.wmem(0x0B1C3D6C, struct.pack("<I", 1))
+            for lang_id, locale, label, value in (
+                (1, "en", "Language Override", "Stock (EU)"),
+                (6, "zh_cn", "系统语言切换", "原厂 (EU)"),
+                (7, "zh_tw", "系統語言切換", "原廠 (EU)"),
+                (0, "ja", "システム言語切替", "純正 (EU)"),
+            ):
+                g.wmem(0x0B1C3D68, bytes([lang_id]))
+                text_draws.clear()
+                run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+                assert text_draws.get(label) == text_draws.get(value) == (48, 48), (locale, text_draws)
+                assert_inside_lcd_960x640(f"locale_{locale}")
+                canvas.save_png(out_png_dir / f"ui_language_{locale}.png", crop=(960, 640))
+                def_gate(0x40)
+                text_draws.clear()
+                run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+                assert not any(s.endswith("...") for s in text_draws), (locale, text_draws)
+                assert_inside_lcd_960x640(f"locale_help_{locale}")
+                canvas.save_png(out_png_dir / f"ui_language_help_{locale}.png", crop=(960, 640))
+                def_gate(0x40)
+
+            # All 27 names remain visible in the extended drawer under the English font bank.
+            g.wmem(0x0B1C3D68, b"\x01")
+            def_gate(0x08); def_gate(0x10); def_gate(0x04); def_gate(0x10)  # Extended -> ON
+            def_gate(0x04); def_gate(0x10)  # Open Language Override
+            text_draws.clear()
+            for index in range(28):
+                if index:
+                    def_gate(0x08)
+                if index in (0, 11, 17, 23, 27):
+                    run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+                    assert_inside_lcd_960x640(f"language_drawer_{index}")
+                    canvas.save_png(out_png_dir / f"ui_language_drawer_{index:02}.png", crop=(960, 640))
+            assert set(text_draws).issuperset({
+                "Stock (EU)", "English", "Deutsch", "Français", "Español", "Italiano", "Português",
+                "Nederlands", "Русский", "Українська", "Polski", "Čeština", "Magyar", "Română",
+                "Türkçe", "Ελληνικά", "Suomi", "Dansk", "Svenska", "Tiếng Việt",
+            }), text_draws
+            assert vector_draws == {195, 374, 254, 96, 122, 124, 141, 134}, vector_draws
+            def_gate(0x01)  # Cancel drawer without applying a camera language
+            h[0x072A09B6] = create_path
+            h[0x065DA884] = draw_path
+            g.wmem(0x0B1C3D6C, osd_ready)
+
             # Pop to Root (LEFT) -> DOWN -> row 4 ("Plugin List") -> enter -> SET (lut17.s5p detail dialog)!
             def_gate(0x01); def_gate(0x08); def_gate(0x10)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
@@ -1633,19 +1803,108 @@ def main() -> None:
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             canvas.save_png(out_png_dir / "s5_modal_dialog.png", crop=(960, 640))
-            def_gate(0x10)
+            touch(480, 377)  # Tap the rendered OK button.
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 0
             assert c["orig_phys_disp"] == 0, f"Physical keys leaked to stock! leaked={c['orig_phys_disp']}"
 
             # Pop back: Plugin List -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
+            dispatch_input(touch_down)  # Start a contact on the overlay and keep it held during exit.
             def_gate(0x01); def_gate(0x2000)
+            for event in (touch_move, touch_up):
+                dispatch_input(event)
+            assert delivered_events == [], delivered_events
+            for event in (touch_down, touch_move, touch_up):
+                dispatch_input(event)
+            assert delivered_events == [touch_down, touch_move, touch_up], delivered_events
             assert "A:\\S5_UI.LOG" in sd_default and b"=== S5_UI_DIAG ===" in sd_default["A:\\S5_UI.LOG"]
             assert b"qw=1024 qh_ok=1 qh=768 used=960x640" in sd_default["A:\\S5_UI.LOG"]
             assert b"vp=960x640" in sd_default["A:\\S5_UI.LOG"]
 
+            # Exercise touch through the rendered hit regions in every theme.
+            delivered_events.clear()
+            h[0x072A09B6] = record_text
+
+            def touch_frame():
+                text_draws.clear()
+                run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+
+            run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
+            touch_frame()
+            # Authentic S5D touch: DOWN highlights Row 1 without entering, MOVE slides amber highlight
+            # to Row 0, and UP enters Row 0 ("Real-Time LUT").
+            dispatch_input(touch_down, 180, 200)
+            drain_touch()
+            touch_frame()
+            assert "Luminol" in text_draws and "LUT Strength" not in text_draws, text_draws
+            assert canvas.fb[200, 40, 0] > 0.8 and canvas.fb[200, 40, 1] > 0.5, "Row 1 should highlight on DOWN"
+            dispatch_input(touch_move, 180, 120)
+            drain_touch()
+            touch_frame()
+            assert "Luminol" in text_draws and "LUT Strength" not in text_draws, text_draws
+            assert canvas.fb[120, 40, 0] > 0.8 and canvas.fb[200, 40, 0] < 0.2, "Highlight should follow drag to Row 0"
+            dispatch_input(touch_up, 180, 120)
+            drain_touch()
+            touch_frame()
+            assert "LUT Strength" in text_draws, text_draws
+            # Drag off row before UP cancels activation cleanly.
+            dispatch_input(touch_down, 180, 280)
+            drain_touch()
+            dispatch_input(touch_move, 180, 30)
+            dispatch_input(touch_up, 180, 30)
+            drain_touch()
+            touch_frame()
+            assert "OK" not in text_draws, text_draws
+            touch(180, 280)  # Open the numeric drawer.
+            touch_frame()
+            assert "100" in text_draws and "OK" in text_draws, text_draws
+            dispatch_input(touch_down, 777, 250)
+            dispatch_input(touch_move, 777, 370)
+            drain_touch()
+            touch_frame()
+            assert "50" in text_draws, text_draws
+            dispatch_input(touch_up, 777, 370)
+            drain_touch()
+            touch_frame()
+            touch(792, 606)  # Confirm the touch-adjusted value.
+            touch_frame()
+            assert any("50" in s and "%" in s for s in text_draws), text_draws
+            touch(42, 605)
+            touch_frame()
+            touch(180, 353)  # Language Unlock.
+            touch_frame()
+            touch(200, 120)  # Open the extended language drawer.
+            touch_frame()
+            touch(920, 44)   # Top-right `1/5` counter -> Page 2/5 (Deutsch..Nederlands).
+            touch_frame()
+            assert "Deutsch" in text_draws, text_draws
+            touch(948, 160)  # Upper scrollbar track -> back to Page 1/5.
+            touch_frame()
+            assert "Stock (EU)" in text_draws, text_draws
+            touch(42, 605)  # Cancel drawer.
+            touch_frame()
+            touch(42, 605)
+            touch_frame()
+            touch(180, 510)  # System Setup.
+            touch_frame()
+            touch(180, 120)  # UI Style.
+            touch_frame()
+            touch(780, 200)  # S5 Main Menu.
+            touch_frame()
+            assert "<" in text_draws and "UI Style" in text_draws, text_draws
+            touch(430, 100)
+            touch_frame()
+            touch(780, 280)  # Minimal.
+            touch_frame()
+            assert "Luminol" in text_draws and text_draws.get("<") == (26, 26), text_draws
+            touch(28, 28)  # Back to the rail.
+            touch_frame()
+            touch(28, 28)  # Leave Luminol.
+            assert read_ui_state(g, ui_state_addr)["visible"] == 0
+            assert delivered_events == [], delivered_events
+
         print(
             "[PASS] QEMU Test 10 (Default Shipped [lut17.s5p, v_patch.s5p, cn_lang.s5p] + 05_postboot1 Rename/Self-Heal + "
-            "960x640 LCD Scanout + Right Drawer + Modal Dialog + OpenVG Invariance): 20_osdover=0B diff, 0 GPU leaks!"
+            "960x640 LCD Scanout + Touch + Right Drawer + Modal Dialog + OpenVG Invariance): 20_osdover=0B diff, 0 GPU leaks!"
         )
 
         # Test 11: Unified Key-Value User Data Service (lut17.s5p + v_patch.s5p) + A/B Power-Loss Recovery + Strategy A Prune!
@@ -1912,6 +2171,7 @@ def main() -> None:
             assert g.rmem(0x0685942A, 4) == stock_om_bytes
             assert g.rmem(0x073636F2, 4) == stock_osdstr_bytes
             assert g.rmem(0x073636AC, 4) == stock_osdchr_bytes
+            assert g.rmem(touch_msg_call, 4) == stock_touch_bytes
             for va, exp_b in {**stock_lut17_sites, **stock_vpatch_sites}.items():
                 assert g.rmem(va, 4) == exp_b, f"power_off failed to restore 0x{va:08X}!"
 

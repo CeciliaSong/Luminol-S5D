@@ -280,7 +280,7 @@ def main() -> None:
 
             # Test 1: 1 compact UI tab + 0 video hooks + all 79 writes verified in Low-VA & High-VA
             ust = vq.read_ui_state(g, ui_state_addr)
-            assert ust["page_count"] == 5 and ust["hud_count"] == 0, f"Unexpected UI pages/huds: {ust}"
+            assert ust["page_count"] == 4 and ust["hud_count"] == 0, f"Unexpected UI pages/huds: {ust}"
             for va, exp_b in old_video_hook_sites.items():
                 assert g.rmem(va, 4) == exp_b, f"Unexpected video hook @ 0x{va:08X}!"
             assert ru32(g, 0x06462C34) == 0x06F15E30
@@ -358,16 +358,22 @@ def main() -> None:
                 vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
 
             press_key(0x00)  # release open guard
-            press_key(0x10)  # SET on Row 0 ("视频规格与时长解锁"): ON -> OFF!
+            press_key(0x10)  # S5 Sub-Page root -> enter Row 0 ("Video Unlock")
+            press_key(0x10)  # Open ON/OFF drawer on Row 0 ("Video Spec & Limit Unlock")
+            press_key(0x08)  # DOWN -> OFF
+            press_key(0x10)  # SET -> confirm OFF!
             for va, _unl, stk, _hi in UNLOCK_PATCHES_16:
                 assert ru16(g, va) == stk, f"UI toggle OFF failed to restore 0x{va:08X}"
             for va, _unl, stk, _hi in UNLOCK_PATCHES_32:
                 assert ru32(g, va) == stk, f"UI toggle OFF failed to restore 0x{va:08X}"
-            press_key(0x10)  # SET on Row 0: OFF -> ON!
+            press_key(0x10)  # Open ON/OFF drawer on Row 0
+            press_key(0x04)  # UP -> ON
+            press_key(0x10)  # SET -> confirm ON!
             for va, unl, _stk, _hi in UNLOCK_PATCHES_16:
                 assert ru16(g, va) == unl, f"UI toggle ON failed to re-apply 0x{va:08X}"
             for va, unl, _stk, _hi in UNLOCK_PATCHES_32:
                 assert ru32(g, va) == unl, f"UI toggle ON failed to re-apply 0x{va:08X}"
+            press_key(0x2000)  # Q/BACK -> return to root
             press_key(0x2000)  # Q/BACK closes panel & persists ON to A:\S5_UD_A.BIN
             assert "A:\\S5_UD_A.BIN" in vsd_a and b"v_patch" in vsd_a["A:\\S5_UD_A.BIN"]
             print("[PASS] QEMU Test 3B (Luminol UI Switch Toggle OFF->79/79 Stock->ON->79/79 Active + KV Persist): PASS!")

@@ -492,16 +492,43 @@ def main() -> None:
         # Hardware-verified physical key masks (s5_ui_mgr.c ui_decode_phys_pkt):
         # pkt[1] (+0x04): 0x01=LEFT, 0x02=RIGHT, 0x04=UP, 0x08=DOWN, 0x10=SET
         # pkt[5] (+0x14): 0x01=DIAL_L (-1), 0x02=DIAL_R (+1)
-        K_DOWN, K_SET = 0x08, 0x10
+        K_LEFT, K_UP, K_DOWN, K_SET = 0x01, 0x04, 0x08, 0x10
+
+        def enter_lut(kfn):
+            kfn(b0=0)
+            kfn(b0=K_SET)  # S5 Sub-Page root -> Row 0 ("Real-Time LUT")
+
+        def set_toggle(kfn, on: bool):
+            kfn(b0=K_SET)
+            kfn(b0=K_UP if on else K_DOWN)
+            kfn(b0=K_SET)
+
+        def step_enum(kfn, delta: int):
+            kfn(b0=K_SET)
+            for _ in range(abs(delta)):
+                kfn(b0=K_DOWN if delta > 0 else K_UP)
+            kfn(b0=K_SET)
+
+        def step_int(kfn, delta: int):
+            kfn(b0=K_SET)
+            for _ in range(abs(delta)):
+                kfn(b0=K_UP if delta > 0 else K_DOWN)
+            kfn(b0=K_SET)
+
+        def goto_aux(kfn):
+            kfn(b0=K_LEFT); kfn(b0=K_DOWN); kfn(b0=K_SET)  # -> "Date Stamp & Perf"
+
+        def goto_lut(kfn):
+            kfn(b0=K_LEFT); kfn(b0=K_UP); kfn(b0=K_SET)    # -> "Real-Time LUT"
 
         # --- Scenario 1: Identity Bit-Exact Test (001.S5L, Dither OFF) + UI Render ---
         qb, g, h, c, canvas, key = boot_lut17()
         try:
             vg_pre = canvas.snapshot_vg_state()
-            # Default mode is already 1 (SD: 001.S5L Identity)! Release guard, DOWN x7 -> row 7 (Bayer防断层): toggle OFF
-            key(b0=0)
-            for _ in range(7): key(b0=K_DOWN)
-            key(b0=K_SET)
+            # Default mode is already 1 (SD: 001.S5L Identity)! Enter Real-Time LUT -> row 3 (Bayer Dither): OFF
+            enter_lut(key)
+            for _ in range(3): key(b0=K_DOWN)
+            set_toggle(key, False)
             # Render UI screenshot -> out/lut17_ui.png
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_pre, "OpenVG state leak!"
@@ -526,9 +553,9 @@ def main() -> None:
         # --- Scenario 2: High-Precision 17^3 Cinema TealOrange (002.S5L, 100% + Bayer ON) ---
         qb, g, h, c, _, key = boot_lut17()
         try:
-            key(b0=0)
-            key(b0=K_DOWN)  # row 1 (mode, default 1 = 001.S5L)
-            key(b1=0x02)    # mode 1 -> 2 (SD: 002.S5L Cinema TealOrange)
+            enter_lut(key)
+            key(b0=K_DOWN)       # row 1 (LUT Slot, default 1 = 001.S5L)
+            step_enum(key, 1)    # mode 1 -> 2 (SD: 002.S5L Cinema TealOrange)
             # Verify thumbnail bypass (640x480) BEFORE full shot
             thumb_y, thumb_c = run_shot(qb, g, h, w=640, hgt=480, site=VA_CDU_B)
             assert thumb_y == orig_y[:640 * 480] and thumb_c == orig_c[:640 * 480], "Thumbnail was modified!"
@@ -553,11 +580,11 @@ def main() -> None:
         # --- Scenario 3: Pass-2 Rate-Control Dedup + Strength 50% Blend (002.S5L @ 50%) ---
         qb, g, h, c, _, key = boot_lut17()
         try:
-            key(b0=0)
-            key(b0=K_DOWN)  # row 1 (mode)
-            key(b1=0x02)    # mode 1 -> 2 (SD: 002.S5L)
-            key(b0=K_DOWN)  # row 2 (LUT强度, default 100%, step 5%)
-            for _ in range(10): key(b1=0x01)  # DIAL_L x10 -> 50%
+            enter_lut(key)
+            key(b0=K_DOWN)        # row 1 (LUT Slot)
+            step_enum(key, 1)     # mode 1 -> 2 (SD: 002.S5L)
+            key(b0=K_DOWN)        # row 2 (LUT Strength, default 100%, step 5%)
+            step_int(key, -10)    # 100% -> 50%
             to50_y, to50_c = run_shot(qb, g, h, site=VA_CDU_B)
             # Simulate Panasonic Pass-2 rate-control retry on the EXACT same Y/C buffer!
             to50_y2, to50_c2 = run_shot(qb, g, h, site=VA_CDU_B)
@@ -571,12 +598,12 @@ def main() -> None:
         # --- Scenario 4: Corrupt CRC32 Reject + B:\ Fallback B&W (NV12 4:2:0!) + Manual LUT17.LOG + Atomic Shutdown ---
         qb, g, h, c, _, key = boot_lut17()
         try:
-            key(b0=0)
-            key(b0=K_DOWN)  # row 1 (mode)
-            for _ in range(3): key(b1=0x02)  # mode 1 -> 4 (SD: 004.S5L corrupt CRC32)
+            enter_lut(key)
+            key(b0=K_DOWN)       # row 1 (LUT Slot)
+            step_enum(key, 3)    # mode 1 -> 4 (SD: 004.S5L corrupt CRC32)
             bad_y, bad_c = run_shot(qb, g, h, site=VA_CDU_A)
             assert bad_y == orig_y and bad_c == orig_c, "Corrupt CRC32 S5L should NOT modify pixels!"
-            key(b1=0x02)  # mode 4 -> 5 (SD: 005.S5L only on B:\ -> Tri-X B&W!)
+            step_enum(key, 1)    # mode 4 -> 5 (SD: 005.S5L only on B:\ -> Tri-X B&W!)
             bw_y, bw_c = run_shot(qb, g, h, site=VA_CDU_A, fmt_48=0)  # NV12 4:2:0!
             # Check that all 8 saturated color bars (NV12 C row 310 = Y row 620) are desaturated (|Cb|,|Cr| <= 1)
             max_bw_chroma = 0
@@ -589,8 +616,9 @@ def main() -> None:
             # Verify eglSwapBuffers/format_status does ZERO SD I/O (no auto-flush during GPU render!)
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert "A:\\LUT17.LOG" not in sd, "LUT17.LOG must NOT be written inside eglSwapBuffers!"
-            # Navigate DOWN x9 (from row 1 -> row 10: 导出诊断日志) and press SET -> writes A:\LUT17.LOG cleanly!
-            for _ in range(9): key(b0=K_DOWN)
+            # Switch to Date Stamp & Perf -> row 4 ("Export Diag Log") -> SET writes A:\LUT17.LOG cleanly!
+            goto_aux(key)
+            for _ in range(4): key(b0=K_DOWN)
             key(b0=K_SET)
             assert "A:\\LUT17.LOG" in sd, f"Manual export LUT17.LOG failed! files={list(sd.keys())}"
             log_txt = sd["A:\\LUT17.LOG"].decode("utf-8", errors="replace")
@@ -614,13 +642,13 @@ def main() -> None:
         stamp_crops = []
         qb, g, h, c, canvas, key = boot_lut17()
         try:
-            key(b0=0)
-            key(b0=K_DOWN)                    # row 1 (当前LUT)
-            for _ in range(4): key(b1=0x02)   # mode 1 -> 5 (B:\LUT\005.S5L Tri-X B&W)
-            for _ in range(3): key(b0=K_DOWN) # row 4 (时间水印, default 0=关闭)
-            key(b1=0x02)                      # fmt 0 -> 1 ('26  1 19)
-            key(b0=K_DOWN)                    # row 5 (水印大小, default 1=中)
-            key(b1=0x02)                      # size 1 -> 2 (大, crisp detail at 1664x720)
+            enter_lut(key)
+            key(b0=K_DOWN)                    # row 1 (LUT Slot)
+            step_enum(key, 4)                 # mode 1 -> 5 (B:\LUT\005.S5L Tri-X B&W)
+            goto_aux(key)                     # Date Stamp & Perf: row 0 (Date Stamp, default 0=OFF)
+            step_enum(key, 1)                 # fmt 0 -> 1 ('26  1 19)
+            key(b0=K_DOWN)                    # row 1 (Stamp Size, default 1=Medium)
+            step_enum(key, 1)                 # size 1 -> 2 (Large)
             # Re-render UI showing live "'26  1 19" preview under renamed "LUT" tab!
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_ui.png")
@@ -659,9 +687,9 @@ def main() -> None:
             dark_c_p = td_path / "dark_c.bin"
             dark_y_p.write_bytes(bytes(W * H))
             dark_c_p.write_bytes(bytes(W * H))
-            for _ in range(5): key(b0=0x04)   # UP x5 -> row 0 (启用直出LUT)
-            key(b0=K_SET)                     # toggle LUT OFF!
-            for _ in range(4): key(b0=K_DOWN) # row 4 (时间水印, currently 1)
+            goto_lut(key)                     # Real-Time LUT row 0 (LUT Enable)
+            set_toggle(key, False)            # toggle LUT OFF!
+            goto_aux(key)                     # Date Stamp & Perf row 0 (Date Stamp, currently 1)
 
             for fmt_idx in (1, 2, 3):
                 g.wmem(Y_ADDR + (H - 130) * W, bytes(130 * W))
@@ -683,7 +711,7 @@ def main() -> None:
                 )
                 stamp_crops.append(nv16_to_pil(dy, dc, W, H, scale=1).crop((W - 480, H - 120, W, H)))
                 if fmt_idx < 3:
-                    key(b1=0x02)  # advance format 1->2->3
+                    step_enum(key, 1)  # advance format 1->2->3
 
             # Also verify NV12 4:2:0 (fmt_48=0) 2x2 tiled glow path end-to-end on Cortex-A7!
             # Fresh ISP frame in reused DRAM pool: update row 0 so LRU row0_fp distinguishes it from fmt=3.
@@ -719,11 +747,11 @@ def main() -> None:
         # --- Scenario 6: True 33^3 Direct-YCbCr Identity (Bit-Exact!) + 33^3 TealOrange Accuracy vs 17^3 ---
         qb, g, h, c, _, key = boot_lut17()
         try:
-            key(b0=0)
-            key(b0=K_DOWN)                    # row 1 (当前LUT, currently 1)
-            for _ in range(5): key(b1=0x02)   # mode 1 -> 6 (A:\LUT\006.S5L: 33^3 Identity!)
-            for _ in range(6): key(b0=K_DOWN) # row 7 (Bayer防断层) -> toggle OFF for bit-exact identity
-            key(b0=K_SET)
+            enter_lut(key)
+            key(b0=K_DOWN)                    # row 1 (LUT Slot, currently 1)
+            step_enum(key, 5)                 # mode 1 -> 6 (A:\LUT\006.S5L: 33^3 Identity!)
+            for _ in range(2): key(b0=K_DOWN) # row 3 (Bayer Dither) -> toggle OFF for bit-exact identity
+            set_toggle(key, False)
             id33_y, id33_c = run_shot(qb, g, h, site=VA_CDU_B)
             max_y33, max_c33 = 0, 0
             for lvl in range(256):
@@ -735,9 +763,9 @@ def main() -> None:
             assert max_y33 == 0 and max_c33 == 0, f"33^3 Identity NOT bit-exact! max_y={max_y33}, max_c={max_c33}"
 
             # Re-enable Bayer, switch to mode 7 (A:\LUT\007.S5L: 33^3 TealOrange)
-            key(b0=K_SET)
-            for _ in range(6): key(b0=0x04)   # UP x6 -> row 1 (当前LUT)
-            key(b1=0x02)                      # 6 -> 7 (007.S5L)
+            set_toggle(key, True)
+            for _ in range(2): key(b0=K_UP)   # UP x2 -> row 1 (LUT Slot)
+            step_enum(key, 1)                 # 6 -> 7 (007.S5L)
             run_shot(qb, g, h, w=640, hgt=480, site=VA_CDU_B)  # reset Pass-2 dedup
             to33_y, to33_c = run_shot(qb, g, h, site=VA_CDU_B)
             rmse_y_33, rmse_c_33 = eval_ground_truth_rmse(orig_y, orig_c, to33_y, to33_c, bake_s5l.preset_teal_orange, 1.0)
@@ -785,10 +813,10 @@ def main() -> None:
 
             h[VA_LV_LUT_APPLY] = trace_lv_apply
 
-            # 7A. Enable 实时预览 (row 3) in DevKit UI
-            key(b0=0)
-            for _ in range(3): key(b0=K_DOWN)  # row 0 -> row 3 (实时预览)
-            key(b0=K_SET)                      # s_lv_sync = 1
+            # 7A. Enable Live View Sync (row 5) in DevKit UI
+            enter_lut(key)
+            for _ in range(5): key(b0=K_DOWN)  # row 0 -> row 5 (Live View Sync)
+            set_toggle(key, True)              # s_lv_sync = 1
             assert len(lv_calls) == 1, f"Expected 1 lv_lut_apply on enable, got {lv_calls}"
             assert (lv_calls[-1]["slot"], lv_calls[-1]["lcd"], lv_calls[-1]["hdmi"]) == (1, 1, 1)
             assert lv_calls[-1]["force_dirty"] == b"\x01\x01"
@@ -821,8 +849,8 @@ def main() -> None:
 
             # 7D. Suppression deferral (0x08AA45B5 == 1 during LUT switch -> clears -> 0x066AE6EC force-pushes!)
             g.wmem(0x08AA45B5, b"\x01")
-            for _ in range(2): key(b0=0x04)  # UP x2 -> row 1 (当前LUT)
-            key(b1=0x02)                     # mode 1 -> 2 while suppressed!
+            for _ in range(4): key(b0=K_UP)  # UP x4 -> row 1 (LUT Slot)
+            step_enum(key, 1)                # mode 1 -> 2 while suppressed!
             assert len(lv_calls) == 4, "Should defer lv_lut_apply while 0x08AA45B5 != 0!"
             assert g.rmem(0x08A9D471, 2) == b"\x00\x00", "Must NOT leave force_dirty stuck at 1 while suppressed!"
             g.wmem(0x08AA45B5, b"\x00")
@@ -873,8 +901,8 @@ def main() -> None:
             g.bp(VA_LV_LCD_SET)
 
             g.wmem(0x08AA45B5, b"\x01")
-            for _ in range(2): key(b0=K_DOWN)  # row 1 -> row 3 (实时预览)
-            key(b0=K_SET)                      # s_lv_sync = 0 while suppressed!
+            for _ in range(4): key(b0=K_DOWN)  # row 1 -> row 5 (Live View Sync)
+            set_toggle(key, False)             # s_lv_sync = 0 while suppressed!
             assert len(lv_calls) == 7 and len(lcd_off_calls) == 0, "Suppressed disable must defer HW call!"
             assert struct.unpack("<I", g.rmem(0x08A9D47C + 4, 4))[0] == STOCK_SLOT1_PTR
             g.wmem(0x08AA45B5, b"\x00")
@@ -887,9 +915,9 @@ def main() -> None:
             h.pop(VA_LV_LCD_SET, None)
 
             # 7G. Direct non-suppressed enable -> clean disable: keeps va_type intact before call, sets force_dirty!
-            key(b0=K_SET)                      # s_lv_sync = 1
+            set_toggle(key, True)              # s_lv_sync = 1
             assert len(lv_calls) == 8 and (lv_calls[-1]["slot"], lv_calls[-1]["lcd"], lv_calls[-1]["hdmi"]) == (1, 1, 1)
-            key(b0=K_SET)                      # s_lv_sync = 0
+            set_toggle(key, False)             # s_lv_sync = 0
             assert len(lv_calls) == 9
             assert (lv_calls[-1]["slot"], lv_calls[-1]["lcd"], lv_calls[-1]["hdmi"]) == (0, 0, 0)
             assert lv_calls[-1]["force_dirty"] == b"\x01\x01", "Disable MUST set force_dirty so HW actually turns off!"
@@ -914,9 +942,9 @@ def main() -> None:
             for kv in ("A:\\S5_UD_A.BIN", "A:\\S5_UD_B.BIN"):
                 sd.pop(kv, None)                           # default settings (Bayer ON)
             qb, g, h, c, _, key = boot_lut17()
-            key(b0=0)
-            key(b0=K_DOWN)                                 # row 1 (LUT槽位)
-            for _ in range(mode_steps): key(b1=0x02)       # 1 -> 2 (17^3 TealOrange) or 1 -> 7 (33^3)
+            enter_lut(key)
+            key(b0=K_DOWN)                                 # row 1 (LUT Slot)
+            step_enum(key, mode_steps)                     # 1 -> 2 (17^3 TealOrange) or 1 -> 7 (33^3)
             return qb, g, h, key
 
         def rows_mod(buf: bytes, fw: int, fh: int, ph: int, step: int) -> bytes:
@@ -1194,8 +1222,8 @@ def main() -> None:
                 )
 
             # Verify zero-overhead refcount == 0 bypass when lut17 is disabled (stock parallel DAG untouched)
-            key(b0=0x04)  # UP -> Row 0 (启用直出LUT)
-            key(b0=K_SET) # OFF -> Core dag_serialize_refcount drops to 0
+            key(b0=K_UP)            # UP -> Row 0 (LUT Enable)
+            set_toggle(key, False)  # OFF -> Core dag_serialize_refcount drops to 0
             g.bp(VA_DAG_BUILD_NORMAL + 4)
             vq.run_thumb(g, VA_DAG_BUILD_NORMAL, 0x0A002FF0, {VA_DAG_BUILD_NORMAL + 4}, h, r0=DAG_CTX, r1=DAG_CNT_PTR)
             g.unbp(VA_DAG_BUILD_NORMAL + 4)
@@ -1205,7 +1233,7 @@ def main() -> None:
             assert bypass_marks == [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5], f"Bypass touched order: {bypass_marks}"
             assert bypass_deps[2] == (1 << 0) and bypass_deps[4] == (1 << 2), f"Bypass touched deps: {bypass_deps}"
             assert bypass_cfg == (1, 3, 0xFF, 0, 5, 4, 3), f"Bypass touched cfg: {bypass_cfg}"
-            key(b0=K_SET) # Re-enable ON for 9B-9D!
+            set_toggle(key, True)   # Re-enable ON for 9B-9D!
 
             # 9B. 8-slot LRU s_prev SAME-channel (CH 0) eviction resistance:
             #     Shot 1 Pass 1 -> 160x120 EXIF thumb -> 1920x1280 MPF -> Shot 2 Pass 1 -> Shot 1 & 2 Pass 2!
@@ -1313,12 +1341,10 @@ def main() -> None:
 
             # 10B. Strength 50% + TimeStamp ON -> "Ver.2.9 | Cinema TealOrange (50%) | TimeStamp\0"
             key(b0=K_DOWN)
-            key(b0=K_DOWN)  # row 2 (LUT强度)
-            for _ in range(10):
-                key(b1=0x01)  # 100% -> 50%
-            for _ in range(2):
-                key(b0=K_DOWN)  # row 4 (时间水印)
-            key(b1=0x02)  # stamp fmt 0 -> 1
+            key(b0=K_DOWN)          # row 2 (LUT Strength)
+            step_int(key, -10)      # 100% -> 50%
+            goto_aux(key)           # Date Stamp & Perf row 0 (Date Stamp)
+            step_enum(key, 1)       # stamp fmt 0 -> 1
             g.wmem(Y_ADDR, orig_y[:W * 16])
             g.wmem(C_ADDR, orig_c[:W * 16])
             run_shot(qb, g, h, w=W, hgt=H, site=VA_CDU_B, ch=0, is_est=False, read_back=False)
@@ -1327,9 +1353,8 @@ def main() -> None:
             assert cur_50_dt == 0x200 + ((cnt_50_dt + 1) & ~1)
 
             # 10C. LUT OFF + TimeStamp ON -> "Ver.2.9 | TimeStamp\0"
-            for _ in range(4):
-                key(b0=0x04)  # K_UP -> row 0 (启用直出LUT)
-            key(b0=K_SET)     # OFF
+            goto_lut(key)           # Real-Time LUT row 0 (LUT Enable)
+            set_toggle(key, False)  # OFF
             g.wmem(Y_ADDR, orig_y[:W * 16])
             g.wmem(C_ADDR, orig_c[:W * 16])
             run_shot(qb, g, h, w=W, hgt=H, site=VA_CDU_B, ch=0, is_est=False, read_back=False)
@@ -1337,9 +1362,8 @@ def main() -> None:
             assert sw_stmp == "Ver.2.9 | TimeStamp\x00", f"Unexpected EXIF TimeStamp-only: {sw_stmp!r}"
 
             # 10D. LUT OFF + DateStamp OFF -> exact stock "Ver.2.9  \0" (len=10)
-            for _ in range(4):
-                key(b0=K_DOWN)  # row 4 (时间水印)
-            key(b1=0x01)  # stamp fmt 1 -> 0
+            goto_aux(key)           # Date Stamp & Perf row 0 (Date Stamp)
+            step_enum(key, -1)      # stamp fmt 1 -> 0
             sw_stock, cnt_stock, _ = invoke_pb3_exif_sw()
             assert sw_stock == "Ver.2.9  \x00" and cnt_stock == 10, f"Unexpected EXIF stock fallback: {sw_stock!r}"
             print(f"[PASS] QEMU Test 10 (Real pb3 0x078B25D8 EXIF Software 0x0131): 100%='{sw_100[:-1]}', 50%+Date='{sw_50_dt[:-1]}', Stamp='{sw_stmp[:-1]}', Stock='{sw_stock[:-1]}'!")
@@ -1372,9 +1396,9 @@ def main() -> None:
                 g.bp(va_s)
 
             # 11A. Select 008.VLT (mode 1 -> 8): rebake 9^3 + 17^3 Direct-YCbCr & write A:\LUT\CACHE\008V.S5L
-            key(b0=K_DOWN)  # row 1 (LUT槽位)
-            for _ in range(7):
-                key(b1=0x02)  # mode 1 -> 8 (A:\LUT\008.VLT)
+            enter_lut(key)
+            key(b0=K_DOWN)       # row 1 (LUT Slot)
+            step_enum(key, 7)    # mode 1 -> 8 (A:\LUT\008.VLT)
             cache_vlt = sd.get("A:\\LUT\\CACHE\\008V.S5L")
             assert cache_vlt is not None and len(cache_vlt) == bake_s5l.S5L_TOTAL_SIZE, (
                 f"008V.S5L cache missing or wrong size: {None if cache_vlt is None else len(cache_vlt)}"
@@ -1391,7 +1415,7 @@ def main() -> None:
             assert rv_y < 1.0 and rv_c < 1.0, f"Runtime 17^3 .VLT rebake RMSE too high: Y={rv_y:.3f}, C={rv_c:.3f}"
 
             # 11B. Select 009.CUB (mode 8 -> 9): stream-parse 33^3 .CUB, rebake 9^3+33^3 & write A:\LUT\CACHE\009C.S5L
-            key(b1=0x02)  # mode 8 -> 9 (A:\LUT\009.CUB)
+            step_enum(key, 1)  # mode 8 -> 9 (A:\LUT\009.CUB)
             cache_cub = sd.get("A:\\LUT\\CACHE\\009C.S5L")
             assert cache_cub is not None and len(cache_cub) == bake_s5l.S5L33_TOTAL_SIZE, (
                 f"009C.S5L cache missing or wrong size: {None if cache_cub is None else len(cache_cub)}"
@@ -1421,9 +1445,9 @@ def main() -> None:
             assert ex_str == "Ver.2.9 | Kodak 2383\x00", f"Unexpected .CUB EXIF Software: {ex_str!r}"
 
             # 11C. Switch away (008.VLT) and back (009.CUB) -> CACHE HIT using S5_SEEK_SET/END!
-            key(b1=0x01)  # 9 -> 8
+            step_enum(key, -1)  # 9 -> 8
             seeks_before = c["fs_seek"]
-            key(b1=0x02)  # 8 -> 9 (cache hit!)
+            step_enum(key, 1)   # 8 -> 9 (cache hit!)
             assert c["fs_seek"] > seeks_before, "Cache hit validation did not invoke Panasonic S5_SEEK!"
             assert sd["A:\\LUT\\CACHE\\009C.S5L"] == cache_cub, "Cache hit rewrote 009C.S5L unexpectedly!"
             g.wmem(Y_ADDR, orig_y)
@@ -1433,8 +1457,8 @@ def main() -> None:
 
             # 11D. Mutate A:\LUT\009.CUB in-place -> automatic cache invalidation + fresh rebake!
             sd["A:\\LUT\\009.CUB"] = cub_to_bytes
-            key(b1=0x01)  # 9 -> 8
-            key(b1=0x02)  # 8 -> 9 (must detect changed source, rebake, and overwrite 009C.S5L!)
+            step_enum(key, -1)  # 9 -> 8
+            step_enum(key, 1)   # 8 -> 9 (must detect changed source, rebake, and overwrite 009C.S5L!)
             cache_cub_new = sd["A:\\LUT\\CACHE\\009C.S5L"]
             assert cache_cub_new != cache_cub and len(cache_cub_new) == bake_s5l.S5L33_TOTAL_SIZE
             g.wmem(Y_ADDR, orig_y)
@@ -1459,7 +1483,7 @@ def main() -> None:
                 return "".join(lines).encode("ascii")
 
             sd["A:\\LUT\\008.VLT"] = make_vlt33_ordered_bytes(bake_s5l.preset_fuji_nc)
-            key(b1=0x01)  # 9 -> 8 (A:\LUT\008.VLT updated 33^3)
+            step_enum(key, -1)  # 9 -> 8 (A:\LUT\008.VLT updated 33^3)
             cache_vlt33 = sd.get("A:\\LUT\\CACHE\\008V.S5L")
             assert cache_vlt33 is not None and len(cache_vlt33) == bake_s5l.S5L33_TOTAL_SIZE, (
                 f"VLT with LUT_3D_SIZE 33 before VLT_1D_LUT 0 downgraded to 17^3! len={None if cache_vlt33 is None else len(cache_vlt33)}"
@@ -1489,7 +1513,7 @@ def main() -> None:
                         else:
                             dom_lines.append(f"{rf:.6f} {gf:.6f} {bf:.6f}\n")
             sd["A:\\LUT\\009.CUB"] = "".join(dom_lines).encode("ascii")
-            key(b1=0x02)  # 8 -> 9 (A:\LUT\009.CUB with DOMAIN_MIN 0.1 / DOMAIN_MAX 0.9)
+            step_enum(key, 1)  # 8 -> 9 (A:\LUT\009.CUB with DOMAIN_MIN 0.1 / DOMAIN_MAX 0.9)
             g.wmem(Y_ADDR, orig_y)
             g.wmem(C_ADDR, orig_c)
             dom_y, dom_c = run_shot(qb, g, h, site=VA_CDU_B)
@@ -1510,9 +1534,9 @@ def main() -> None:
                 _, _, cnt_ex, _ = struct.unpack("<HHII", g.rmem(EXIF_APP1 + 0x20, 12))
                 return g.rmem(EXIF_APP1 + 0x200, cnt_ex).decode("ascii")
 
-            for _ in range(5):
-                key(b0=K_DOWN)  # row 1 -> row 6 (生效格调)
-            key(b1=0x01)        # 1 (全部照片格调) -> 0 (仅V-Log/自定)
+            for _ in range(3):
+                key(b0=K_DOWN)   # row 1 -> row 4 (Photo Style Scope)
+            step_enum(key, -1)   # 1 (All Styles) -> 0 (V-Log / Custom)
             g.wmem(0x08CC1864, b"\x0A")  # V-Log (0x0A)
             assert read_exif_sw_live() == "Ver.2.9 | Domain Input\x00"
             g.wmem(0x08CC1864, b"\x00")  # Standard via Q.Menu (no Luminol menu, no CDU pass!)
@@ -1553,8 +1577,9 @@ def main() -> None:
             rbw_y, rbw_c = eval_ground_truth_rmse(orig_y, orig_c, bw_y, bw_c, bake_s5l.preset_bw_trix, 1.0)
             assert rbw_y < 1.2 and rbw_c < 1.2, f"CINEMA.S5L RMSE too high: Y={rbw_y:.3f}, C={rbw_c:.3f}"
 
-            key(b0=K_DOWN)  # row 1 (LUT槽位)
-            key(b1=0x02)    # mode 1 -> 2 (B:\LUT\KODAK23.CUB)
+            enter_lut(key)
+            key(b0=K_DOWN)     # row 1 (LUT Slot)
+            step_enum(key, 1)  # mode 1 -> 2 (B:\LUT\KODAK23.CUB)
             cache_b = sd_arb.get("B:\\LUT\\CACHE\\KODAK23C.S5L")
             assert cache_b is not None and len(cache_b) == bake_s5l.S5L33_TOTAL_SIZE, (
                 f"B:\\LUT\\CACHE\\KODAK23C.S5L missing or wrong size: {None if cache_b is None else len(cache_b)}"
@@ -1565,7 +1590,7 @@ def main() -> None:
             rk_y, rk_c = eval_ground_truth_rmse(orig_y, orig_c, kod_y, kod_c, bake_s5l.preset_fuji_nc, 1.0)
             assert rk_y < 0.6 and rk_c < 0.6, f"B:\\LUT\\KODAK23.CUB RMSE too high: Y={rk_y:.3f}, C={rk_c:.3f}"
 
-            key(b1=0x02)    # mode 2 -> 3 (A:\LUT\PORTRA.VLT)
+            step_enum(key, 1)  # mode 2 -> 3 (A:\LUT\PORTRA.VLT)
             cache_a = sd_arb.get("A:\\LUT\\CACHE\\PORTRAV.S5L")
             assert cache_a is not None and len(cache_a) == bake_s5l.S5L_TOTAL_SIZE, (
                 f"A:\\LUT\\CACHE\\PORTRAV.S5L missing or wrong size: {None if cache_a is None else len(cache_a)}"
@@ -1576,10 +1601,8 @@ def main() -> None:
             rp_y, rp_c = eval_ground_truth_rmse(orig_y, orig_c, por_y, por_c, bake_s5l.preset_teal_orange, 1.0)
             assert rp_y < 1.0 and rp_c < 1.0, f"A:\\LUT\\PORTRA.VLT RMSE too high: Y={rp_y:.3f}, C={rp_c:.3f}"
 
-            # Upper-bound check: S5_UI_INT clamps at int_max == 3, so +1 then -1 x3 MUST land on mode 0 (OFF)!
-            key(b1=0x02)    # stays clamped at 3 if s_catalog_cnt == 3 (would become 4 if leaked!)
-            for _ in range(3):
-                key(b1=0x01)
+            # Upper-bound check: S5_UI_ENUM has 4 entries (0=OFF..3=PORTRA), so +1 wraps straight to 0 (OFF) if s_catalog_cnt == 3!
+            step_enum(key, 1)  # wraps 3 -> 0 (OFF) if s_catalog_cnt == 3 (would land on leaked slot 4 otherwise!)
             g.wmem(Y_ADDR, orig_y)
             g.wmem(C_ADDR, orig_c)
             off_y, off_c = run_shot(qb, g, h, site=VA_CDU_B)
