@@ -2419,6 +2419,8 @@ static int ui_try_install_postboot1_hooks(void) {
             }
         }
     }
+    /* text_create_path sem-bracket hooks for the dedicated SC FDL ctx swap (same self-heal cadence) */
+    installed += s5_ui_render_try_install_fdl_hooks();
     return installed;
 #endif
 }

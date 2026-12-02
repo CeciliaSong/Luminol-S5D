@@ -15,6 +15,7 @@
  */
 #include "s5_ui_abi.h"
 #include "s5_heap_abi.h"
+#include "s5_hook.h"
 #include "s5_sdk.h"
 #include "common/s5_bits.h"
 #include "s5_ui_i18n.h"
@@ -107,6 +108,20 @@
 #define S5_FDL_CLOSE_WAIT_STEP_MS    2u
 #define S5_FDL_CLOSE_WAIT_MAX_ITERS  100u
 #define S5_FDL_REOPEN_MAX_FAILS      6u
+/* text_create_path internal (0x072A061C, reached via 0x072A09B6 "movs r2,#0; b") brackets ALL of its
+ * 0x0B14BF4C reads between these two BLs. We hook both so the SC ctx is swapped in only while the
+ * FDL sem is held by OUR create_path call (05_postboot1 V2.90 disassembly):
+ *   0x072A066E: bl 0x066C23AC (wai_sem)   0x072A09A6: bl 0x066C2558 (sig_sem)
+ * Frame at both BLs: push.w {r0-r2,r4-r11,lr} (48) + vpush {d8} (8) + sub sp,#0xA0 (160) = 216 B,
+ * so the saved LR (create_path's return address) sits at caller_sp + 212. */
+#define S5_FDL_CP_WAI_CALL_VA        0x072A066Eu
+#define S5_FDL_CP_SIG_CALL_VA        0x072A09A6u
+#define S5_FDL_CP_WAI_TARGET_VA      0x066C23ACu
+#define S5_FDL_CP_SIG_TARGET_VA      0x066C2558u
+#define S5_FDL_CP_FRAME_BYTES        216u
+#define S5_FDL_CP_SAVED_LR_OFF       212u
+#define S5_FDL_CP_MAX_SP_DEPTH       512u
+#define S5_CORE_CODE_VA              0x07100000u
 #define S5_FDL_SIZE_MAIN       26u  /* Minimal theme Style 0: Header / list labels & values */
 #define S5_FDL_SIZE_SUB        20u  /* Minimal theme Style 1: Sub-captions / toast / hints */
 #define S5_FDL_SIZE_S5_MAIN    48u  /* S5-Native Style 0: Official 36 * 4/3 = 48 (~33px cap height) */
@@ -245,6 +260,18 @@ static volatile uint32_t s_fdl_draw_busy              = 0u;
 static volatile uint32_t s_sc_reopen_fail_cnt         = 0u;
 static volatile uint32_t s_sc_reopen_backoff_until_ms = 0u;
 static volatile uint32_t s_sc_reopen_skip_calls       = 0u;
+/* One-shot swap request from ui_draw_fdl_text() to the create_path sem shims.
+ * s_fdl_req_ctx: 0 = idle, 0xFFFFFFFF = being armed, else SC ctx to swap in. */
+static volatile uint32_t s_fdl_req_ctx                = 0u;
+static volatile uint32_t s_fdl_req_eng                = 0u;
+static volatile uint32_t s_fdl_req_sp                 = 0u;
+static volatile uint32_t s_fdl_swap_orig              = 0u; /* stock ctx saved while swapped */
+static volatile uint32_t s_fdl_swap_sp                = 0u; /* caller_sp of the swapping call */
+static S5HookId          s_hk_fdl_cp_wai              = S5_HOOK_INVALID_ID;
+static S5HookId          s_hk_fdl_cp_sig              = S5_HOOK_INVALID_ID;
+static int32_t         (*s_next_fdl_cp_wai)(uint32_t) = 0;
+static int32_t         (*s_next_fdl_cp_sig)(uint32_t) = 0;
+extern const uint8_t     __s5_payload_end[];
 static void ui_fdl_close_sc_ctx_for_sleep(void);
 #endif
 
@@ -952,6 +979,166 @@ static void ui_fdl_close_sc_ctx_for_sleep(void) {
 }
 #endif
 
+#ifndef S5_HOST_TEST
+/* ===================== create_path sem-bracket swap (0x072A066E / 0x072A09A6) =====================
+ * Stock FDL users read 0x0B14BF4C only while holding FDL sem 0x138. Swapping the slot between our
+ * own sig_sem and create_path's wai_sem (the previous design) let a queued stock task receive the
+ * sem with OUR SC ctx in the slot: wrong glyphs on JA/KR/TC OSD, and a stock FDL_SelectFontBank()
+ * in that window would close our ctx and orphan the stock one (1 of 10 engine slots lost forever).
+ * Now the slot holds sc_ctx only between create_path's own wai_sem and sig_sem, i.e. never while
+ * any other task can hold the sem. */
+
+/* 1 if caller_sp is the frame of the create_path call issued by our armed ui_draw_fdl_text(). */
+static int ui_fdl_cp_is_ours(uint32_t caller_sp) {
+    uint32_t req_sp = s_fdl_req_sp;
+    if (req_sp == 0u || caller_sp >= req_sp)
+        return 0;
+    uint32_t depth = req_sp - caller_sp;
+    if (depth < S5_FDL_CP_FRAME_BYTES || depth > S5_FDL_CP_MAX_SP_DEPTH)
+        return 0;
+    uint32_t ret = *(const volatile uint32_t *)(uintptr_t)(caller_sp + S5_FDL_CP_SAVED_LR_OFF);
+    return (ret >= S5_CORE_CODE_VA && ret < (uint32_t)(uintptr_t)__s5_payload_end) ? 1 : 0;
+}
+
+/* Undo the swap. Caller MUST hold FDL sem 0x138 (or be the unlocked last-resort path). */
+static void ui_fdl_cp_restore_locked(uint32_t want) {
+    volatile uint32_t *const slot = (volatile uint32_t *)(uintptr_t)S5_FDL_CTX_PTR_VA;
+    uint32_t orig = s_fdl_swap_orig;
+    s5_dmb_sy();
+    if (orig == 0u)
+        return;
+    if (!ui_atomic_cas_u32(slot, want, orig)) {
+        /* Slot no longer holds our ctx: never overwrite it. Retire want so it is never reused,
+         * republished as a zombie, or double-closed (paired with ui_fdl_close_sc_ctx_for_sleep). */
+        s_fdl_invalidated_ctx = want;
+        s5_dmb_sy();
+        if (ui_atomic_cas_u32(&s_fdl_sc_ctx, want, 0u))
+            (void)ui_atomic_cas_u32(&s_fdl_sc_engine, s_fdl_req_eng, 0u);
+        s5_ui_diag_event("FDLI", want, *slot, orig);
+    }
+    s_fdl_swap_sp   = 0u;
+    s5_dmb_sy();
+    s_fdl_swap_orig = 0u;
+    s5_dmb_sy();
+}
+
+/* Runs on EVERY create_path call (stock tasks included): keep it tiny, no stack buffers. */
+__attribute__((used, noinline, noclone))
+static int32_t ui_fdl_cp_wai_c(uint32_t sem, uint32_t caller_sp) {
+    int32_t (*next)(uint32_t) = s_next_fdl_cp_wai;
+    int32_t rc = next ? next(sem) : s5_fw_rtos_wai_sem(sem);
+    uint32_t want = s_fdl_req_ctx;
+    if (want == 0u || want == 0xFFFFFFFFu)
+        return rc;
+    s5_dmb_sy();
+    if (rc != 0 || !ui_fdl_cp_is_ours(caller_sp))
+        return rc;
+    volatile uint32_t *const slot = (volatile uint32_t *)(uintptr_t)S5_FDL_CTX_PTR_VA;
+    uint32_t cur = *slot;
+    if (cur != 0u && cur != want && s_fdl_swap_orig == 0u &&
+        s_fdl_sc_closing == 0u && s_fdl_sc_ctx == want &&
+        *(const volatile uint32_t *)(uintptr_t)S5_FDL_ENGINE_PTR_VA == s_fdl_req_eng &&
+        *(const volatile uint32_t *)(uintptr_t)S5_FDL_BANK_ID_VA != S5_FDL_BANK_SC) {
+        s_fdl_swap_orig = cur;
+        s_fdl_swap_sp   = caller_sp;
+        s5_dmb_sy();
+        *slot = want;
+        s5_dmb_sy();
+    }
+    return rc;
+}
+
+__attribute__((used, noinline, noclone))
+static int32_t ui_fdl_cp_sig_c(uint32_t sem, uint32_t caller_sp) {
+    if (s_fdl_swap_orig != 0u && s_fdl_swap_sp == caller_sp) {
+        s5_dmb_sy();
+        ui_fdl_cp_restore_locked(s_fdl_req_ctx);
+    }
+    int32_t (*next)(uint32_t) = s_next_fdl_cp_sig;
+    return next ? next(sem) : s5_fw_rtos_sig_sem(sem);
+}
+
+/* BL replacements: pass create_path's SP (r1) and tail-branch so LR still returns into create_path. */
+__attribute__((naked, used))
+static void ui_fdl_cp_wai_hook(void) {
+    __asm__ volatile(
+        "mov r1, sp\n\t"
+        "b.w ui_fdl_cp_wai_c\n\t"
+    );
+}
+
+__attribute__((naked, used))
+static void ui_fdl_cp_sig_hook(void) {
+    __asm__ volatile(
+        "mov r1, sp\n\t"
+        "b.w ui_fdl_cp_sig_c\n\t"
+    );
+}
+
+static int ui_fdl_cp_hooks_live(void) {
+    return (s_hk_fdl_cp_wai != S5_HOOK_INVALID_ID && s_hk_fdl_cp_sig != S5_HOOK_INVALID_ID) ? 1 : 0;
+}
+
+/* Fallback when create_path returned with the swap still active (sig callsite reverted to stock
+ * mid-call by a 05_postboot1 re-DMA): restore under the FDL sem, or unlocked CAS as last resort. */
+static void ui_fdl_cp_restore_after_miss(uint32_t want) {
+    uint32_t sem = 0u;
+    if (ui_fdl_sem_lock(&sem)) {
+        ui_fdl_cp_restore_locked(want);
+        ui_fdl_sem_unlock(sem);
+    } else {
+        ui_fdl_cp_restore_locked(want);
+    }
+    s5_ui_diag_event("FDLM", want, sem, 0u);
+}
+
+static uint32_t ui_fdl_cp_bl_target(uint32_t site) {
+    uint16_t hw1 = *(const volatile uint16_t *)(uintptr_t)site;
+    uint16_t hw2 = *(const volatile uint16_t *)(uintptr_t)(site + 2u);
+    if ((hw1 & 0xF800u) != 0xF000u || (hw2 & 0xD000u) != 0xD000u)
+        return 0u;
+    uint32_t S     = (hw1 >> 10) & 1u;
+    uint32_t I1    = (~(((uint32_t)hw2 >> 13) ^ S)) & 1u;
+    uint32_t I2    = (~(((uint32_t)hw2 >> 11) ^ S)) & 1u;
+    uint32_t imm25 = (S << 24) | (I1 << 23) | (I2 << 22) |
+                     ((uint32_t)(hw1 & 0x3FFu) << 12) | ((uint32_t)(hw2 & 0x7FFu) << 1);
+    if (S) imm25 |= 0xFE000000u;
+    return (site + 4u + imm25) & ~1u;
+}
+
+static int ui_fdl_cp_try_hook(uint32_t site, uint32_t stock_target, void *repl,
+                              S5HookId *id, void **next_slot) {
+    /* Only (re)hook while the callsite still holds the exact stock BL (first boot, or after a
+     * 05_postboot1 re-DMA wiped our patch). Our own patched BL never matches. */
+    if (ui_fdl_cp_bl_target(site) != stock_target)
+        return 0;
+    if (*id != S5_HOOK_INVALID_ID) {
+        (void)s5_hook_remove(*id);
+        *id = S5_HOOK_INVALID_ID;
+    }
+    if (s5_hook_bl(site, repl, id, next_slot) != S5_HOOK_OK) {
+        *id = S5_HOOK_INVALID_ID;
+        return 0;
+    }
+    return 1;
+}
+#endif
+
+/* Install / self-heal the create_path sem-bracket hooks (called from the uiTSK heartbeat). */
+int s5_ui_render_try_install_fdl_hooks(void) {
+#ifdef S5_HOST_TEST
+    return 0;
+#else
+    /* sig first: a live wai hook must never exist without its restoring partner */
+    int n = ui_fdl_cp_try_hook(S5_FDL_CP_SIG_CALL_VA, S5_FDL_CP_SIG_TARGET_VA,
+                               (void *)ui_fdl_cp_sig_hook, &s_hk_fdl_cp_sig, (void **)&s_next_fdl_cp_sig);
+    if (s_hk_fdl_cp_sig != S5_HOOK_INVALID_ID)
+        n += ui_fdl_cp_try_hook(S5_FDL_CP_WAI_CALL_VA, S5_FDL_CP_WAI_TARGET_VA,
+                                (void *)ui_fdl_cp_wai_hook, &s_hk_fdl_cp_wai, (void **)&s_next_fdl_cp_wai);
+    return n;
+#endif
+}
+
 /* Ensure Panasonic's built-in 21,107-glyph Simplified Chinese FDL font ([20] osdover NAND) is ready
  * on non-CN cameras (UK/EU/US/JP/TC/KR/AR). MUST be called OUTSIDE eglSwapBuffers! */
 void s5_ui_ensure_cjk_font(void) {
@@ -1110,6 +1297,18 @@ void s5_ui_ensure_cjk_font(void) {
 /* Pure-RAM teardown for dram_sleep (0x0644F9BE): ZERO RTOS semaphore, ZERO NAND I/O, ZERO FDL calls! */
 void s5_ui_render_shutdown(void) {
 #ifndef S5_HOST_TEST
+    /* Never leave our SC ctx in the stock slot (normally impossible: sig shim restores it) */
+    if (s_fdl_swap_orig != 0u && s_fdl_req_ctx != 0u)
+        (void)ui_atomic_cas_u32((volatile uint32_t *)(uintptr_t)S5_FDL_CTX_PTR_VA,
+                                s_fdl_req_ctx, s_fdl_swap_orig);
+    s_fdl_req_ctx                = 0u;
+    s_fdl_req_eng                = 0u;
+    s_fdl_req_sp                 = 0u;
+    s_fdl_swap_orig              = 0u;
+    s_fdl_swap_sp                = 0u;
+    /* Nodes themselves are torn down by s5_hook_remove_all() right after s5_ui_shutdown() */
+    s_hk_fdl_cp_wai              = S5_HOOK_INVALID_ID;
+    s_hk_fdl_cp_sig              = S5_HOOK_INVALID_ID;
     s_fdl_sc_ctx                 = 0u;
     s_fdl_sc_engine              = 0u;
     s_fdl_sc_ctx_hdr0            = 0u;
@@ -1205,20 +1404,19 @@ int32_t s5_ui_gfx_measure_text(uint8_t style, const char *s) {
     return ui_measure_styled_text(style, s5_ui_tr(s));
 }
 
-static void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize size,
+/* noinline: the create_path shims locate our call by stack depth below sp_marker (<= 512 B),
+ * which must not grow by inlining into a large render frame. */
+static __attribute__((noinline)) void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize size,
                              int32_t x, int32_t y_top, const char *utf8) {
     if (!utf8 || !utf8[0] || !ui_fdl_ready())
         return;
 
     uint8_t desc[12] = { size.width, size.height };
 #ifndef S5_HOST_TEST
-    volatile uint32_t *const ctx_slot = (volatile uint32_t *)(uintptr_t)S5_FDL_CTX_PTR_VA;
-    uint32_t orig_ctx    = 0u;
-    uint32_t orig_ctx8   = 0u;
-    uint32_t used_sc_ctx = 0u;
-    uint32_t used_eng    = 0u;
-    uint32_t used_bank   = 0u;
-    int swapped = 0;
+    /* Address of this local marks our stack position; the create_path shims accept only a
+     * caller SP a few hundred bytes below it (see ui_fdl_cp_is_ours). */
+    volatile uint32_t sp_marker = 0u;
+    int req_armed = 0;
     int draw_counted = 0;
 
     if (*(const volatile uint32_t *)(uintptr_t)S5_FDL_BANK_ID_VA != S5_FDL_BANK_SC &&
@@ -1290,35 +1488,20 @@ static void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize siz
                 }
             }
 
-            if (s_fdl_sc_closing == 0u && sc_ctx != 0u && sc_eng == eng) {
-                /* Serialize snapshot of (engine, ctx8, bank, ctx1) + swap against stock
-                 * FDL_SelectFontBank() / FDL_Deinit() via FDL sem 0x138 (released BEFORE
-                 * calling s5_fw_text_create_path() so zero self-deadlock!). */
-                uint32_t swap_sem = 0u;
-                if (ui_fdl_sem_lock(&swap_sem)) {
-                    uint32_t live_eng  = *(const volatile uint32_t *)(uintptr_t)S5_FDL_ENGINE_PTR_VA;
-                    uint32_t live_bank = *(const volatile uint32_t *)(uintptr_t)S5_FDL_BANK_ID_VA;
-                    uint32_t live_ctx8 = *(const volatile uint32_t *)(uintptr_t)S5_FDL_CTX8_PTR_VA;
-                    uint32_t cur       = *ctx_slot;
-                    int bail_null = (cur == 0u);
-                    if (!bail_null && live_eng == eng && live_bank == bank &&
-                        live_bank != S5_FDL_BANK_SC && cur != sc_ctx &&
-                        s_fdl_sc_closing == 0u && s_fdl_sc_ctx == sc_ctx) {
-                        if (ui_atomic_cas_u32(ctx_slot, cur, sc_ctx)) {
-                            orig_ctx    = cur;
-                            orig_ctx8   = live_ctx8;
-                            used_sc_ctx = sc_ctx;
-                            used_eng    = live_eng;
-                            used_bank   = live_bank;
-                            swapped     = 1;
-                        }
-                    }
-                    ui_fdl_sem_unlock(swap_sem);
-                    if (bail_null) {
-                        s5_dmb_sy();
-                        s5_atomic_fetch_add_u32(&s_fdl_draw_busy, 0xFFFFFFFFu);
-                        return;
-                    }
+            if (s_fdl_sc_closing == 0u && sc_ctx != 0u && sc_eng == eng &&
+                ui_fdl_cp_hooks_live()) {
+                /* Arm a one-shot request. The actual 0x0B14BF4C swap happens INSIDE
+                 * s5_fw_text_create_path() right after its own wai_sem(0x138) and is undone right
+                 * before its own sig_sem(0x138) (see ui_fdl_cp_wai_c / ui_fdl_cp_sig_c), so no other
+                 * task can ever observe sc_ctx in the stock slot. CAS-claim so only one draw at a
+                 * time can own the request. */
+                if (ui_atomic_cas_u32(&s_fdl_req_ctx, 0u, 0xFFFFFFFFu)) {
+                    s_fdl_req_eng = eng;
+                    s_fdl_req_sp  = (uint32_t)(uintptr_t)&sp_marker;
+                    s5_dmb_sy();
+                    s_fdl_req_ctx = sc_ctx;
+                    s5_dmb_sy();
+                    req_armed = 1;
                 }
             }
         }
@@ -1326,44 +1509,19 @@ static void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize siz
 #endif
     uint32_t path = s5_fw_text_create_path(desc, utf8);
 #ifndef S5_HOST_TEST
-    if (swapped && orig_ctx != 0u) {
-        /* Acquire FDL sem 0x138 (already released by s5_fw_text_create_path() -> zero deadlock!)
-         * to make stock_changed check + 0x0B14BF4C CAS restore atomic with respect to stock
-         * FDL_SelectFontBank() / FDL_Deinit(). If wai_sem() fails (sem_ok == 0), NEVER run an
-         * unlocked CAS restore (would reopen the ABA window) and NEVER call sig_sem() — invalidate
-         * used_sc_ctx cleanly instead! */
-        uint32_t rest_sem = 0u;
-        int sem_ok = ui_fdl_sem_lock(&rest_sem);
-        int stock_changed = 0;
-        int cas_ok = 0;
-        if (sem_ok) {
-            s5_dmb_sy();
-            stock_changed =
-                (*(const volatile uint32_t *)(uintptr_t)S5_FDL_ENGINE_PTR_VA != used_eng) ||
-                (*(const volatile uint32_t *)(uintptr_t)S5_FDL_CTX8_PTR_VA   != orig_ctx8) ||
-                (*(const volatile uint32_t *)(uintptr_t)S5_FDL_BANK_ID_VA    != used_bank);
-            if (!stock_changed) {
-                cas_ok = ui_atomic_cas_u32(ctx_slot, used_sc_ctx, orig_ctx);
-            }
-            ui_fdl_sem_unlock(rest_sem);
+    if (req_armed) {
+        uint32_t req_ctx = s_fdl_req_ctx;
+        s5_dmb_sy();
+        if (s_fdl_swap_orig != 0u) {
+            /* The sig_sem shim did not run (e.g. 05_postboot1 re-DMA'd the callsite mid-call):
+             * restore 0x0B14BF4C under the FDL sem ourselves. */
+            ui_fdl_cp_restore_after_miss(req_ctx);
         }
-        if (!sem_ok || stock_changed || !cas_ok) {
-            /* Record invalidation BEFORE CAS-clearing active & zombie slots (Dekker-paired with
-             * ui_fdl_close_sc_ctx_for_sleep() so an invalidated handle can NEVER be republished
-             * as a zombie, reused (UAF), or double-closed!). */
-            s_fdl_invalidated_ctx = used_sc_ctx;
-            s5_dmb_sy();
-            if (ui_atomic_cas_u32(&s_fdl_sc_ctx, used_sc_ctx, 0u)) {
-                (void)ui_atomic_cas_u32(&s_fdl_sc_engine, used_eng, 0u);
-            }
-            if (ui_atomic_cas_u32(&s_fdl_sc_zombie_ctx, used_sc_ctx, 0u)) {
-                (void)ui_atomic_cas_u32(&s_fdl_sc_zombie_eng, used_eng, 0u);
-            }
-            uint32_t reason = !sem_ok ? 3u : (stock_changed ? 1u : 2u);
-            s5_ui_diag_event("FDLI", used_sc_ctx, *ctx_slot,
-                             (*(const volatile uint32_t *)(uintptr_t)S5_FDL_BANK_ID_VA << 16) |
-                             reason);
-        }
+        s_fdl_req_sp  = 0u;
+        s_fdl_req_eng = 0u;
+        s5_dmb_sy();
+        s_fdl_req_ctx = 0u;
+        s5_dmb_sy();
     }
     if (draw_counted) {
         s5_dmb_sy();
