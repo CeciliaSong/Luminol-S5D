@@ -164,6 +164,8 @@ static uint8_t            s_touch_suppressed  = 0u;
 static uint16_t           s_touch_down        = 0u;
 static uint16_t           s_touch_cur         = 0u;
 static uint32_t           s_touch_down_epoch  = 0u;
+static int32_t            s_gauge_down_val    = 0;
+static uint8_t            s_gauge_dragged     = 0u;
 static volatile uint32_t  s_pending_touch     = 0u;
 
 static S5HookId s_hk_online_manual   = S5_HOOK_INVALID_ID;
@@ -2289,6 +2291,8 @@ static uint16_t ui_track_rear_touch(uint32_t event, int32_t x, int32_t y) {
         s_touch_down_epoch = epoch;
         uint32_t kind = hit >> 8;
         if (kind == S5_UI_TOUCH_GAUGE) {
+            s_gauge_down_val = s_drawer.cur_val;
+            s_gauge_dragged  = 0u;
             ui_queue_touch(epoch, 0u, hit);
         } else if (ui_touch_kind_has_focus(kind)) {
             ui_queue_touch(epoch, TOUCH_FLAG_PREVIEW, hit);
@@ -2312,6 +2316,7 @@ static uint16_t ui_track_rear_touch(uint32_t event, int32_t x, int32_t y) {
         if (kind == S5_UI_TOUCH_GAUGE) {
             if ((hit >> 8) == S5_UI_TOUCH_GAUGE && hit != s_touch_cur) {
                 s_touch_cur = hit;
+                s_gauge_dragged = 1u;
                 ui_queue_touch(epoch, 0u, hit);
                 return hit;
             }
@@ -2331,7 +2336,16 @@ static uint16_t ui_track_rear_touch(uint32_t event, int32_t x, int32_t y) {
     if ((hit >> 8) != kind) return 0u;
 
     uint16_t result = 0u;
-    if (kind == S5_UI_TOUCH_GAUGE || ui_touch_kind_has_focus(kind)) {
+    if (kind == S5_UI_TOUCH_GAUGE) {
+        /* Authentic Panasonic Headphone Volume logic: tapping the bar at its current value
+         * (without dragging) confirms & closes the gauge cleanly! */
+        if (!s_gauge_dragged && s_drawer.active && s_drawer.kind == S5_UI_DRAWER_INT &&
+            s_drawer.cur_val == s_gauge_down_val) {
+            result = S5_UI_TOUCH_ACTION(S5_UI_TOUCH_KEY, S5_UI_KEY_SET);
+        } else {
+            result = hit;
+        }
+    } else if (ui_touch_kind_has_focus(kind)) {
         result = hit;
     } else if (hit == start) {
         result = hit;

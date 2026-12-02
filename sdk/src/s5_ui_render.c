@@ -1429,6 +1429,8 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
         int32_t bar_h_tot = 14 * pitch + seg_h;
         int32_t split_x   = bar_x + bar_w + 18;       /* ~808 on 960px LCD */
         int32_t mid_y     = bar_y0 + bar_h_tot / 2;
+        /* Top big numeric readout ("70 %") also acts as a generous confirm tap zone (no cluttered OK button!) */
+        ui_touch_region(panel_x, 0, panel_w, bar_y0 - 16, S5_UI_TOUCH_KEY, S5_UI_KEY_SET);
         /* Generous 186px-wide gauge drag zone (+16px top/bottom pad for crisp 0%/100% reach) */
         ui_touch_region(panel_x + 4, bar_y0 - 16, split_x - (panel_x + 4), bar_h_tot + 32,
                         S5_UI_TOUCH_GAUGE, 0u);
@@ -1441,12 +1443,6 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
                                  (drw->cur_val < sp->int_max) ? C_S5_WHITE_FG : C_S5_FRAME);
         ui_draw_s5_gauge_chevron(surf_h, chev_x, chev_dn_y, 1,
                                  (drw->cur_val > sp->int_min) ? C_S5_WHITE_FG : C_S5_FRAME);
-        int32_t ok_w = 120;
-        int32_t ok_x = panel_x + (panel_w - ok_w) / 2;
-        int32_t ok_y = vp_h - 60;
-        ui_fill_solid_rect(surf_h, ok_x, ok_y, ok_w, 48, C_S5_DLG_BTN_BG);
-        ui_draw_text_centered(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_SUB, ok_x, ok_y + 8, ok_w, "OK");
-        ui_touch_region(ok_x, ok_y, ok_w, 48, S5_UI_TOUCH_KEY, S5_UI_KEY_SET);
     }
 
     /* 3. Redraw crisp bottom-left return button ON TOP of the 80% scrim (exact match to 15_sleep_mode_sub.png!) */

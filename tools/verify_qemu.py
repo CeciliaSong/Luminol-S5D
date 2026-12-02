@@ -1856,7 +1856,7 @@ def main() -> None:
             assert "OK" not in text_draws, text_draws
             touch(180, 280)  # Open the numeric drawer.
             touch_frame()
-            assert "100" in text_draws and "OK" in text_draws, text_draws
+            assert "100" in text_draws and "%" in text_draws, text_draws
             dispatch_input(touch_down, 777, 250)
             dispatch_input(touch_move, 777, 370)
             drain_touch()
@@ -1865,7 +1865,7 @@ def main() -> None:
             dispatch_input(touch_up, 777, 370)
             drain_touch()
             touch_frame()
-            touch(792, 606)  # Confirm the touch-adjusted value.
+            touch(777, 370)  # Official Panasonic tap-bar-at-current-value to confirm & close!
             touch_frame()
             assert any("50" in s and "%" in s for s in text_draws), text_draws
             touch(42, 605)
