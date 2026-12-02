@@ -1187,10 +1187,13 @@ static void ui_toggle_disp_help(void) {
 }
 
 int s5_ui_handle_key(uint32_t key) {
-    /* Any physical key / dial input invalidates any in-flight touchscreen gesture so
+    /* Physical key / dial input invalidates any in-flight touchscreen gesture so
      * pressing down on Page A, switching to Page B via physical key, then lifting
-     * can NEVER activate an item on Page B. */
-    if (s_dialog.active || g_ui_state.visible) {
+     * can NEVER activate an item on Page B. Exception: UP/DOWN inside a numeric
+     * gauge keeps the exact same layout so rapid chevron arrow taps stay responsive. */
+    int gauge_step = (s_drawer.active && s_drawer.kind == S5_UI_DRAWER_INT &&
+                      (key == S5_UI_KEY_UP || key == S5_UI_KEY_DOWN));
+    if ((s_dialog.active || g_ui_state.visible) && !gauge_step) {
         s_touch_epoch++;
 #ifndef S5_HOST_TEST
         s_touch_down = 0u;
@@ -2089,7 +2092,11 @@ static void ui_apply_touch(uint32_t command) {
         s_touch_epoch++;
         (void)s5_ui_handle_key(key);
     } else if (kind == S5_UI_TOUCH_KEY) {
-        s_touch_epoch++;
+        /* Stepping UP/DOWN inside a numeric gauge keeps the exact same layout — don't bump
+         * s_touch_epoch so rapid consecutive taps on the chevron arrows never drop! */
+        int keep_layout = (s_drawer.active && s_drawer.kind == S5_UI_DRAWER_INT &&
+                           (index == S5_UI_KEY_UP || index == S5_UI_KEY_DOWN));
+        if (!keep_layout) s_touch_epoch++;
         (void)s5_ui_handle_key(index);
     } else if (kind == S5_UI_TOUCH_SCROLL) {
         uint32_t target_sel = (index >> 6) & 3u;
@@ -2303,7 +2310,8 @@ static uint16_t ui_track_rear_touch(uint32_t event, int32_t x, int32_t y) {
 
     if (event == REAR_TOUCH_MOVE) {
         if (kind == S5_UI_TOUCH_GAUGE) {
-            if ((hit >> 8) == S5_UI_TOUCH_GAUGE) {
+            if ((hit >> 8) == S5_UI_TOUCH_GAUGE && hit != s_touch_cur) {
+                s_touch_cur = hit;
                 ui_queue_touch(epoch, 0u, hit);
                 return hit;
             }

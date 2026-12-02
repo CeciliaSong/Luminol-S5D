@@ -177,7 +177,12 @@ uint16_t s5_ui_touch_hit(uint32_t x, uint32_t y, uint32_t width, uint32_t height
                 px >= region->x + region->w || py >= region->y + region->h) continue;
             result = region->command;
             if ((result >> 8) == S5_UI_TOUCH_GAUGE && region->h > 1) {
-                uint32_t value = (uint32_t)((region->y + region->h - 1 - py) * 100 / (region->h - 1));
+                /* Top/bottom 16px pad zones snap cleanly to 100% / 0% on real LCD drags */
+                int32_t pad = (region->h > 64) ? 16 : 0;
+                int32_t top = region->y + pad;
+                int32_t bot = region->y + region->h - 1 - pad;
+                int32_t cy  = (py < top) ? top : (py > bot) ? bot : py;
+                uint32_t value = (bot > top) ? (uint32_t)((bot - cy) * 100 / (bot - top)) : 0u;
                 result = S5_UI_TOUCH_ACTION(S5_UI_TOUCH_GAUGE, value);
             }
             break;
@@ -1421,9 +1426,17 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
         if (chev_x + 28 > vp_w) chev_x = vp_w - 28;
         int32_t chev_up_y = bar_y0 + 76;              /* 270 on 640px LCD */
         int32_t chev_dn_y = bar_y0 + 15 * pitch - 84; /* 470 on 640px LCD */
-        ui_touch_region(bar_x - 12, bar_y0, bar_w + 24, 14 * pitch + seg_h, S5_UI_TOUCH_GAUGE, 0u);
-        ui_touch_region(chev_x - 30, chev_up_y - 28, 60, 56, S5_UI_TOUCH_KEY, S5_UI_KEY_UP);
-        ui_touch_region(chev_x - 30, chev_dn_y - 28, 60, 56, S5_UI_TOUCH_KEY, S5_UI_KEY_DOWN);
+        int32_t bar_h_tot = 14 * pitch + seg_h;
+        int32_t split_x   = bar_x + bar_w + 18;       /* ~808 on 960px LCD */
+        int32_t mid_y     = bar_y0 + bar_h_tot / 2;
+        /* Generous 186px-wide gauge drag zone (+16px top/bottom pad for crisp 0%/100% reach) */
+        ui_touch_region(panel_x + 4, bar_y0 - 16, split_x - (panel_x + 4), bar_h_tot + 32,
+                        S5_UI_TOUCH_GAUGE, 0u);
+        /* Generous right-half Up / Down chevron tap zones (152x196px each) */
+        ui_touch_region(split_x, bar_y0 - 16, vp_w - split_x, (mid_y - (bar_y0 - 16)),
+                        S5_UI_TOUCH_KEY, S5_UI_KEY_UP);
+        ui_touch_region(split_x, mid_y, vp_w - split_x, (bar_y0 + bar_h_tot + 16) - mid_y,
+                        S5_UI_TOUCH_KEY, S5_UI_KEY_DOWN);
         ui_draw_s5_gauge_chevron(surf_h, chev_x, chev_up_y, 0,
                                  (drw->cur_val < sp->int_max) ? C_S5_WHITE_FG : C_S5_FRAME);
         ui_draw_s5_gauge_chevron(surf_h, chev_x, chev_dn_y, 1,
