@@ -1,20 +1,21 @@
-/* Lumix DC-S5D / DC-S5 (V2.90) Pure-RAM Language Unlock Plugin (cn_lang.s5p)
+/* Lumix DC-S5D / DC-S5 (V2.90) Pure-RAM All-27-Language Unlock Plugin (cn_lang.s5p)
  *
- * Unlocks native Panasonic Simplified Chinese, Traditional Chinese, and Japanese
- * menus on EU/US DC-S5D/DC-S5 bodies with ZERO EEPROM writes and ZERO NAND writes!
+ * Unlocks ALL 27 complete native Panasonic OSD languages embedded in S5D__V29.bin /
+ * S5___V29.bin with ZERO EEPROM writes and ZERO NAND writes!
  *
- * Verified directly against S5D__V29.bin / S5___V29.bin (bit-for-bit identical):
- *   - 20_osdover.bin already ships all 29 languages (13,622 UTF-16LE strings/lang)
- *     plus all 21,107 Simplified Chinese FDL vector glyphs (U+4E00..U+9FA5).
- *   - 05_postboot1.bin @ 0x0736368A (osd_set_lang(uint8_t lang_id)) loads BOTH the
- *     13,622 strings (0x07363494) and the matching FDL CJK font bank (0x072F52D6 ->
+ * Verified directly against S5D__V29.bin / 05_postboot1.bin (0x07363494 TBB 0..28)
+ * and 20_osdover.bin:
+ *   - 05_postboot1.bin @ 0x0736368A (osd_set_lang(uint8_t lang_id)) mounts BOTH the
+ *     13,622 UTF-16LE strings (0x07363494) and the matching FDL font bank (0x072F52D6 ->
  *     0x072820F8) with zero EEPROM region check!
- *   - 05_postboot1.bin @ 0x0727B8F4 (BL 0x0736368A) is the sole live GUI language
- *     update callsite; 0x073635D8 (BL 0x0682102A) is the boot-time OSD language read.
+ *   - 27 complete languages verified (IDs 0..18, 20..22, 24..28); empty stub IDs 19 & 23
+ *     ("UNKNOWN" / "Not Found") are intentionally excluded for safety.
+ *   - Luminol Core reads 0x0B1C3D68 live on every frame, so switching language here
+ *     synchronizes BOTH Panasonic native menus AND Luminol's own UI immediately!
  *
  * Safety:
  *   - Default mode is Stock (EU) = 100% passthrough.
- *   - Removing the SD card reverts the camera 100% to stock EU English.
+ *   - Removing the SD card reverts the camera 100% to stock EU firmware behavior.
  *   - Self-healing postboot1 BL hooks tolerate async postboot1 NAND DMA load.
  */
 #include <stddef.h>
@@ -24,7 +25,7 @@
 #define FOURCC_CNLG               0x474C4E43u /* "CNLG" */
 
 /* Verified 05_postboot1.bin / RAM addresses (DC-S5 / DC-S5D V2.90) */
-#define VA_OSD_LANG_ID            0x0B1C3D68u /* uint8_t: active OSD language ID (0=JP, 1=EN, 6=SC, 7=TC) */
+#define VA_OSD_LANG_ID            0x0B1C3D68u /* uint8_t: active OSD language ID (0..28) */
 #define VA_OSD_READY_FLAG         0x0B1C3D6Cu /* uint32_t: non-zero once 20_osdover.bin is mounted */
 #define VA_PB1_OSD_SET_LANG       0x0736368Au /* void osd_set_lang(uint8_t lang_id) */
 #define VA_PB1_SET_LANG_CALL      0x0727B8F4u /* BL 0x0736368A (stock 0xFEC9F0E7) */
@@ -37,38 +38,96 @@
 typedef void     (*osd_set_lang_fn)(uint32_t lang_id);
 typedef uint32_t (*get_saved_lang_fn)(void);
 
-/* Mode enum persisted in SD KV (0=Stock passthrough, 1=SC(6), 2=TC(7), 3=JP(0), 4=EN(1)) */
-enum {
-    MODE_STOCK = 0,
-    MODE_SC    = 1,
-    MODE_TC    = 2,
-    MODE_JP    = 3,
-    MODE_EN    = 4,
-    MODE_COUNT = 5,
-};
+/* Mode 0 = Stock (EU) passthrough; Modes 1..27 = all 27 verified real languages in 20_osdover.bin
+ * (Modes 0..4 preserve backward-compatible KV indices: 0=Stock, 1=SC, 2=TC, 3=JP, 4=EN!) */
+#define MODE_STOCK          0
+#define MODE_COMPACT_COUNT  5  /* Stock (EU), 简体中文, 繁體中文, 日本語, English */
+#define MODE_COUNT          28
 
 static const char *const LANG_MODE_LABELS[MODE_COUNT] = {
     "Stock (EU)",
-    "Simplified CN",
-    "Traditional CN",
-    "Japanese",
+    "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87",                         /* 简体中文 */
+    "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87",                         /* 繁體中文 */
+    "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E",                                     /* 日本語 */
     "English",
+    "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4",                                     /* 한국어 */
+    "Deutsch",
+    "Fran\xC3\xA7" "ais",
+    "Espa\xC3\xB1" "ol",
+    "Italiano",
+    "Portugu\xC3\xAA" "s",
+    "Nederlands",
+    "\xD0\xA0\xD1\x83\xD1\x81\xD1\x81\xD0\xBA\xD0\xB8\xD0\xB9",                 /* Русский */
+    "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0", /* Українська */
+    "Polski",
+    "\xC4\x8C" "e\xC5\xA1" "tina",                                             /* Čeština */
+    "Magyar",
+    "Rom\xC3\xA2" "n\xC4\x83",                                                 /* Română */
+    "T\xC3\xBC" "rk\xC3\xA7" "e",                                              /* Türkçe */
+    "\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC",         /* Ελληνικά */
+    "Suomi",
+    "Dansk",
+    "Svenska",
+    "Ti\xE1\xBA\xBF" "ng Vi\xE1\xBB\x87" "t",                                   /* Tiếng Việt */
+    "\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2",                                     /* ไทย */
+    "\xE0\xA4\xB9\xE0\xA4\xBF\xE0\xA4\xA8\xE0\xA5\x8D\xE0\xA4\xA6\xE0\xA5\x80", /* हिन्दी */
+    "\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9",                 /* العربية */
+    "\xD9\x81\xD8\xA7\xD8\xB1\xD8\xB3\xDB\x8C",                                 /* فارسی */
 };
 
 static const uint8_t MODE_TO_LANG_ID[MODE_COUNT] = {
-    0xFFu, /* Stock passthrough */
-    6u,    /* Simplified Chinese (20_osdover case 6, FDL bank 2) */
-    7u,    /* Traditional Chinese (20_osdover case 7, FDL bank 3) */
-    0u,    /* Japanese (20_osdover case 0, FDL bank 1) */
-    1u,    /* English (20_osdover case 1, FDL bank 0) */
+    0xFFu, /*  0: Stock passthrough */
+    6u,    /*  1: Simplified Chinese  (FDL bank 2) */
+    7u,    /*  2: Traditional Chinese (FDL bank 3) */
+    0u,    /*  3: Japanese            (FDL bank 1) */
+    1u,    /*  4: English             (FDL bank 0) */
+    13u,   /*  5: Korean              (FDL bank 4) */
+    2u,    /*  6: German              (FDL bank 0) */
+    3u,    /*  7: French              (FDL bank 0) */
+    4u,    /*  8: Spanish             (FDL bank 0) */
+    5u,    /*  9: Italian             (FDL bank 0) */
+    16u,   /* 10: Portuguese          (FDL bank 0) */
+    12u,   /* 11: Dutch               (FDL bank 0) */
+    8u,    /* 12: Russian             (FDL bank 0) */
+    28u,   /* 13: Ukrainian           (FDL bank 0) */
+    9u,    /* 14: Polish              (FDL bank 0) */
+    10u,   /* 15: Czech               (FDL bank 0) */
+    11u,   /* 16: Hungarian           (FDL bank 0) */
+    27u,   /* 17: Romanian            (FDL bank 0) */
+    15u,   /* 18: Turkish             (FDL bank 0) */
+    24u,   /* 19: Greek               (FDL bank 0) */
+    20u,   /* 20: Finnish             (FDL bank 0) */
+    21u,   /* 21: Danish              (FDL bank 0) */
+    22u,   /* 22: Swedish             (FDL bank 0) */
+    25u,   /* 23: Vietnamese          (FDL bank 0) */
+    14u,   /* 24: Thai                (FDL bank 6) */
+    26u,   /* 25: Hindi               (FDL bank 7) */
+    17u,   /* 26: Arabic (RTL)        (FDL bank 5) */
+    18u,   /* 27: Persian (RTL)       (FDL bank 5) */
+};
+
+static const char *const LANG_ID_CODES[29] = {
+    "JP", "EN", "DE", "FR", "ES", "IT", "SC", "TC", "RU", "PL",
+    "CS", "HU", "NL", "KR", "TH", "TR", "PT", "AR", "FA", "--",
+    "FI", "DA", "SV", "--", "EL", "VI", "HI", "RO", "UK",
 };
 
 static const S5CoreApi    *s_api            = 0;
+static S5KvHandle          s_kv_h           = S5_KV_INVALID_HANDLE;
 static int32_t             s_lang_mode      = MODE_STOCK;
+static int32_t             s_ext_langs      = 0; /* 0 = compact 5-item list; 1 = all 27 languages */
+static const char         *s_active_labels[MODE_COUNT];
+static uint8_t             s_last_stock_lang = 0xFFu;
 static S5HookId            s_hk_set_lang    = S5_HOOK_INVALID_ID;
 static S5HookId            s_hk_init_lang   = S5_HOOK_INVALID_ID;
 static osd_set_lang_fn     s_next_set_lang  = 0;
 static get_saved_lang_fn   s_next_init_lang = 0;
+
+static void sync_active_labels(void) {
+    uint32_t lim = s_ext_langs ? MODE_COUNT : MODE_COMPACT_COUNT;
+    for (uint32_t i = 0u; i < MODE_COUNT; ++i)
+        s_active_labels[i] = (i < lim) ? LANG_MODE_LABELS[i] : 0;
+}
 
 static void str_copy(char *dst, const char *src, uint32_t max_len) {
     if (!dst || max_len == 0u) return;
@@ -89,13 +148,41 @@ static uint32_t target_lang_id(uint32_t stock_lang) {
 }
 
 static void hook_pb1_set_lang(uint32_t lang_id) {
+    uint8_t lid = (uint8_t)(lang_id & 0xFFu);
+    if (s_last_stock_lang == 0xFFu) {
+        s_last_stock_lang = lid;
+    } else if (lid != s_last_stock_lang) {
+        /* User explicitly switched language in Panasonic's native Setup -> Language menu:
+         * respect the native choice immediately and release our RAM override back to Stock! */
+        s_last_stock_lang = lid;
+        if (s_lang_mode != MODE_STOCK) {
+            s_lang_mode = MODE_STOCK;
+            if (s_api && s_kv_h != S5_KV_INVALID_HANDLE && s_api->kv_set_i32) {
+                (void)s_api->kv_set_i32(s_kv_h, "_ui.1", MODE_STOCK);
+                if (s_api->kv_flush)
+                    (void)s_api->kv_flush();
+            } else if (s_api && s_api->ui_mark_cfg_dirty) {
+                s_api->ui_mark_cfg_dirty();
+            }
+        }
+        if (s_next_set_lang)
+            s_next_set_lang(lang_id);
+        if (s_api && s_api->ui_invalidate)
+            s_api->ui_invalidate();
+        return;
+    }
+
     uint32_t eff = target_lang_id(lang_id);
     if (s_next_set_lang)
         s_next_set_lang(eff);
+    if (s_api && s_api->ui_invalidate)
+        s_api->ui_invalidate();
 }
 
 static uint32_t hook_pb1_init_getlang(void) {
     uint32_t stock = s_next_init_lang ? s_next_init_lang() : 1u;
+    if (s_last_stock_lang == 0xFFu)
+        s_last_stock_lang = (uint8_t)(stock & 0xFFu);
     return target_lang_id(stock);
 }
 
@@ -121,19 +208,26 @@ static void cn_lang_try_attach(void) {
 
 static int apply_live_lang_if_ready(void) {
     cn_lang_try_attach();
-    if (s_lang_mode <= MODE_STOCK || s_lang_mode >= MODE_COUNT)
-        return 0;
     if (*(const volatile uint32_t *)(uintptr_t)VA_OSD_READY_FLAG == 0u)
         return -1;
     if (*(const volatile uint32_t *)(uintptr_t)VA_PB1_OSD_SET_LANG != STOCK_OSD_SET_LANG_PROL)
         return -2;
 
-    uint32_t want = (uint32_t)MODE_TO_LANG_ID[s_lang_mode];
-    if (*(const volatile uint8_t *)(uintptr_t)VA_OSD_LANG_ID == (uint8_t)want)
-        return 1;
+    uint32_t want;
+    if (s_lang_mode == MODE_STOCK) {
+        want = s_next_init_lang ? s_next_init_lang() : 1u;
+    } else if (s_lang_mode > MODE_STOCK && s_lang_mode < MODE_COUNT) {
+        want = (uint32_t)MODE_TO_LANG_ID[s_lang_mode];
+    } else {
+        return 0;
+    }
 
-    osd_set_lang_fn fn = (osd_set_lang_fn)(uintptr_t)(VA_PB1_OSD_SET_LANG | 1u);
-    fn(want);
+    if (*(const volatile uint8_t *)(uintptr_t)VA_OSD_LANG_ID != (uint8_t)want) {
+        osd_set_lang_fn fn = (osd_set_lang_fn)(uintptr_t)(VA_PB1_OSD_SET_LANG | 1u);
+        fn(want);
+    }
+    if (s_api && s_api->ui_invalidate)
+        s_api->ui_invalidate();
     return 1;
 }
 
@@ -146,45 +240,63 @@ static void set_lang_mode(void *ctx, int32_t v) {
     (void)ctx;
     if (v < MODE_STOCK) v = MODE_STOCK;
     if (v >= MODE_COUNT) v = MODE_COUNT - 1;
+    if (v >= MODE_COMPACT_COUNT && !s_ext_langs) {
+        s_ext_langs = 1;
+        sync_active_labels();
+    }
     s_lang_mode = v;
     (void)apply_live_lang_if_ready();
+}
+
+static int32_t get_ext_langs(void *ctx) {
+    (void)ctx;
+    return s_ext_langs;
+}
+
+static void set_ext_langs(void *ctx, int32_t v) {
+    (void)ctx;
+    s_ext_langs = v ? 1 : 0;
+    sync_active_labels();
+    if (!s_ext_langs && s_lang_mode >= MODE_COMPACT_COUNT) {
+        s_lang_mode = MODE_STOCK;
+        (void)apply_live_lang_if_ready();
+    } else if (s_api && s_api->ui_invalidate) {
+        s_api->ui_invalidate();
+    }
 }
 
 static void format_active_osd_lang(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
     cn_lang_try_attach();
     uint8_t cur = *(const volatile uint8_t *)(uintptr_t)VA_OSD_LANG_ID;
-    if (cur == 6u) {
-        str_copy(buf, "CN (ID 6)", max_len);
-    } else if (cur == 7u) {
-        str_copy(buf, "TC (ID 7)", max_len);
-    } else if (cur == 0u) {
-        str_copy(buf, "JP (ID 0)", max_len);
-    } else if (cur == 1u) {
-        str_copy(buf, "EN (ID 1)", max_len);
-    } else {
-        char tmp[16];
-        tmp[0] = 'I'; tmp[1] = 'D'; tmp[2] = ' ';
-        uint32_t p = 3u;
-        if (cur >= 10u) tmp[p++] = (char)('0' + (cur / 10u));
-        tmp[p++] = (char)('0' + (cur % 10u));
-        tmp[p] = '\0';
-        str_copy(buf, tmp, max_len);
-    }
+    const char *code = (cur < 29u) ? LANG_ID_CODES[cur] : "??";
+    char tmp[16];
+    tmp[0] = code[0];
+    tmp[1] = code[1];
+    tmp[2] = ' ';
+    tmp[3] = '(';
+    tmp[4] = 'I';
+    tmp[5] = 'D';
+    tmp[6] = ' ';
+    uint32_t p = 7u;
+    if (cur >= 10u) tmp[p++] = (char)('0' + (cur / 10u));
+    tmp[p++] = (char)('0' + (cur % 10u));
+    tmp[p++] = ')';
+    tmp[p]   = '\0';
+    str_copy(buf, tmp, max_len);
 }
 
 static void on_apply_now(void *ctx) {
     (void)ctx;
     if (!s_api) return;
+    int rc = apply_live_lang_if_ready();
     if (s_lang_mode == MODE_STOCK) {
         s_api->ui_toast("Stock EU mode active", 1400u);
-        return;
-    }
-    int rc = apply_live_lang_if_ready();
-    if (rc > 0)
+    } else if (rc > 0) {
         s_api->ui_toast("OSD language switched", 1400u);
-    else
+    } else {
         s_api->ui_toast("OSD pending boot init", 1400u);
+    }
 }
 
 static void cn_lang_on_deinit(void) {
@@ -204,8 +316,12 @@ int s5_plugin_init(const S5CoreApi *api) {
     if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR)
         return -1;
     s_api = api;
+    s_kv_h = (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, kv_open_self) + sizeof(api->kv_open_self)) &&
+              api->kv_open_self) ? api->kv_open_self() : S5_KV_INVALID_HANDLE;
 
     cn_lang_try_attach();
+    if (s_last_stock_lang == 0xFFu && s_next_init_lang)
+        s_last_stock_lang = (uint8_t)(s_next_init_lang() & 0xFFu);
 
     if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) &&
         api->register_deinit) {
@@ -216,34 +332,45 @@ int s5_plugin_init(const S5CoreApi *api) {
     if (l1 < 0)
         return -2;
 
+    sync_active_labels();
+
     static const S5UiItemSpec it_mode = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 1u, .kind = S5_UI_ENUM,
         .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label         = "Menu Language",
-        .enum_labels   = LANG_MODE_LABELS,
+        .label         = "Language Override",
+        .enum_labels   = s_active_labels,
         .enum_count    = MODE_COUNT,
         .get_val       = get_lang_mode,
         .set_val       = set_lang_mode,
-        .help          = "Switch menu language in\npure RAM (CN/TC/JP/EN)\nwith zero EEPROM writes.",
+        .help          = "Select camera & Luminol\nlanguage in RAM. Enable\nExtended for all 27.",
+    };
+    static const S5UiItemSpec it_ext = {
+        .plugin_fourcc = FOURCC_CNLG, .item_id = 4u, .kind = S5_UI_TOGGLE,
+        .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+        .label         = "Extended Languages",
+        .get_val       = get_ext_langs,
+        .set_val       = set_ext_langs,
+        .help          = "OFF: Compact 5-item list\n(SC/TC/JP/EN).\nON: Unlock all 27 langs.",
     };
     static const S5UiItemSpec it_cur = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 2u, .kind = S5_UI_INFO,
         .flags         = S5_UI_FLAG_LIVE, .refresh_ms = 500u,
         .label         = "Active OSD Lang",
         .format_val    = format_active_osd_lang,
-        .help          = "Shows the live language\nID active in the OSD\ntext engine.",
+        .help          = "Shows live Panasonic\nOSD language ID stored\nat 0x0B1C3D68.",
     };
     static const S5UiItemSpec it_apply = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 3u, .kind = S5_UI_ACTION,
-        .label         = "Apply Language Now",
+        .label         = "Apply Now",
         .on_action     = on_apply_now,
-        .help          = "Apply selected language\nimmediately in RAM.\nReverts when SD removed.",
+        .help          = "Re-apply selected RAM\nlanguage and sync OSD\nfont bank immediately.",
     };
 
     if (api->ui_register_item(l1, &it_mode)  < 0) return -10;
-    if (api->ui_register_item(l1, &it_cur)   < 0) return -11;
-    if (api->ui_register_item(l1, &it_apply) < 0) return -12;
+    if (api->ui_register_item(l1, &it_ext)   < 0) return -11;
+    if (api->ui_register_item(l1, &it_cur)   < 0) return -12;
+    if (api->ui_register_item(l1, &it_apply) < 0) return -13;
 
-    api->log_str("[cn_lang] initialized (zero-EEPROM pure-RAM EU CN/TC/JP language unlock)\n");
+    api->log_str("[cn_lang] initialized (zero-EEPROM pure-RAM 27-language unlock)\n");
     return 0;
 }
