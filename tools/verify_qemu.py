@@ -1582,6 +1582,19 @@ def main() -> None:
             struct.pack_into("<II", disp0, 0x30, 1024, 768)
             g.wmem(0x0B352DE8, bytes(disp0))
 
+            disp1 = bytearray(disp0)
+            struct.pack_into("<II", disp1, 0x18, 1024, 768)
+            struct.pack_into("<I", disp1, 0x2C, 0x0B352D48)
+            g.wmem(0x0B352D48, struct.pack("<IIHH", 0xCAFE0000, 3, 1024, 768))
+            g.wmem(0x0B352E20, bytes(disp1))
+
+            def render_display(evf: bool):
+                g.wmem(0x0B14BFC0, struct.pack("<I", int(evf)))
+                canvas.egl_draw_surf = 3 if evf else 2
+                run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h,
+                          r0=1, r1=canvas.egl_draw_surf, lr=RET_TRAP)
+                assert canvas.snapshot_vg_state() == vg_def_pre
+
             def assert_inside_lcd_960x640(label: str):
                 right_leak = float(np.max(canvas.fb[:, 961:, :3]))
                 bottom_leak = float(np.max(canvas.fb[641:, :, :3]))
@@ -1665,6 +1678,21 @@ def main() -> None:
 
             # Phantom SET guard check + release tick
             def_gate(0x10); def_gate(0x00)
+
+            # On EVF the sixth row extends to y=677 and leaves room for the return button.
+            def_gate(0x04)  # Wrap to the sixth row.
+            render_display(True)
+            assert canvas.fb[655, 45, 0] > 0.8 and canvas.fb[680, 45, 0] < 0.2
+            canvas.save_png(out_png_dir / "evf_subpage.png")
+            def_gate(0x08)  # Back to Real-Time LUT.
+            def_gate(0x40)
+            render_display(True)
+            assert canvas.fb[188, 425, 0] > 0.5  # Tooltip top border, 2px below row 1.
+            canvas.save_png(out_png_dir / "evf_subpage_help.png")
+            def_gate(0x40)
+            render_display(False)
+            assert_inside_lcd_960x640("after_evf")
+
             # Drill into row 0 ("Real-Time LUT") -> render 6-row single-page LUT sub-page!
             def_gate(0x10)
             paints_f1, imgs_f1 = len(canvas.paints), len(canvas.images)
@@ -1763,10 +1791,10 @@ def main() -> None:
             osd_ready = g.rmem(0x0B1C3D6C, 4)
             g.wmem(0x0B1C3D6C, struct.pack("<I", 1))
             for lang_id, locale, label, value in (
-                (1, "en", "Language Override", "Stock (EU)"),
-                (6, "zh_cn", "系统语言切换", "原厂 (EU)"),
-                (7, "zh_tw", "系統語言切換", "原廠 (EU)"),
-                (0, "ja", "システム言語切替", "純正 (EU)"),
+                (1, "en", "Language Override", "Stock"),
+                (6, "zh_cn", "系统语言切换", "原厂默认"),
+                (7, "zh_tw", "Language Override", "Stock"),
+                (0, "ja", "Language Override", "Stock"),
             ):
                 g.wmem(0x0B1C3D68, bytes([lang_id]))
                 text_draws.clear()
@@ -1786,6 +1814,15 @@ def main() -> None:
             g.wmem(0x0B1C3D68, b"\x01")
             def_gate(0x08); def_gate(0x10); def_gate(0x04); def_gate(0x10)  # Extended -> ON
             def_gate(0x04); def_gate(0x10)  # Open Language Override
+            for _ in range(5):
+                def_gate(0x08)
+            render_display(True)
+            assert canvas.fb[655, 710, 0] > 0.8 and canvas.fb[680, 710, 0] < 0.2
+            canvas.save_png(out_png_dir / "evf_option_drawer.png")
+            for _ in range(5):
+                def_gate(0x04)
+            render_display(False)
+
             text_draws.clear()
             for index in range(28):
                 if index:
@@ -1795,7 +1832,7 @@ def main() -> None:
                     assert_inside_lcd_960x640(f"language_drawer_{index}")
                     canvas.save_png(out_png_dir / f"ui_language_drawer_{index:02}.png", crop=(960, 640))
             assert set(text_draws).issuperset({
-                "Stock (EU)", "English", "Deutsch", "Français", "Español", "Italiano", "Português",
+                "Stock", "English", "Deutsch", "Français", "Español", "Italiano", "Português",
                 "Nederlands", "Русский", "Українська", "Polski", "Čeština", "Magyar", "Română",
                 "Türkçe", "Ελληνικά", "Suomi", "Dansk", "Svenska", "Tiếng Việt",
             }), text_draws
@@ -1819,6 +1856,24 @@ def main() -> None:
             touch(480, 377)  # Tap the rendered OK button.
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 0
             assert c["orig_phys_disp"] == 0, f"Physical keys leaked to stock! leaked={c['orig_phys_disp']}"
+
+            # LVF press and release must reach the original poll gate and all stock dispatchers.
+            before_lvf = read_ui_state(g, ui_state_addr)
+            orig_phys, orig_phys_disp = c["orig_phys"], c["orig_phys_disp"]
+            lvf_pkt = 0x0A003560
+            for offset in (4, 12):
+                pkt = bytearray(0x58)
+                struct.pack_into("<I", pkt, offset, 0x4000)
+                g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
+                _, rv = run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
+                assert rv == 0
+                g.wmem(lvf_pkt, bytes(pkt))
+                for dispatch in (0x0663EB5A, 0x0663E87E, 0x0663FE34, 0x0663E3A6):
+                    run_thumb(g, dispatch, 0x0A002FF0, {RET_TRAP}, h, r0=lvf_pkt, lr=RET_TRAP)
+            assert c["orig_phys"] == orig_phys + 2 and c["orig_phys_disp"] == orig_phys_disp + 8
+            after_lvf = read_ui_state(g, ui_state_addr)
+            for field in ("visible", "nav_depth", "key_events"):
+                assert after_lvf[field] == before_lvf[field], field
 
             # Pop back: Plugin List -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
             dispatch_input(touch_down)  # Start a contact on the overlay and keep it held during exit.
@@ -1892,7 +1947,7 @@ def main() -> None:
             assert "Deutsch" in text_draws, text_draws
             touch(948, 160)  # Upper scrollbar track -> back to Page 1/5.
             touch_frame()
-            assert "Stock (EU)" in text_draws, text_draws
+            assert "Stock" in text_draws, text_draws
             touch(42, 605)  # Cancel drawer.
             touch_frame()
             touch(42, 605)
@@ -1904,6 +1959,16 @@ def main() -> None:
             touch(780, 200)  # S5 Main Menu.
             touch_frame()
             assert "<" in text_draws and "UI Style" in text_draws, text_draws
+            canvas.save_png(out_png_dir / "s5_main_lcd.png", crop=(960, 640))
+            render_display(True)
+            # The seventh zebra row is drawn even when the active page has fewer items.
+            assert canvas.fb[710, 300, 0] > 0.03 and canvas.fb[753, 300, 0] < 0.02
+            canvas.save_png(out_png_dir / "evf_s5_main.png")
+            def_gate(0x40)
+            render_display(True)
+            assert canvas.fb[162, 425, 0] > 0.5  # Tooltip follows S5 Main's first content row.
+            def_gate(0x40)
+            render_display(False)
             touch(430, 100)
             touch_frame()
             touch(780, 280)  # Minimal.

@@ -45,7 +45,7 @@ typedef uint32_t (*get_saved_lang_fn)(void);
 #define MODE_COUNT          28
 
 static const char *const LANG_MODE_LABELS[MODE_COUNT] = {
-    "Stock (EU)",
+    "Stock",
     "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87",                         /* 简体中文 */
     "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87",                         /* 繁體中文 */
     "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E",                                     /* 日本語 */
@@ -291,7 +291,7 @@ static void on_apply_now(void *ctx) {
     if (!s_api) return;
     int rc = apply_live_lang_if_ready();
     if (s_lang_mode == MODE_STOCK) {
-        s_api->ui_toast("Stock EU mode active", 1400u);
+        s_api->ui_toast("Stock mode active", 1400u);
     } else if (rc > 0) {
         s_api->ui_toast("OSD language switched", 1400u);
     } else {
