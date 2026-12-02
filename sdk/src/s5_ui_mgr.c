@@ -2373,9 +2373,11 @@ static void ui_hook_rear_touch(uint16_t *packet) {
     uint32_t x = packet[0];
     uint32_t y = packet[1];
     s5_fw_ui_release_message(packet);
-    /* Disable rear-LCD touch whenever LVF/EVF is active (0x0B14BFC0 != 0 -> EVF 1024x768)
+    /* Disable rear-LCD touch whenever LVF/EVF or HDMI is active (0x0B14BFC0 != 0 OR
+     * active viewport != 960x640, e.g. 1024x768 EVF in both Auto eye-sensor & LVF-only modes)
      * so nose/cheek contact while viewing through the EVF can never trigger Luminol UI! */
-    if (*(const volatile uint32_t *)(uintptr_t)0x0B14BFC0u != 0u) {
+    if (*(const volatile uint32_t *)(uintptr_t)0x0B14BFC0u != 0u ||
+        (g_ui_diag.used_h > 0 && (g_ui_diag.used_w != 960 || g_ui_diag.used_h != 640))) {
         s_touch_down = 0u;
         s_touch_cur  = 0u;
         return;

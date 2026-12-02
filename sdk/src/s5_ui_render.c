@@ -3018,7 +3018,10 @@ void s5_ui_render_overlay(uint32_t dpy, uint32_t surf) {
     /* 3. Render Control Panel or active HUDs, then float DISP. Help / Modal Dialog on top! */
     s_touch_region_count = 0u;
     s_touch_frame = s5_ui_get_touch_epoch();
-    s_touch_view_w = (g_ui_diag.pb1_mode_idx >> 8) == 0u ? (uint32_t)vp_w : 0u;
+    /* Rear LCD is strictly 960x640 (disp_idx == 0); EVF is 1024x768 & HDMI is 1280x720/1920x1080.
+     * Disable rear-LCD touch hit-testing whenever the active viewport is not 960x640 Rear LCD! */
+    s_touch_view_w = ((g_ui_diag.pb1_mode_idx >> 8) == 0u && vp_w == 960 && vp_h == 640)
+        ? (uint32_t)vp_w : 0u;
     s_touch_view_h = (uint32_t)vp_h;
     if (g_ui_state.visible)
         ui_render_panel(vp_w, vp_h, surf_w, surf_h);
