@@ -2481,6 +2481,13 @@ static int __attribute__((used, noinline)) ui_hook_phys_gate_with_pkt(const uint
             s5_ui_close(1);
             return s_next_phys_gate ? s_next_phys_gate() : 0;
         }
+        /* KEY_LCD_EVF (pkt[1]/pkt[3] bit 14 = 0x4000, verified @ 0x06F100C0):
+         * Pass press & release straight through to stock firmware WITHOUT closing Luminol
+         * so the user can toggle Rear LCD <-> EVF while the Luminol menu is open. */
+        if (((pkt[1] | pkt[3]) & 0x00004000u) != 0u) {
+            s5_ui_invalidate();
+            return s_next_phys_gate ? s_next_phys_gate() : 0;
+        }
         g_ui_state.blocked_phys_events++;
         uint32_t key = ui_decode_phys_pkt(pkt);
         /* Guard against phantom/residual SET/RIGHT press right after opening Luminol */
@@ -2554,6 +2561,10 @@ static int ui_intercept_phys_pkt(const uint32_t *pkt) {
         if ((pkt[1] & 0x00000B00u) != 0u) {
             s5_ui_close(1);
             return 0; /* Pass Shutter/Movie straight through to stock Live View exit */
+        }
+        if (((pkt[1] | pkt[3]) & 0x00004000u) != 0u) {
+            s5_ui_invalidate();
+            return 0; /* Pass KEY_LCD_EVF straight through without closing Luminol */
         }
         g_ui_state.blocked_phys_events++;
         if (s_open_guard_until_ms != 0u && g_ui_state.now_ms < s_open_guard_until_ms)
