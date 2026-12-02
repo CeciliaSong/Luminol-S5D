@@ -1087,7 +1087,10 @@ static __attribute__((noinline)) void ui_render_help(int32_t vp_w, int32_t vp_h,
     /* Compute anchored Y directly below the highlighted amber row, flipping above for bottom rows */
     int32_t ry0 = 88;
     int32_t rh  = 77;
-    if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
+    if (vp_h > 640) {
+        rh = (vp_h - ry0 - 90) / (int32_t)S5_UI_SUBPAGE_ROWS;
+        if (rh > 120) rh = 120;
+    } else if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
         rh = (vp_h - ry0 - 80) / (int32_t)S5_UI_SUBPAGE_ROWS;
         if (rh < 52) rh = 52;
     }
@@ -1262,7 +1265,10 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
     int32_t rw = vp_w - rx - (has_scroll ? 16 : 11); /* 320 on 960px LCD */
     int32_t ry0 = 88;
     int32_t rh  = 77;
-    if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
+    if (vp_h > 640) {
+        rh = (vp_h - ry0 - 90) / (int32_t)S5_UI_SUBPAGE_ROWS;
+        if (rh > 120) rh = 120;
+    } else if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
         rh = (vp_h - ry0 - 80) / (int32_t)S5_UI_SUBPAGE_ROWS;
         if (rh < 52) rh = 52;
     }
@@ -1542,7 +1548,10 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
     int32_t rw  = vp_w - 20;
     int32_t ry0 = 88;
     int32_t rh  = 77;
-    if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
+    if (vp_h > 640) {
+        rh = (vp_h - ry0 - 90) / (int32_t)S5_UI_SUBPAGE_ROWS;
+        if (rh > 120) rh = 120;
+    } else if (ry0 + (int32_t)S5_UI_SUBPAGE_ROWS * rh > vp_h - 80) {
         rh = (vp_h - ry0 - 80) / (int32_t)S5_UI_SUBPAGE_ROWS;
         if (rh < 52) rh = 52;
     }
@@ -1818,7 +1827,10 @@ static __attribute__((noinline)) void ui_render_panel_s5_main(int32_t vp_w, int3
     int32_t rw = vp_w - rx - 14;
     int32_t ry0 = 62;
     int32_t rh  = 80;
-    if (ry0 + (int32_t)S5_UI_ROWS_PER_PAGE * rh > vp_h - 8) {
+    if (vp_h > 640) {
+        rh = (vp_h - ry0 - 18) / (int32_t)S5_UI_ROWS_PER_PAGE;
+        if (rh > 120) rh = 120;
+    } else if (ry0 + (int32_t)S5_UI_ROWS_PER_PAGE * rh > vp_h - 8) {
         rh = (vp_h - ry0 - 8) / (int32_t)S5_UI_ROWS_PER_PAGE;
         if (rh < 64) rh = 64;
     }
