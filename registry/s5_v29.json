@@ -231,6 +231,8 @@
     { "id": "pb1_page_compose_1",         "domain": "postboot1", "addr": "0x0728962E", "kind": "bl_callsite",     "expected_target": "0x072890D8" },
     { "id": "osd_get_char_prologue",      "domain": "postboot1", "addr": "0x073636AC", "kind": "inline_prologue", "expected_hex": "70b50446" },
     { "id": "osd_get_str_prologue",       "domain": "postboot1", "addr": "0x073636F2", "kind": "inline_prologue", "expected_hex": "70b50446" },
+    { "id": "fdl_create_path_wai_call",   "domain": "postboot1", "addr": "0x072A066E", "kind": "bl_callsite",     "expected_target": "0x066C23AC", "note": "text_create_path 0x072A061C: wai_sem(FDL sem 0x138) before first 0x0B14BF4C read" },
+    { "id": "fdl_create_path_sig_call",   "domain": "postboot1", "addr": "0x072A09A6", "kind": "bl_callsite",     "expected_target": "0x066C2558", "note": "text_create_path 0x072A061C: sig_sem(FDL sem 0x138) after last 0x0B14BF4C read" },
     { "id": "pb3_jpeg_desc_call",         "domain": "postboot3", "addr": "0x877537A2", "kind": "bl_callsite",     "expected_target": "0x87864ACC" },
     { "id": "pb3_exif_sw_call",           "domain": "postboot3", "addr": "0x078B25EA", "kind": "bl_callsite",     "expected_target": "0x078B043E", "note": "07_postboot3 IFD0 Software (0x0131) handler 0x078B25D8 string getter BL (stock bytes fd f7 28 ff)" }
   ]
