@@ -2800,7 +2800,7 @@ static uint32_t ui_decode_phys_pkt(const uint32_t *pkt) {
     if ((b0_trig & 0x00000080u) || (b1_trig & 0x00004000u) || (touch_ev & 0x00000840u))
                                                                                      return S5_UI_KEY_DELETE;
     if (b1_trig & 0x00001000u)                                                       return S5_UI_KEY_DELETE_LONG;
-    if (b0_trig & 0x00220000u)                                                       return S5_UI_KEY_AF_MODE;
+    if (b0_trig & 0x00200000u)                                                       return S5_UI_KEY_AF_MODE;
     if (b0_trig & 0x00080000u)                                                       return S5_UI_KEY_FN1;
     if (b0_trig & 0x00100000u)                                                       return S5_UI_KEY_FN2;
     if (b0_trig & 0x00000040u)                                                       return S5_UI_KEY_DISP;

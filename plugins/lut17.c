@@ -212,11 +212,12 @@ static uint32_t         s_w_stk[2][1024]              __attribute__((aligned(64)
 static uint32_t         s_catalog_cnt = 0u;
 
 enum {
-    PICKER_KEY_AF_MODE  = 0, /* Default: Rear [•] AF Mode / Focus Point (b0 0x00020000) */
+    PICKER_KEY_AF_MODE  = 0, /* Default: Rear [•] AF Mode / Focus Point (b0 0x00200000) */
     PICKER_KEY_FN1_DEL  = 1, /* Rear [🗑/↩/Fn1] button in Live View ONLY (b0 0x00000080) */
     PICKER_KEY_FN2      = 2, /* Front lens-side Fn2 button (b0 0x00100000) */
     PICKER_KEY_DISP     = 3, /* DISP button (b0 0x00000040) */
     PICKER_KEY_OFF      = 4, /* Disabled */
+    PICKER_KEY_REC      = 5, /* REC button (b0 0x00000800): photo modes only, passes through in video / while recording */
 };
 
 /* User-configurable settings (auto-persisted via DevKit UI KV) */
@@ -4564,13 +4565,24 @@ static const char *const STAMP_SIZE_LABELS[3] = {
     "大",
 };
 
-static const char *const PICKER_KEY_LABELS[5] = {
+#define PICKER_KEY_COUNT 6u
+static const char *const PICKER_KEY_LABELS[PICKER_KEY_COUNT] = {
     "对焦点键",
     "Fn1(删除键)",
     "Fn2(前键)",
     "DISP键",
     "关闭",
+    "录像键",
 };
+
+/* REC trigger must never steal the button from movie recording */
+#define LUT17_VA_OSD_MOVIE_REC   0x0B3939D8u /* u8: 1 = actively recording (v_patch/wfm, HW-verified) */
+#define LUT17_VA_OSD_VIDEO_MODE  0x0B397588u /* u8: bit 2 = Creative Video / S&Q / Movie C1-C3 (wfm) */
+static int lut17_rec_owned_by_movie(void) {
+    uint8_t rec = *(volatile const uint8_t *)(uintptr_t)LUT17_VA_OSD_MOVIE_REC;
+    uint8_t vm  = *(volatile const uint8_t *)(uintptr_t)LUT17_VA_OSD_VIDEO_MODE;
+    return (rec != 0u || (vm & 0x04u) != 0u) ? 1 : 0;
+}
 
 static int32_t get_i32(void *ctx) { return *(int32_t *)ctx; }
 
@@ -4722,7 +4734,7 @@ static void set_smp_en(void *ctx, int32_t v) {
 static void set_picker_key(void *ctx, int32_t v) {
     (void)ctx;
     if (v < 0) v = 0;
-    if (v > PICKER_KEY_OFF) v = PICKER_KEY_OFF;
+    if (v >= (int32_t)PICKER_KEY_COUNT) v = PICKER_KEY_OFF;
     s_picker_key = v;
     if (s_picker_key == PICKER_KEY_OFF)
         s_picker_open = 0u;
@@ -4732,6 +4744,7 @@ static void set_picker_key(void *ctx, int32_t v) {
     else if (s_picker_key == PICKER_KEY_FN1_DEL) kid = S5_KEY_ID_DELETE;
     else if (s_picker_key == PICKER_KEY_FN2)     kid = S5_KEY_ID_FN2;
     else if (s_picker_key == PICKER_KEY_DISP)    kid = S5_KEY_ID_DISP;
+    else if (s_picker_key == PICKER_KEY_REC)     kid = S5_KEY_ID_MOVIE;
 
     if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
         s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_action_set_binding) + sizeof(s_api->key_action_set_binding)) &&
@@ -4761,6 +4774,7 @@ static void format_picker_key(void *ctx, char *buf, uint32_t max_len) {
                 if (bi.key_id == S5_KEY_ID_DELETE)  { str_copy(buf, PICKER_KEY_LABELS[1], max_len); return; }
                 if (bi.key_id == S5_KEY_ID_FN2)     { str_copy(buf, PICKER_KEY_LABELS[2], max_len); return; }
                 if (bi.key_id == S5_KEY_ID_DISP)    { str_copy(buf, PICKER_KEY_LABELS[3], max_len); return; }
+                if (bi.key_id == S5_KEY_ID_MOVIE)   { str_copy(buf, PICKER_KEY_LABELS[5], max_len); return; }
             }
             if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_get_desc) + sizeof(s_api->key_get_desc)) &&
                 s_api->key_get_desc) {
@@ -4777,7 +4791,7 @@ static void format_picker_key(void *ctx, char *buf, uint32_t max_len) {
             }
         }
     }
-    uint32_t idx = (s_picker_key >= 0 && s_picker_key <= PICKER_KEY_OFF) ? (uint32_t)s_picker_key : 0u;
+    uint32_t idx = (s_picker_key >= 0 && s_picker_key < (int32_t)PICKER_KEY_COUNT) ? (uint32_t)s_picker_key : 0u;
     str_copy(buf, PICKER_KEY_LABELS[idx], max_len);
 }
 
@@ -4855,6 +4869,7 @@ static int lut17_is_trigger_key(uint32_t key) {
     if (s_picker_key == PICKER_KEY_FN1_DEL) return (key == S5_UI_KEY_DELETE);
     if (s_picker_key == PICKER_KEY_FN2)     return (key == S5_UI_KEY_FN2);
     if (s_picker_key == PICKER_KEY_DISP)    return (key == S5_UI_KEY_DISP);
+    if (s_picker_key == PICKER_KEY_REC)     return (key == S5_UI_KEY_MOVIE);
     return 0;
 }
 
@@ -5295,6 +5310,10 @@ static int lut17_on_picker_action(void *ctx, const S5KeyEvent *ev) {
         s_picker_open = 0u;
         return S5_KEY_PASS;
     }
+    if (ev->key_id == S5_KEY_ID_MOVIE && lut17_rec_owned_by_movie()) {
+        s_picker_open = 0u;
+        return S5_KEY_PASS;
+    }
     if (ev->ev_flags & S5_KEY_EV_PRESS) {
         s_picker_open = s_picker_open ? 0u : 1u;
         if (s_picker_open)
@@ -5316,12 +5335,7 @@ static int lut17_on_phys_key(void *ctx, const S5KeyEvent *ev) {
         if (s_act_h != S5_KEY_INVALID_HANDLE && s_api &&
             s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, key_action_get_binding) + sizeof(s_api->key_action_get_binding)) &&
             s_api->key_action_get_binding) {
-            S5KeyBindingInfo bi;
-            if (s_api->key_action_get_binding(s_act_h, &bi) == 0 &&
-                bi.key_id == S5_KEY_ID_AF_MODE && bi.hold_key_id == 0u &&
-                ev->key_id == S5_KEY_ID_AF_MF) {
-                return lut17_on_picker_action(ctx, ev);
-            }
+            /* The AF-S/AF-C/MF lever (b0 0x00020000) is NOT the [•] button: never treat it as a trigger */
             return S5_KEY_PASS;
         }
         if (s_picker_key == PICKER_KEY_FN1_DEL && ev->key_id != S5_KEY_ID_DELETE)
@@ -5545,7 +5559,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 12u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
         .label = "快捷选择器",
-        .enum_labels = PICKER_KEY_LABELS, .enum_count = 5u,
+        .enum_labels = PICKER_KEY_LABELS, .enum_count = PICKER_KEY_COUNT,
         .ctx = &s_picker_key, .get_val = get_i32, .set_val = set_picker_key,
         .format_val = format_picker_key,
     };

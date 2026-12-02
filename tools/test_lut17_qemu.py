@@ -1836,8 +1836,14 @@ def main() -> None:
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert np.allclose(canvas.fb[80:480, :, :3], bg_ref[80:480, :, :3], atol=1e-5), \
                 "HUD picker did not close cleanly on second AF Mode press!"
-            # Legacy bit (b0=0x00020000) still works as an alias to open picker for 14C
-            assert phys_tick(b0=0x00020000) == 1, "Legacy AF Mode alias (b0=0x00020000) did not open HUD picker!"
+            # AF-S/AF-C/MF lever edge (b0=0x00020000) is NOT the [•] button: must pass through, picker stays closed
+            assert phys_tick(b0=0x00020000) == 0, "Focus-mode lever (b0=0x00020000) was hijacked as picker trigger!"
+            phys_tick(b0=0)
+            bg_ref = seed_liveview_bg()
+            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert np.allclose(canvas.fb[80:480, :, :3], bg_ref[80:480, :, :3], atol=1e-5), \
+                "Focus-mode lever opened the HUD picker!"
+            assert phys_tick(b0=0x00200000) == 1, "[•] AF Mode did not re-open HUD picker for 14C!"
             bg_ref = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert np.abs(canvas.fb[200:260, 120:320, :3] - bg_ref[200:260, 120:320, :3]).max() > 0.05
@@ -2110,6 +2116,9 @@ def main() -> None:
             g.wmem(0x08AA45B5, b"\x00")
             g.wmem(0x08CC1864, b"\x00")
             key(b0=0)
+            for _ in range(11): key(b0=K_DOWN)  # row 11 (快捷选择器)
+            for _ in range(5): key(b1=0x02)     # 对焦点键 -> 录像键 (PICKER_KEY_REC = 5)
+            for _ in range(11): key(b0=0x04)    # back to row 0
             for _ in range(7): key(b0=K_DOWN)   # row 7 (Bayer防断层)
             key(b0=K_SET)                       # dither OFF (bit-exact identity)
             for _ in range(4): key(b0=0x04)     # UP x4 -> row 3 (实时预览)
@@ -2149,9 +2158,25 @@ def main() -> None:
             assert nm.startswith("Cinema TealOrange"), f"MYPS rename wrote {nm!r}"
             key(b0=K_SET)
             assert g.rmem(MYPS_NAME_VA, len(seed_name)) == seed_name, "MYPS rename was not restored!"
+
+            # REC (b0 0x800) as picker trigger: opens/closes in photo mode, passes through in video / while recording
+            for _ in range(3):
+                phys_tick(b0=0x00000080); phys_tick(b0=0)  # Back out of sub-page and close Luminol
+            set_gui_screen(0x1001, rec=1, busy=0, lv_act=1, disp_en=1, disp_supp=0, disp_mode=1)
+            g.wmem(0x0B3939D8, b"\x00"); g.wmem(0x0B397588, b"\x00")
+            assert phys_tick(b0=0x00000800) == 1, "REC did not open the LUT picker in photo mode!"
+            phys_tick(b0=0)
+            assert phys_tick(b0=0x00000800) == 1, "REC did not close the LUT picker!"
+            phys_tick(b0=0)
+            g.wmem(0x0B397588, b"\x04")  # Creative Video
+            assert phys_tick(b0=0x00000800) == 0, "REC was stolen from Creative Video mode!"
+            phys_tick(b0=0)
+            g.wmem(0x0B397588, b"\x00"); g.wmem(0x0B3939D8, b"\x01")  # recording from photo mode
+            assert phys_tick(b0=0x00000800) == 0, "REC was stolen while a movie is recording!"
+            phys_tick(b0=0)
             print(
                 f"[PASS] QEMU Test 16 (MY PHOTO STYLE 1 -> 002.S5L: JPEG RMSE Y={ry:.3f}/C={rc:.3f}, "
-                f"LV 9^3 swap + global restore, Standard=Identity RMSE {sy:.3f}, rename {nm!r} + restore): 100% PASS!"
+                f"LV 9^3 swap + global restore, Standard=Identity RMSE {sy:.3f}, rename {nm!r} + restore, REC trigger photo/video gating): 100% PASS!"
             )
         finally:
             qb.__exit__(None, None, None)
