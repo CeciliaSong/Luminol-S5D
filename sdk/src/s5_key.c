@@ -48,9 +48,6 @@ typedef struct {
 static S5KeySlot       s_slots[S5_KEY_MAX_HOOKS];
 static S5KeyActionSlot s_actions[S5_KEY_MAX_ACTIONS];
 static int32_t         s_loading_owner = -1;
-static s5_key_pkt_filter_fn s_pkt_filter_fn[S5_KEY_PKT_FILTER_SLOTS];
-static void                *s_pkt_filter_ctx[S5_KEY_PKT_FILTER_SLOTS];
-static int8_t               s_pkt_filter_owner[S5_KEY_PKT_FILTER_SLOTS];
 static s5_key_tick_fn       s_tick_fn[S5_KEY_TICK_SLOTS];
 static void                *s_tick_ctx[S5_KEY_TICK_SLOTS];
 static int8_t               s_tick_owner[S5_KEY_TICK_SLOTS];
@@ -271,8 +268,6 @@ void s5_key_init(void) {
     key_zero_bytes(s_actions, sizeof(s_actions));
     key_zero_bytes(&s_last_cap, sizeof(s_last_cap));
     s_loading_owner        = -1;
-    key_zero_bytes(s_pkt_filter_fn, sizeof(s_pkt_filter_fn));
-    key_zero_bytes(s_pkt_filter_ctx, sizeof(s_pkt_filter_ctx));
     key_zero_bytes(s_tick_fn, sizeof(s_tick_fn));
     key_zero_bytes(s_tick_ctx, sizeof(s_tick_ctx));
     s_tick_last_ms = 0u;
@@ -306,9 +301,6 @@ void s5_key_set_loading_owner(int32_t owner_slot) {
 }
 
 void s5_key_release_owner(int32_t owner_slot) {
-    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i)
-        if (s_pkt_filter_fn[i] && (int32_t)s_pkt_filter_owner[i] == owner_slot)
-            (void)s5_key_pkt_filter_remove((int)i);
     for (uint32_t i = 0u; i < S5_KEY_TICK_SLOTS; ++i)
         if (s_tick_fn[i] && (int32_t)s_tick_owner[i] == owner_slot)
             (void)s5_key_tick_remove((int)i);
@@ -1076,32 +1068,6 @@ int s5_key_get_last_capture(S5KeyCaptureInfo *out_cap) {
     return S5_OK;
 }
 
-/* ---- Raw packet pre-filters (run before UI, key hooks and stock firmware) ---- */
-
-int s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx) {
-    if (!fn)
-        return S5_ERR_INVAL;
-    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i) {
-        if (s_pkt_filter_fn[i] == 0) {
-            s_pkt_filter_ctx[i]   = ctx;
-            s_pkt_filter_owner[i] = (int8_t)s_loading_owner;
-            __asm__ volatile("dmb ish" ::: "memory");
-            s_pkt_filter_fn[i] = fn;   /* publish last */
-            return (int)i;
-        }
-    }
-    return S5_ERR_INVAL;
-}
-
-int s5_key_pkt_filter_remove(int slot) {
-    if (slot < 0 || (uint32_t)slot >= S5_KEY_PKT_FILTER_SLOTS)
-        return S5_ERR_INVAL;
-    s_pkt_filter_fn[slot] = 0;
-    __asm__ volatile("dmb ish" ::: "memory");
-    s_pkt_filter_ctx[slot] = 0;
-    return S5_OK;
-}
-
 /* ---- Remote physical key presses (producers: DevLink task + plugin ticks, serialized by a
  *      spinlock; single consumer: uiTSK heartbeat) ---- */
 
@@ -1237,12 +1203,3 @@ void s5_key_run_ticks(uint32_t now_ms) {
     }
 }
 
-void s5_key_run_pkt_filters(uint32_t *pkt) {
-    if (!pkt)
-        return;
-    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i) {
-        s5_key_pkt_filter_fn fn = s_pkt_filter_fn[i];
-        if (fn)
-            fn(s_pkt_filter_ctx[i], pkt);
-    }
-}

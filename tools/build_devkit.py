@@ -549,7 +549,7 @@ def main() -> None:
             "# dualiso.s5p\n"
             "# cn_lang.s5p\n"
             "# livend.s5p\n"
-            "# hrdial.s5p\n"
+            "# hhrs.s5p\n"
             "# Beta plugins (opt-in; spktr.s5p is mutually exclusive with lut17.s5p and needs A:\\SPK\\):\n"
             "# spktr.s5p\n"
             "# Self-test plugin (QEMU only):\n"
@@ -676,7 +676,7 @@ def main() -> None:
     if args.all_tests:
         extra_suites.extend([
             "fdl_cjk", "neon", "vpatch", "lut17",
-            "cnlang", "wfm", "custom", "hrdial", "livend", "devlink", "allplg", "pvc03v", "deploy",
+            "cnlang", "wfm", "custom", "hhrs", "livend", "devlink", "allplg", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:

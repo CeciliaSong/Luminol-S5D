@@ -222,12 +222,6 @@ typedef struct {
     int           (*bt_adv_raw)(uint8_t connectable, uint16_t interval_ms,
                                 const uint8_t *adv_data, uint8_t adv_len,
                                 const uint8_t *scan_rsp, uint8_t scan_rsp_len);
-    /* Raw physical key packet pre-filter (v2 extension; check struct_size). Runs once per
-     * ~20 ms poll at 0x06642F5C BEFORE Luminol UI, key hooks and stock firmware read the
-     * packet, so a filter may rewrite it in place (e.g. drive-dial nibble pkt+0x30[7:4],
-     * synthesized held/trig/rel bits). Returns a slot id >= 0, or < 0 when all slots are used. */
-    int              (*key_pkt_filter_add)(s5_key_pkt_filter_fn fn, void *ctx);
-    int              (*key_pkt_filter_remove)(int slot);
     /* Heartbeat ticks + remote stock key presses (v2 extension; check struct_size).
      * tick fn(ctx, now_ms) runs on uiTSK about every 20 ms even when no key is pressed (max 4 slots,
      * auto-removed on unload). key_remote_press queues one stock key press (bank 0..2, mask, hold in
