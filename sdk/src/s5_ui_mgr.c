@@ -1931,6 +1931,7 @@ extern void s5_photo_poll_heal(void);
 static void ui_hook_heartbeat(void) {
     (void)s5_ui_drain_injected_key();
     uint32_t hw = *(const volatile uint32_t *)(uintptr_t)VA_RTOS_SYSTIM_MS;
+    s5_key_remote_tick(hw);
     if (hw != 0u) {
         if (!s_hw_ms_init || (hw - s_last_hb_ms) >= 50u) {
             s_last_hb_ms = hw;
