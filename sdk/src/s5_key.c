@@ -48,6 +48,11 @@ typedef struct {
 static S5KeySlot       s_slots[S5_KEY_MAX_HOOKS];
 static S5KeyActionSlot s_actions[S5_KEY_MAX_ACTIONS];
 static int32_t         s_loading_owner = -1;
+static s5_key_tick_fn       s_tick_fn[S5_KEY_TICK_SLOTS];
+static void                *s_tick_ctx[S5_KEY_TICK_SLOTS];
+static int8_t               s_tick_owner[S5_KEY_TICK_SLOTS];
+static uint32_t             s_tick_last_ms;
+static volatile uint32_t    s_rk_lock;
 typedef struct { uint8_t bank; uint8_t rsv; uint16_t hold; uint32_t mask; } S5KeyRemote;
 static S5KeyRemote       s_rk_q[S5_KEY_REMOTE_QUEUE];
 static volatile uint32_t s_rk_head;   /* producer */
@@ -266,6 +271,10 @@ void s5_key_init(void) {
     key_zero_bytes(s_actions, sizeof(s_actions));
     key_zero_bytes(&s_last_cap, sizeof(s_last_cap));
     s_loading_owner        = -1;
+    key_zero_bytes(s_tick_fn, sizeof(s_tick_fn));
+    key_zero_bytes(s_tick_ctx, sizeof(s_tick_ctx));
+    s_tick_last_ms = 0u;
+    s_rk_lock = 0u;
     s_rk_head = s_rk_tail = 0u;
     s_rk_phase = s_rk_cnt = 0u;
     s_rk_last_ms = 0u;
@@ -300,6 +309,9 @@ void s5_key_release_owner(int32_t owner_slot) {
     for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i)
         if (s_pkt_filter_fn[i] && (int32_t)s_pkt_filter_owner[i] == owner_slot)
             (void)s5_key_pkt_filter_remove((int)i);
+    for (uint32_t i = 0u; i < S5_KEY_TICK_SLOTS; ++i)
+        if (s_tick_fn[i] && (int32_t)s_tick_owner[i] == owner_slot)
+            (void)s5_key_tick_remove((int)i);
     for (uint32_t i = 0u; i < S5_KEY_MAX_ACTIONS; ++i) {
         if (s_actions[i].used && (int32_t)s_actions[i].owner_slot == owner_slot) {
             if (s_actions[i].hook_h >= 0)
@@ -1064,14 +1076,20 @@ int s5_key_get_last_capture(S5KeyCaptureInfo *out_cap) {
     return S5_OK;
 }
 
-/* ---- Remote physical key presses (single producer: DevLink; single consumer: uiTSK heartbeat) ---- */
+/* ---- Remote physical key presses (producers: DevLink task + plugin ticks, serialized by a
+ *      spinlock; single consumer: uiTSK heartbeat) ---- */
+
 
 int s5_key_remote_press(uint32_t bank, uint32_t mask, uint32_t hold_polls) {
     if (bank > S5_KEY_BANK_B2 || mask == 0u)
         return S5_ERR_INVAL;
+    while (__atomic_exchange_n(&s_rk_lock, 1u, __ATOMIC_ACQUIRE) != 0u) {
+    }
     uint32_t h = s_rk_head;
-    if (h - s_rk_tail >= S5_KEY_REMOTE_QUEUE)
+    if (h - s_rk_tail >= S5_KEY_REMOTE_QUEUE) {
+        __atomic_store_n(&s_rk_lock, 0u, __ATOMIC_RELEASE);
         return S5_ERR_INVAL;
+    }
     S5KeyRemote *e = &s_rk_q[h % S5_KEY_REMOTE_QUEUE];
     e->bank = (uint8_t)bank;
     e->rsv  = 0u;
@@ -1079,6 +1097,7 @@ int s5_key_remote_press(uint32_t bank, uint32_t mask, uint32_t hold_polls) {
     e->mask = mask;
     __asm__ volatile("dmb ish" ::: "memory");
     s_rk_head = h + 1u;
+    __atomic_store_n(&s_rk_lock, 0u, __ATOMIC_RELEASE);
     return S5_OK;
 }
 
@@ -1177,6 +1196,43 @@ int s5_key_pkt_filter_remove(int slot) {
     __asm__ volatile("dmb ish" ::: "memory");
     s_pkt_filter_ctx[slot] = 0;
     return S5_OK;
+}
+
+/* ---- Plugin heartbeat ticks ---- */
+
+int s5_key_tick_add(s5_key_tick_fn fn, void *ctx) {
+    if (!fn)
+        return S5_ERR_INVAL;
+    for (uint32_t i = 0u; i < S5_KEY_TICK_SLOTS; ++i) {
+        if (s_tick_fn[i] == 0) {
+            s_tick_ctx[i]   = ctx;
+            s_tick_owner[i] = (int8_t)s_loading_owner;
+            __asm__ volatile("dmb ish" ::: "memory");
+            s_tick_fn[i] = fn;   /* publish last */
+            return (int)i;
+        }
+    }
+    return S5_ERR_INVAL;
+}
+
+int s5_key_tick_remove(int slot) {
+    if (slot < 0 || (uint32_t)slot >= S5_KEY_TICK_SLOTS)
+        return S5_ERR_INVAL;
+    s_tick_fn[slot] = 0;
+    __asm__ volatile("dmb ish" ::: "memory");
+    s_tick_ctx[slot] = 0;
+    return S5_OK;
+}
+
+void s5_key_run_ticks(uint32_t now_ms) {
+    if ((uint32_t)(now_ms - s_tick_last_ms) < S5_KEY_TICK_MS)
+        return;
+    s_tick_last_ms = now_ms;
+    for (uint32_t i = 0u; i < S5_KEY_TICK_SLOTS; ++i) {
+        s5_key_tick_fn fn = s_tick_fn[i];
+        if (fn)
+            fn(s_tick_ctx[i], now_ms);
+    }
 }
 
 void s5_key_run_pkt_filters(uint32_t *pkt) {

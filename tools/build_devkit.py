@@ -676,7 +676,7 @@ def main() -> None:
     if args.all_tests:
         extra_suites.extend([
             "fdl_cjk", "neon", "vpatch", "lut17",
-            "cnlang", "wfm", "custom", "hrdial", "devlink", "allplg", "pvc03v", "deploy",
+            "cnlang", "wfm", "custom", "hrdial", "livend", "devlink", "allplg", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:

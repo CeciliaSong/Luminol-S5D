@@ -379,6 +379,15 @@ int              s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx);
 int              s5_key_pkt_filter_remove(int slot);
 void             s5_key_run_pkt_filters(uint32_t *pkt);
 
+/* Plugin heartbeat ticks: fn(ctx, now_ms) runs on uiTSK from the Core heartbeat, at most once per
+ * S5_KEY_TICK_MS (also when no key is pressed). Released automatically when the owner unloads. */
+#define S5_KEY_TICK_SLOTS        4u
+#define S5_KEY_TICK_MS           20u
+typedef void (*s5_key_tick_fn)(void *ctx, uint32_t now_ms);
+int              s5_key_tick_add(s5_key_tick_fn fn, void *ctx);
+int              s5_key_tick_remove(int slot);
+void             s5_key_run_ticks(uint32_t now_ms);     /* uiTSK heartbeat only */
+
 #ifdef S5_HOST_TEST
 void s5_key_test_set_screen(uint16_t screen_id, uint32_t rec, uint32_t busy,
                             uint32_t lv_act, uint8_t disp_en, uint32_t disp_supp,

@@ -153,6 +153,10 @@ static const S5CoreApi g_core_api = {
     .bt_adv_raw               = s5_bt_adv_raw,
     .key_pkt_filter_add       = s5_key_pkt_filter_add,
     .key_pkt_filter_remove    = s5_key_pkt_filter_remove,
+    .tick_add                 = s5_key_tick_add,
+    .tick_remove              = s5_key_tick_remove,
+    .key_remote_press         = s5_key_remote_press,
+    .key_remote_pending       = s5_key_remote_pending,
 };
 
 static volatile S5BootstrapEnv *s_boot_env       = 0;

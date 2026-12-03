@@ -228,6 +228,14 @@ typedef struct {
      * synthesized held/trig/rel bits). Returns a slot id >= 0, or < 0 when all slots are used. */
     int              (*key_pkt_filter_add)(s5_key_pkt_filter_fn fn, void *ctx);
     int              (*key_pkt_filter_remove)(int slot);
+    /* Heartbeat ticks + remote stock key presses (v2 extension; check struct_size).
+     * tick fn(ctx, now_ms) runs on uiTSK about every 20 ms even when no key is pressed (max 4 slots,
+     * auto-removed on unload). key_remote_press queues one stock key press (bank 0..2, mask, hold in
+     * ~20 ms polls) delivered through the stock key-message handler, same path as DevLink PHYS_KEY. */
+    int              (*tick_add)(s5_key_tick_fn fn, void *ctx);
+    int              (*tick_remove)(int slot);
+    int              (*key_remote_press)(uint32_t bank, uint32_t mask, uint32_t hold_polls);
+    uint32_t         (*key_remote_pending)(void);
 } S5CoreApi;
 
 typedef int  (*s5_plugin_init_fn)(const S5CoreApi *api); /* return 0=ok */
