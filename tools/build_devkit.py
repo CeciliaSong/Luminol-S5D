@@ -351,7 +351,7 @@ def main() -> None:
         action="store_true",
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
-    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "wfm", "custom"]
+    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "shutoff", "wfm", "custom"]
     ap.add_argument(
         "--with-plugin-tests",
         action="store_true",
@@ -550,6 +550,7 @@ def main() -> None:
             "# cn_lang.s5p\n"
             "# livend.s5p\n"
             "# hhrs.s5p\n"
+            "# shutoff.s5p\n"
             "# Beta plugins (opt-in; spktr.s5p is mutually exclusive with lut17.s5p and needs A:\\SPK\\):\n"
             "# spktr.s5p\n"
             "# Self-test plugin (QEMU only):\n"
@@ -676,7 +677,7 @@ def main() -> None:
     if args.all_tests:
         extra_suites.extend([
             "fdl_cjk", "neon", "vpatch", "lut17",
-            "cnlang", "wfm", "custom", "hhrs", "livend", "devlink", "allplg", "pvc03v", "deploy",
+            "cnlang", "shutoff", "wfm", "custom", "hhrs", "livend", "devlink", "allplg", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:
