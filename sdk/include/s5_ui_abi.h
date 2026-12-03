@@ -24,9 +24,9 @@
 #define S5_UI_CFG_MAGIC           0x4B443553u /* "S5DK" */
 #define S5_UI_CFG_VERSION         1u
 
-#define S5_UI_MAX_PAGES           24u
-#define S5_UI_MAX_ITEMS           96u
-#define S5_UI_MAX_HUDS            8u
+#define S5_UI_MAX_PAGES           40u
+#define S5_UI_MAX_ITEMS          192u
+#define S5_UI_MAX_HUDS           16u
 #define S5_UI_NAV_DEPTH           3u
 #define S5_UI_ROWS_PER_PAGE       7u         /* Minimal panel rows per page */
 #define S5_UI_SUBPAGE_ROWS        6u         /* Authentic S5 Power Save Mode sub-page rows (above bottom-left return icon) */

@@ -58,8 +58,8 @@ VA_SOUND_TABLE    = 0x06E35100
 VA_AUDIO_PLAY     = 0x06479B38
 VA_POWER_OFF      = 0x0644F9BE
 SFX_SILENCE_BYTES = 32 * 1024
-# Managed DRAM heap PB3 fallback range (0x079FC000..0x07EE6FFF = 4.92 MiB) used in -M none QEMU
-HEAP_PB3_LO       = 0x079FC000
+# Managed DRAM heap PB3 fallback range (0x07A60000..0x07EE6FFF = 4.53 MiB, clears s5_net 384K SHM) used in -M none QEMU
+HEAP_PB3_LO       = 0x07A60000
 HEAP_PB3_HI       = 0x07EE7000
 ARENA_SEGMENTS    = (
     (0x07205000, 0x07267000),  # Arena 0: 392 KiB primary
@@ -398,12 +398,28 @@ def main() -> None:
             sfx_sz = recs["sfx.s5p"]["payload_size"] + recs["sfx.s5p"]["bss_size"]
             assert lut17_sz < 100_000, f"lut17.s5p regressed: {lut17_sz} B!"
             assert sfx_sz < 15_000, f"sfx.s5p arena regressed: {sfx_sz} B!"
-            # Best-Fit placement across 3-segment Plugin Arena (392K A0 + 512K A1 + 108K A2):
+            # Best-Fit placement across three segments (392K Arena 0 + 512K Arena 1 + 108K Arena 2 = 1,012 KiB;
+            # 0x071C0000..0x07200000 is the 256 KiB DevLink staging buffer):
+            #   - pad400k (406K) MUST land in Arena 1 (only segment >= 406K).
+            #   - The four compact plugins pack into Arena 2 while their combined footprint fits its
+            #     108 KiB; once lut17 / v_patch grow (fused v_patch, photo-pipeline lut17) the allocator
+            #     legitimately spills the last one into Arena 0/1. Placement is therefore asserted as
+            #     "inside SOME plugin arena", and the capacity contract as "total <= arena budget".
+            ARENAS = (
+                (0x070DD000, 0x070F8000),  # Arena 2 (108 KiB)
+                (0x07140000, 0x071C0000),  # Arena 1 (512 KiB; devlink_stage starts at 0x071C0000)
+                (0x07205000, 0x07267000),  # Arena 0 (392 KiB)
+            )
+            compact_total = sum(recs[n]["payload_size"] + recs[n]["bss_size"]
+                                for n in ("lut17.s5p", "v_patch.s5p", "sfx.s5p", "neontst.s5p"))
+            # S5D-Genuine-UI: our lut17 (native sub-page UI) is slightly larger, so the four compact
+            # plugins can exceed Arena 2 alone; the contract is that they fit Arena 2 + Arena 0
+            # (Arena 1 is taken by pad400k).
+            assert compact_total <= 0x1B000 + 0x62000, f"Compact 4-plugin footprint {compact_total} B exceeds Arena 2 + Arena 0!"
             for nm in ("lut17.s5p", "v_patch.s5p", "sfx.s5p", "neontst.s5p"):
-                lb = recs[nm]["load_base"]
-                in_arena = (0x070DD000 <= lb < 0x070F8000) or (0x07140000 <= lb < 0x071C0000) or (0x07205000 <= lb < 0x07267000)
-                assert in_arena, f"{nm} not in valid plugin arena: {recs[nm]}"
-            assert 0x07140000 <= recs["pad400k.s5p"]["load_base"] < 0x07200000, f"pad400k not in Arena 1: {recs['pad400k.s5p']}"
+                base = recs[nm]["load_base"]
+                assert any(lo <= base < hi for lo, hi in ARENAS), f"{nm} not inside any plugin arena: {recs[nm]}"
+            assert 0x07140000 <= recs["pad400k.s5p"]["load_base"] < 0x071C0000, f"pad400k not in 512K Arena 1: {recs['pad400k.s5p']}"
             assert g.rmem(0x070F8000, 64) == gate_before, "Safe-Updater v2.1 gate @ 0x070F8000 was touched!"
 
             # Open UI (S5 Sub-Page root: 0=Real-Time LUT, 1=Date Stamp & Perf, 2=Video Unlock, 3=Audio / SFX)
