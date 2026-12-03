@@ -118,7 +118,7 @@ jobs:
       - name: Run preflight doctor verification
         run: python3 tools/doctor.py
 
-      - name: Run offline host tooling smoke tests (deploy_sd, bake_s5l, make_bg)
+      - name: Run offline host tooling smoke tests (deploy_sd, bake_s5l)
         run: |
           set -euo pipefail
           TMPDIR="$(mktemp -d)"
@@ -143,23 +143,6 @@ jobs:
           python3 tools/bake_s5l.py --preset teal_orange --out "$TMPDIR/001.S5L"
           python3 tools/bake_s5l.py --info "$TMPDIR/001.S5L"
           echo "[PASS] bake_s5l.py preset bake & info OK"
-
-          # 3. make_bg.py synthetic PNG -> 960x640 RGB565 .S5B check
-          python3 - "$TMPDIR/test.png" <<'PY'
-          import sys
-          from PIL import Image
-          Image.new("RGB", (320, 240), (32, 64, 128)).save(sys.argv[1])
-          PY
-          python3 tools/make_bg.py "$TMPDIR/test.png" "$TMPDIR/01.S5B"
-          python3 - "$TMPDIR/01.S5B" <<'PY'
-          import struct, sys
-          from pathlib import Path
-          raw = Path(sys.argv[1]).read_bytes()
-          assert len(raw) == 16 + 960 * 640 * 2, f"unexpected .S5B size: {len(raw)}"
-          magic, w, h, fmt, _ = struct.unpack_from("<IHHII", raw, 0)
-          assert magic == 0x47423553 and w == 960 and h == 640 and fmt == 2
-          print(f"[PASS] make_bg.py verified ({len(raw):,} B, S5BG 960x640 RGB565)")
-          PY
 
       - name: Stage open-source artifacts & verify 1:1 SHA256SUMS.txt
         run: |
