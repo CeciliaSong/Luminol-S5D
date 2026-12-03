@@ -351,7 +351,7 @@ def main() -> None:
         action="store_true",
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
-    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "sfx", "shutoff", "wfm", "custom"]
+    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "wfm", "custom"]
     ap.add_argument(
         "--with-plugin-tests",
         action="store_true",
@@ -438,7 +438,7 @@ def main() -> None:
         str(DEVKIT_ROOT / "sdk" / "src" / "s5_heap.c"),
         str(DEVKIT_ROOT / "sdk" / "src" / "s5_photo.c"),
         str(DEVKIT_ROOT / "sdk" / "src" / "s5_key.c"),
-        str(DEVKIT_ROOT / "sdk" / "src" / "s5_net.c"),
+        str(DEVKIT_ROOT / "sdk" / "src" / "s5_net_stub.c"),
         str(DEVKIT_ROOT / "sdk" / "src" / "s5_ui_mgr.c"),
         str(DEVKIT_ROOT / "sdk" / "src" / "s5_devlink.c"),
         str(DEVKIT_ROOT / "tests" / "host_mock_test.c"),
@@ -487,7 +487,7 @@ def main() -> None:
                 DEVKIT_ROOT / "sdk" / "src" / "s5_heap.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_photo.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_key.c",
-                DEVKIT_ROOT / "sdk" / "src" / "s5_net.c",
+                DEVKIT_ROOT / "sdk" / "src" / "s5_net_stub.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_ui_mgr.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_ui_render.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_plugin_mgr.c",
@@ -547,16 +547,11 @@ def main() -> None:
             "# wfm.s5p\n"
             "# cinhud.s5p\n"
             "# dualiso.s5p\n"
-            "# sfx.s5p\n"
-            "# menu_bg.s5p\n"
-            "# flash.s5p\n"
             "# cn_lang.s5p\n"
-            "# shutoff.s5p\n"
-            "# netssh.s5p  # Wi-Fi Wire v2.0 remote debug (cleartext AP/LAN; requires S5___V29_DEVKIT_NET.bin)\n"
+            "# livend.s5p\n"
             "# Beta plugins (opt-in; spktr.s5p is mutually exclusive with lut17.s5p and needs A:\\SPK\\):\n"
             "# spktr.s5p\n"
-            "# Unstable test plugins (not yet real-hardware verified):\n"
-            "# lidareye.s5p\n"
+            "# Self-test plugin (QEMU only):\n"
             "# neontst.s5p\n"
         )
         (mods_out_dir / "LIST.TXT").write_text(default_list, encoding="utf-8")
@@ -679,12 +674,12 @@ def main() -> None:
     extra_suites: list[str] = []
     if args.all_tests:
         extra_suites.extend([
-            "fdl_cjk", "neon", "vpatch", "lut17", "sfx", "flash", "shutoff",
-            "menubg", "cnlang", "wfm", "custom", "lidareye", "devlink", "netssh", "pvc03v", "deploy",
+            "fdl_cjk", "neon", "vpatch", "lut17",
+            "cnlang", "wfm", "custom", "devlink", "allplg", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:
-            extra_suites.extend([*plugin_test_suites, "netssh"])
+            extra_suites.extend(plugin_test_suites)
         if args.with_pvc03v:
             extra_suites.extend(["pvc03v", "deploy"])
     if extra_suites:
