@@ -1604,10 +1604,8 @@ def main() -> None:
             rp_y, rp_c = eval_ground_truth_rmse(orig_y, orig_c, por_y, por_c, bake_s5l.preset_teal_orange, 1.0)
             assert rp_y < 1.0 and rp_c < 1.0, f"A:\\LUT\\PORTRA.VLT RMSE too high: Y={rp_y:.3f}, C={rp_c:.3f}"
 
-            # Upper-bound check: S5_UI_INT clamps at int_max == 3, so +1 then -1 x3 MUST land on mode 0 (OFF)!
-            key(b1=0x02)    # stays clamped at 3 if s_catalog_cnt == 3 (would become 4 if leaked!)
-            for _ in range(3):
-                key(b1=0x01)
+            # Upper-bound check: S5_UI_ENUM has enum_count == 4 (OFF + 3 LUTs), so +1 from mode 3 MUST wrap to mode 0 (OFF)!
+            key(b1=0x02)    # wraps 3 -> 0 if s_catalog_cnt == 3 (would advance to 4 if leaked!)
             g.wmem(Y_ADDR, orig_y)
             g.wmem(C_ADDR, orig_c)
             off_y, off_c = run_shot(qb, g, h, site=VA_CDU_B)
