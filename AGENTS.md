@@ -84,11 +84,9 @@ python3 tools/check_docs.py
 | :--- | :--- |
 | Writing or debugging a `.s5p` plugin / UI / KV / `LIST.TXT` | [`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) |
 | Hot-loading `.s5p`, live OSD screenshot, streaming SD put/get, or debugging over USB-C PTP (`s5_dev.py`) | [`docs/DEVLINK_USB_PTP.md`](docs/DEVLINK_USB_PTP.md) |
-| Cross-CPU Wi-Fi/BT/AP (`s5_net`/`s5_bt`/`s5netd`/`s5_sae.ko`), generic BLE GATT, or Wire v2.0 debug (`netssh.s5p`) | [`docs/NET_SSH_ARCHITECTURE_AND_SECURITY.md`](docs/NET_SSH_ARCHITECTURE_AND_SECURITY.md) |
 | Modifying Core runtime, Hook Engine, OpenVG/FDL UI, `v_patch`, `lut17`, or checking hardware iron rules & pitfalls | [`docs/DEVKIT_ENGINEERING_GUIDE.md`](docs/DEVKIT_ENGINEERING_GUIDE.md) |
 | Building or debugging still-photo CDU/DAG, Live View 9³ LUT, or 3-core SMP photo plugins (`s5_photo_cdu.h` / `s5_lv_lut.h` / `s5_smp_pool.h`) | [`docs/PHOTO_PIPELINE_GUIDE.md`](docs/PHOTO_PIPELINE_GUIDE.md) |
 | Extending or debugging `v_patch.s5p` (6K Open Gate, 400M ALL-I, video tables & VCL rate-control limits) | [`docs/VPATCH_OPENGATE_PITFALLS.md`](docs/VPATCH_OPENGATE_PITFALLS.md) |
-| Using, tuning, or extending `flash.s5p` (TTL delay fix, FLASH120, MBURST v1.4, Fn2 preview) | [`docs/FLASH_PLUGIN_GUIDE.md`](docs/FLASH_PLUGIN_GUIDE.md) |
 | Checking exact `S5DK` / `S5P1` / `S5CoreApi` ABI structs, error codes, or built-in plugin specs | [`FIRMWARE_FEATURES.md`](FIRMWARE_FEATURES.md) |
 | Flashing a new DC-S5, hot-syncing SD card, or Ch4 emergency rescue | [`docs/NEW_CAMERA_DEPLOY_GUIDE.md`](docs/NEW_CAMERA_DEPLOY_GUIDE.md) |
 | Adding/debugging QEMU tests (L0–L3), `pvc03v` snapshots, or forensics | [`docs/TESTING_AND_QEMU_GUIDE.md`](docs/TESTING_AND_QEMU_GUIDE.md) |

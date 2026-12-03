@@ -206,8 +206,8 @@ def main() -> None:
     mod_man = json.loads(args.mod_manifest.read_text(encoding="utf-8"))
     exp = mod_man["exported_symbols"]
     vpatch_bytes = (args.mods_dir / "v_patch.s5p").read_bytes()
-    wfm_bytes = (args.mods_dir / "wfm.s5p").read_bytes()
-    diso_bytes = (args.mods_dir / "dualiso.s5p").read_bytes()
+    neon_bytes = (args.mods_dir / "neontst.s5p").read_bytes()
+    chud_bytes = (args.mods_dir / "cinhud.s5p").read_bytes()
     lut17_bytes = (args.mods_dir / "lut17.s5p").read_bytes()
 
     with tempfile.TemporaryDirectory(prefix="s5-devlink-qemu-") as td:
@@ -504,7 +504,7 @@ def main() -> None:
             assert px_rgba == (240, 173, 20, 255), f"ABGR decode mismatch: {px_rgba}"
 
             # --- Test 9: Middle-Slot Arena Coalescing (0 B Leak) + lut17.s5p Hot-Load/Unload deinit ---
-            for nm, blob in (("v_patch.s5p", vpatch_bytes), ("wfm.s5p", wfm_bytes), ("dualiso.s5p", diso_bytes)):
+            for nm, blob in (("v_patch.s5p", vpatch_bytes), ("neontst.s5p", neon_bytes), ("cinhud.s5p", chud_bytes)):
                 pl = nm.encode("ascii").ljust(32, b"\x00") + blob
                 rc, pars, _ = drv.transact(s5_dev.OP_PUSH_PLUGIN, (0,), data_out=pl, out_chunk_size=12288)
                 assert rc == s5_dev.PTP_RC_OK and pars[0] == 0, f"Test 9 push {nm} failed: rc=0x{rc:X} pars={pars}"
@@ -512,15 +512,15 @@ def main() -> None:
             used_abc = s5_dev.parse_devlink_info(p_abc)["arena_used_bytes"]
             assert used_abc > 20000, f"Unexpected 3-plugin arena_used_bytes: {used_abc}"
 
-            # Unload MIDDLE plugin (wfm.s5p): coalescing allocator MUST reclaim its middle hole immediately!
-            rc, _, _ = drv.transact(s5_dev.OP_UNLOAD_PLUGIN, (), data_out=b"wfm.s5p".ljust(32, b"\x00"))
+            # Unload MIDDLE plugin (neontst.s5p): coalescing allocator MUST reclaim its middle hole immediately!
+            rc, _, _ = drv.transact(s5_dev.OP_UNLOAD_PLUGIN, (), data_out=b"neontst.s5p".ljust(32, b"\x00"))
             assert rc == s5_dev.PTP_RC_OK
             _, _, p_ac = drv.transact(s5_dev.OP_PING)
             used_ac = s5_dev.parse_devlink_info(p_ac)["arena_used_bytes"]
             assert used_ac < used_abc - 8000, f"Middle-slot unload did not reclaim arena ({used_abc} -> {used_ac})!"
 
             # Unload remaining two plugins and verify 100% coalescing back to 0 used / 1,036,288 free!
-            for nm in ("v_patch.s5p", "dualiso.s5p"):
+            for nm in ("v_patch.s5p", "cinhud.s5p"):
                 rc, _, _ = drv.transact(s5_dev.OP_UNLOAD_PLUGIN, (), data_out=nm.encode("ascii").ljust(32, b"\x00"))
                 assert rc == s5_dev.PTP_RC_OK
             _, _, p_empty = drv.transact(s5_dev.OP_PING)

@@ -48,6 +48,9 @@ typedef struct {
 static S5KeySlot       s_slots[S5_KEY_MAX_HOOKS];
 static S5KeyActionSlot s_actions[S5_KEY_MAX_ACTIONS];
 static int32_t         s_loading_owner = -1;
+static s5_key_pkt_filter_fn s_pkt_filter_fn[S5_KEY_PKT_FILTER_SLOTS];
+static void                *s_pkt_filter_ctx[S5_KEY_PKT_FILTER_SLOTS];
+static int8_t               s_pkt_filter_owner[S5_KEY_PKT_FILTER_SLOTS];
 static s5_key_tick_fn       s_tick_fn[S5_KEY_TICK_SLOTS];
 static void                *s_tick_ctx[S5_KEY_TICK_SLOTS];
 static int8_t               s_tick_owner[S5_KEY_TICK_SLOTS];
@@ -61,9 +64,6 @@ static S5KeyRemote       s_rk_cur;
 static uint32_t          s_rk_phase;  /* 0 idle, 1 holding, 2 gap */
 static uint32_t          s_rk_cnt;
 static uint32_t          s_rk_last_ms;
-static s5_key_pkt_filter_fn s_pkt_filter_fn[S5_KEY_PKT_FILTER_SLOTS];
-static void                *s_pkt_filter_ctx[S5_KEY_PKT_FILTER_SLOTS];
-static int8_t               s_pkt_filter_owner[S5_KEY_PKT_FILTER_SLOTS];
 static uint32_t        s_next_order    = 1u;
 static uint32_t        s_fb_ms         = 0u;
 
@@ -145,7 +145,7 @@ static const S5KeyDesc k_descs[] = {
     { S5_KEY_ID_FN1,             S5_KEY_BANK_B0,    S5_UI_KEY_FN1,          0u, 0x00080000u, S5_VA_KEY_FN1,          "KEY_FUNCTION_1",      "虚拟Fn1" },
     { S5_KEY_ID_FN2,             S5_KEY_BANK_B0,    S5_UI_KEY_FN2,          0u, 0x00100000u, S5_VA_KEY_FN2,          "KEY_FUNCTION_2",      "前Fn2键" },
     { S5_KEY_ID_FN3,             S5_KEY_BANK_B0,    S5_UI_KEY_AF_MODE,      0u, 0x00200000u, S5_VA_KEY_FN3,          "KEY_FUNCTION_3",      "对焦点/Fn3" },
-    { S5_KEY_ID_AF_MF,           S5_KEY_BANK_B0,    S5_UI_KEY_AF_MODE,      0u, 0x00020000u, S5_VA_KEY_AF_MF,        "KEY_AF_MF",           "AF/MF(旧位)" },
+    { S5_KEY_ID_AF_MF,           S5_KEY_BANK_B0,    0u,                     0u, 0x00020000u, S5_VA_KEY_AF_MF,        "KEY_AF_MF",           "AF/MF(旧位)" },
     { S5_KEY_ID_ISO,             S5_KEY_BANK_B0,    S5_UI_KEY_ISO,          0u, 0x00800000u, S5_VA_KEY_ISO,          "KEY_ISO",             "ISO键" },
     { S5_KEY_ID_WB,              S5_KEY_BANK_B0,    S5_UI_KEY_WB,           0u, 0x01000000u, S5_VA_KEY_WB,           "KEY_WB",              "WB键" },
     { S5_KEY_ID_EXPOSE,          S5_KEY_BANK_B0,    S5_UI_KEY_EXPOSE,       0u, 0x02000000u, S5_VA_KEY_EXPOSE,       "KEY_EXPOSE",          "曝光补偿" },
@@ -271,6 +271,8 @@ void s5_key_init(void) {
     key_zero_bytes(s_actions, sizeof(s_actions));
     key_zero_bytes(&s_last_cap, sizeof(s_last_cap));
     s_loading_owner        = -1;
+    key_zero_bytes(s_pkt_filter_fn, sizeof(s_pkt_filter_fn));
+    key_zero_bytes(s_pkt_filter_ctx, sizeof(s_pkt_filter_ctx));
     key_zero_bytes(s_tick_fn, sizeof(s_tick_fn));
     key_zero_bytes(s_tick_ctx, sizeof(s_tick_ctx));
     s_tick_last_ms = 0u;
@@ -278,8 +280,6 @@ void s5_key_init(void) {
     s_rk_head = s_rk_tail = 0u;
     s_rk_phase = s_rk_cnt = 0u;
     s_rk_last_ms = 0u;
-    key_zero_bytes(s_pkt_filter_fn, sizeof(s_pkt_filter_fn));
-    key_zero_bytes(s_pkt_filter_ctx, sizeof(s_pkt_filter_ctx));
     s_next_order           = 1u;
     s_fb_ms                = 0u;
     s_prev_switch_init     = 0u;
@@ -1076,6 +1076,32 @@ int s5_key_get_last_capture(S5KeyCaptureInfo *out_cap) {
     return S5_OK;
 }
 
+/* ---- Raw packet pre-filters (run before UI, key hooks and stock firmware) ---- */
+
+int s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx) {
+    if (!fn)
+        return S5_ERR_INVAL;
+    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i) {
+        if (s_pkt_filter_fn[i] == 0) {
+            s_pkt_filter_ctx[i]   = ctx;
+            s_pkt_filter_owner[i] = (int8_t)s_loading_owner;
+            __asm__ volatile("dmb ish" ::: "memory");
+            s_pkt_filter_fn[i] = fn;   /* publish last */
+            return (int)i;
+        }
+    }
+    return S5_ERR_INVAL;
+}
+
+int s5_key_pkt_filter_remove(int slot) {
+    if (slot < 0 || (uint32_t)slot >= S5_KEY_PKT_FILTER_SLOTS)
+        return S5_ERR_INVAL;
+    s_pkt_filter_fn[slot] = 0;
+    __asm__ volatile("dmb ish" ::: "memory");
+    s_pkt_filter_ctx[slot] = 0;
+    return S5_OK;
+}
+
 /* ---- Remote physical key presses (producers: DevLink task + plugin ticks, serialized by a
  *      spinlock; single consumer: uiTSK heartbeat) ---- */
 
@@ -1105,8 +1131,8 @@ uint32_t s5_key_remote_pending(void) {
     return (s_rk_head - s_rk_tail) + (s_rk_phase != 0u ? 1u : 0u);
 }
 
-/* Stock key-message handler (uiTSK case 0x064759BA: handler(0, pkt)); the 0x06642F5C gate runs
- * inside it. Idle cameras never call it, so remote presses are delivered by
+/* Stock key-message handler (uiTSK case 0x064759BA: handler(0, pkt)); the 0x06642F5C gate and
+ * the raw pre-filters run inside it. Idle cameras never call it, so remote presses are delivered by
  * calling it from the uiTSK heartbeat with the last latched packet + synthesized bits. */
 #define VA_KEY_MSG_HANDLER   0x06642D22u
 #define VA_KEY_LATCHED_PKT   0x08CA967Cu
@@ -1172,30 +1198,6 @@ void s5_key_remote_tick(uint32_t now_ms) {
         --s_rk_cnt;
     if (s_rk_cnt == 0u)
         s_rk_phase = 0u;
-/* ---- Raw packet pre-filters (run before UI, key hooks and stock firmware) ---- */
-
-int s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx) {
-    if (!fn)
-        return S5_ERR_INVAL;
-    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i) {
-        if (s_pkt_filter_fn[i] == 0) {
-            s_pkt_filter_ctx[i]   = ctx;
-            s_pkt_filter_owner[i] = (int8_t)s_loading_owner;
-            __asm__ volatile("dmb ish" ::: "memory");
-            s_pkt_filter_fn[i] = fn;   /* publish last */
-            return (int)i;
-        }
-    }
-    return S5_ERR_INVAL;
-}
-
-int s5_key_pkt_filter_remove(int slot) {
-    if (slot < 0 || (uint32_t)slot >= S5_KEY_PKT_FILTER_SLOTS)
-        return S5_ERR_INVAL;
-    s_pkt_filter_fn[slot] = 0;
-    __asm__ volatile("dmb ish" ::: "memory");
-    s_pkt_filter_ctx[slot] = 0;
-    return S5_OK;
 }
 
 /* ---- Plugin heartbeat ticks ---- */

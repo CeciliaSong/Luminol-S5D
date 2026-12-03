@@ -361,6 +361,14 @@ int              s5_key_learn_is_active(void);
 int              s5_key_learn_try_capture(uint32_t *pkt);
 int              s5_key_get_last_capture(S5KeyCaptureInfo *out_cap);
 
+/* Raw physical key packet pre-filter: runs once per poll before UI / key hooks / stock firmware.
+ * Filters may rewrite the packet in place (drive dial nibble, synthesized key bits). */
+#define S5_KEY_PKT_FILTER_SLOTS 4u
+typedef void (*s5_key_pkt_filter_fn)(void *ctx, uint32_t *pkt);
+int              s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx);
+int              s5_key_pkt_filter_remove(int slot);
+void             s5_key_run_pkt_filters(uint32_t *pkt);
+
 /* Remote physical key presses (DevLink PHYS_KEY): queued, then delivered from the uiTSK heartbeat
  * by calling the stock key-message handler (0x06642D22) with the last latched packet + synthesized
  * bits, one step per 20 ms: trig+held edge -> held for hold_polls -> rel edge -> 3-step gap.
@@ -371,13 +379,6 @@ int              s5_key_get_last_capture(S5KeyCaptureInfo *out_cap);
 int              s5_key_remote_press(uint32_t bank, uint32_t mask, uint32_t hold_polls);
 uint32_t         s5_key_remote_pending(void);
 void             s5_key_remote_tick(uint32_t now_ms);   /* uiTSK heartbeat only */
-/* Raw physical key packet pre-filter: runs once per poll before UI / key hooks / stock firmware.
- * Filters may rewrite the packet in place (drive dial nibble, synthesized key bits). */
-#define S5_KEY_PKT_FILTER_SLOTS 4u
-typedef void (*s5_key_pkt_filter_fn)(void *ctx, uint32_t *pkt);
-int              s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx);
-int              s5_key_pkt_filter_remove(int slot);
-void             s5_key_run_pkt_filters(uint32_t *pkt);
 
 /* Plugin heartbeat ticks: fn(ctx, now_ms) runs on uiTSK from the Core heartbeat, at most once per
  * S5_KEY_TICK_MS (also when no key is pressed). Released automatically when the owner unloads. */
