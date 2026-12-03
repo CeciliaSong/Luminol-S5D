@@ -32,7 +32,8 @@
  *            * 0x0646287E (inline 4B): Dynamic QID validator faithfully preserving ALL 6 stock
  *                                      pre-whitelist hardware/mode guards (0x06462892..0x06462960)
  *                                      plus HDMI RAW (0x06462962), NTSC/PAL isolation, and crop check
- *            * 0x06693104 (BL     4B): Non-destructive MOV menu append (NTSC/PAL) + dcache_clean_inv
+ *            * 0x06693104 (BL     4B): Non-destructive MOV menu merge (NTSC/PAL) in stock order
+ *                                      (resolution > fps > bitrate, descending) + dcache_clean_inv
  *            * 0x065AF25C (inline 4B): Prefilled write-once immutable HEVC profile table (12 x 128B)
  *            * 0x065A6742 (inline 4B): Prefilled write-once immutable HEVC rc12 table (12 x 64B)
  *            * 0x0656DDAA (inline 4B): Recording bitrate reporting (0x02AB/0x02AC when > 200M)
@@ -799,6 +800,92 @@ static void vp_menu_append_group(uint16_t *buf, uint32_t *io_count,
         vp_menu_append_qid_pair(buf, io_count, qids[i], vis_evaluated, crop_en);
 }
 
+/* ---- Stock-style ordering: resolution, then frame rate, then bitrate, all descending ----
+ * The stock NTSC/PAL MOV lists are ordered C4K -> 4K -> FHD, each by fps (59.94 > 50 > 29.97 > 25 >
+ * 23.98) then bitrate. Unlocked modes are merged into that order instead of being appended at the
+ * bottom: 6K OG > 5.9K > 5.4K OG > C4K > 4K > 4K-A (anamorphic) > FHD. Stable, so stock entries keep
+ * their exact relative order and every (qid, qid|0x8000) crop pair stays adjacent. */
+static uint16_t s_menu_keys[VP_MENU_BUF_MAX_ENTRIES];
+
+static int vp_is_unlocked_qid(uint16_t q) {
+    q = (uint16_t)(q & 0x7FFFu);
+    return (vp_list_has_u16(VP_QIDS_OG_NTSC,    VP_ARR_LEN(VP_QIDS_OG_NTSC),    q) ||
+            vp_list_has_u16(VP_QIDS_OG_PAL,     VP_ARR_LEN(VP_QIDS_OG_PAL),     q) ||
+            vp_list_has_u16(VP_QIDS_59K_NTSC,   VP_ARR_LEN(VP_QIDS_59K_NTSC),   q) ||
+            vp_list_has_u16(VP_QIDS_59K_PAL,    VP_ARR_LEN(VP_QIDS_59K_PAL),    q) ||
+            vp_list_has_u16(VP_QIDS_ALLI_NTSC,  VP_ARR_LEN(VP_QIDS_ALLI_NTSC),  q) ||
+            vp_list_has_u16(VP_QIDS_EXTRA_NTSC, VP_ARR_LEN(VP_QIDS_EXTRA_NTSC), q) ||
+            vp_list_has_u16(VP_QIDS_EXTRA_PAL,  VP_ARR_LEN(VP_QIDS_EXTRA_PAL),  q)) ? 1 : 0;
+}
+
+static uint16_t vp_menu_sort_key(uint16_t qid) {
+    uint16_t q = (uint16_t)(qid & 0x7FFFu);
+    const uint32_t *d = ((vp_qid_desc_fn)(uintptr_t)VP_FN_QID_DESC)(q);
+    if (!d || d[0] != q)
+        return 0xFFFFu;
+    uint32_t res, fps, br = d[5];
+    switch (d[2]) {               /* row[+0x08] resolution class */
+    case 0x0Au: res = (q == 0x00EDu) ? 0u : 1u; break; /* 6K OG 5952 / 5.9K 5888 */
+    case 0x0Bu: res = 2u; break;  /* 5.4K OG */
+    case 6u:    res = 3u; break;  /* C4K */
+    case 5u:    res = 4u; break;  /* 4K UHD */
+    case 8u:    res = 5u; break;  /* 4K-A anamorphic */
+    case 4u:    res = 6u; break;  /* FHD */
+    default:    res = 7u; break;
+    }
+    switch (d[3]) {               /* row[+0x0C] frame-rate code */
+    case 7u: fps = 0u; break;     /* 59.94p */
+    case 6u: fps = 1u; break;     /* 50.00p */
+    case 3u: fps = 2u; break;     /* 29.97p */
+    case 2u: fps = 3u; break;     /* 25.00p */
+    case 1u: fps = 4u; break;     /* 24.00p */
+    case 0u: fps = 5u; break;     /* 23.98p */
+    default: fps = 6u; break;
+    }
+    if (br > 0x1FFu) br = 0x1FFu;
+    return (uint16_t)((res << 12) | (fps << 9) | (0x1FFu - br));
+}
+
+/* Drop every unlocked entry in place; what remains is the pure stock list in stock order. */
+static void vp_menu_strip_unlocked(uint16_t *buf, uint32_t *io_count) {
+    uint32_t w = 0u;
+    for (uint32_t r = 0u; r < *io_count; ++r) {
+        if (vp_is_unlocked_qid(buf[r * 4u]))
+            continue;
+        if (w != r) {
+            buf[w * 4u + 0u] = buf[r * 4u + 0u];
+            buf[w * 4u + 1u] = buf[r * 4u + 1u];
+            buf[w * 4u + 2u] = buf[r * 4u + 2u];
+            buf[w * 4u + 3u] = buf[r * 4u + 3u];
+        }
+        w++;
+    }
+    *io_count = w;
+}
+
+/* Stable insertion sort of the 8-byte entries by vp_menu_sort_key() (n <= 92, keys cached). */
+static void vp_menu_sort(uint16_t *buf, uint32_t cnt) {
+    if (cnt > VP_MENU_BUF_MAX_ENTRIES)
+        return;
+    for (uint32_t i = 0u; i < cnt; ++i)
+        s_menu_keys[i] = vp_menu_sort_key(buf[i * 4u]);
+    for (uint32_t i = 1u; i < cnt; ++i) {
+        uint16_t k = s_menu_keys[i];
+        uint16_t e0 = buf[i * 4u], e1 = buf[i * 4u + 1u], e2 = buf[i * 4u + 2u], e3 = buf[i * 4u + 3u];
+        uint32_t j = i;
+        while (j > 0u && s_menu_keys[j - 1u] > k) {
+            s_menu_keys[j] = s_menu_keys[j - 1u];
+            buf[j * 4u + 0u] = buf[(j - 1u) * 4u + 0u];
+            buf[j * 4u + 1u] = buf[(j - 1u) * 4u + 1u];
+            buf[j * 4u + 2u] = buf[(j - 1u) * 4u + 2u];
+            buf[j * 4u + 3u] = buf[(j - 1u) * 4u + 3u];
+            j--;
+        }
+        s_menu_keys[j] = k;
+        buf[j * 4u] = e0; buf[j * 4u + 1u] = e1; buf[j * 4u + 2u] = e2; buf[j * 4u + 3u] = e3;
+    }
+}
+
 static void vp_menu_append_all(uint16_t *buf, uint32_t *io_count, int is_pal,
                                int vis_evaluated, int crop_en) {
     if (!is_pal) {
@@ -821,41 +908,40 @@ static void vp_menu_append_all(uint16_t *buf, uint32_t *io_count, int is_pal,
         vp_menu_append_group(buf, io_count, VP_QIDS_EXTRA_PAL, VP_ARR_LEN(VP_QIDS_EXTRA_PAL),
                              vis_evaluated, crop_en);
     }
+    vp_menu_sort(buf, *io_count);
 }
 
 /* Verifies whether live 0x08A6836C currently holds exact stock NTSC MOV (34) or PAL MOV (22) prefix.
  * Returns VP_LIVE_SKIP if MP4, AVCHD, uninitialized, or unrecognized — zero risk of MP4 corruption! */
+static int vp_live_matches_tpl(const volatile uint16_t *live, const volatile uint16_t *tpl, uint32_t n) {
+    uint32_t k = 0u;
+    for (uint32_t i = 0u; i < VP_MENU_BUF_MAX_ENTRIES; ++i) {
+        uint16_t q = live[i * 4u];
+        if (q == 0xFFFFu)
+            return (k == n) ? 1 : 0;
+        if (vp_is_unlocked_qid(q))
+            continue;              /* our own entry (merged anywhere into the list) */
+        if (k >= n || q != tpl[k * 4u])
+            return 0;
+        k++;
+    }
+    return 0;
+}
+
+/* Live 0x08A6836C must hold exactly the stock NTSC MOV (34) or PAL MOV (22) entries in stock order,
+ * optionally interleaved with our unlocked entries. Returns VP_LIVE_SKIP for MP4, AVCHD,
+ * uninitialized, or unrecognized tables — zero risk of MP4 corruption! */
 static uint8_t vp_detect_live_menu_kind(void) {
     const volatile uint16_t *live = (const volatile uint16_t *)(uintptr_t)VP_ADDR_LIVE_UI_MENU;
     const volatile uint16_t *ntsc = (const volatile uint16_t *)(uintptr_t)VP_ADDR_DRAM_NTSC_MOV_TPL;
     const volatile uint16_t *pal  = (const volatile uint16_t *)(uintptr_t)VP_ADDR_DRAM_PAL_MOV_TPL;
 
-    if (live[0] == 0x0092u && live[28u * 4u] == 0x00CEu && live[33u * 4u] == 0x80D2u &&
-        ntsc[0] == 0x0092u && ntsc[28u * 4u] == 0x00CEu && ntsc[33u * 4u] == 0x80D2u) {
-        int match = 1;
-        for (uint32_t i = 0u; i < VP_NTSC_STOCK_CNT; ++i) {
-            if (live[i * 4u] != ntsc[i * 4u]) {
-                match = 0;
-                break;
-            }
-        }
-        if (match)
-            return VP_LIVE_NTSC;
-    }
-
-    if (live[0] == 0x0093u && live[21u * 4u] == 0x80CFu &&
-        pal[0] == 0x0093u && pal[21u * 4u] == 0x80CFu) {
-        int match = 1;
-        for (uint32_t i = 0u; i < VP_PAL_STOCK_CNT; ++i) {
-            if (live[i * 4u] != pal[i * 4u]) {
-                match = 0;
-                break;
-            }
-        }
-        if (match)
-            return VP_LIVE_PAL;
-    }
-
+    if (ntsc[0] == 0x0092u && ntsc[28u * 4u] == 0x00CEu && ntsc[33u * 4u] == 0x80D2u &&
+        ntsc[34u * 4u] == 0xFFFFu && vp_live_matches_tpl(live, ntsc, VP_NTSC_STOCK_CNT))
+        return VP_LIVE_NTSC;
+    if (pal[0] == 0x0093u && pal[21u * 4u] == 0x80CFu &&
+        pal[22u * 4u] == 0xFFFFu && vp_live_matches_tpl(live, pal, VP_PAL_STOCK_CNT))
+        return VP_LIVE_PAL;
     return VP_LIVE_SKIP;
 }
 
@@ -893,7 +979,12 @@ static void vp_sync_live_menu(int force_stock) {
     while (old_cnt < VP_MENU_BUF_MAX_ENTRIES && live[old_cnt * 4u] != 0xFFFFu)
         old_cnt++;
 
-    uint32_t cnt = stock_cnt;
+    uint32_t cnt = old_cnt;
+    vp_menu_strip_unlocked(live, &cnt);   /* -> exact stock list in stock order */
+    if (cnt != stock_cnt) {
+        vp_spin_unlock(&s_vp_lock);
+        return;
+    }
     int active = (!force_stock && vp_is_active()) ? 1 : 0;
     if (active) {
         /* Guard against writing NTSC entries into a PAL table or vice versa */

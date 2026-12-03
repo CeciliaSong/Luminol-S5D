@@ -204,6 +204,40 @@ OG_SPANS = ((0x06A08A64, 2 * 0x74), (0x06A10BD4, 0x06A10D54 + 0x170 - 0x06A10BD4
             (0x0656E0F0, 12), (0x066DF88A, 12), (0x077C20BE, 12), (OG_LABEL, 44))
 
 
+RES_NAME = {0x0A: "6K/5.9K", 0x0B: "5.4K", 6: "C4K", 5: "4K", 8: "4K-A", 4: "FHD"}
+FPS_NAME = {7: "59.94", 6: "50", 3: "29.97", 2: "25", 1: "24", 0: "23.98"}
+
+
+def menu_order_check(g, stock_tpl: list[int], label: str) -> list[str]:
+    """Unlocked modes merged in stock order: resolution > fps > bitrate (desc), stock order kept,
+    crop pairs adjacent."""
+    q = [e for e, _ in read_menu_entries(g)]
+    res_rank = {0x0B: 2, 6: 3, 5: 4, 8: 5, 4: 6}
+    fps_rank = {7: 0, 6: 1, 3: 2, 2: 3, 1: 4, 0: 5}
+
+    def row(x: int) -> tuple[int, ...]:
+        return struct.unpack("<10I", g.rmem(find_qid_row_va(g, x & 0x7FFF), 40))
+
+    def key(x: int) -> tuple[int, int, int]:
+        r = row(x)
+        rr = (0 if (x & 0x7FFF) == 0x00ED else 1) if r[2] == 0x0A else res_rank.get(r[2], 7)
+        return (rr, fps_rank.get(r[3], 6), -r[5])
+
+    keys = [key(x) for x in q]
+    assert keys == sorted(keys), f"{label}: menu not in resolution/fps/bitrate order: {[hex(x) for x in q]}"
+    stock_seen = [x for x in q if x in stock_tpl]
+    assert stock_seen == stock_tpl, f"{label}: stock relative order changed"
+    for i, x in enumerate(q):
+        if x & 0x8000:
+            assert i > 0 and q[i - 1] == (x & 0x7FFF), f"{label}: crop pair 0x{x:04X} split"
+    out = []
+    for x in q:
+        if x & 0x8000:
+            continue
+        r = row(x)
+        out.append(f"{RES_NAME.get(r[2], hex(r[2]))} {FPS_NAME.get(r[3], r[3])}p {r[5]}M" + ("" if x in stock_tpl else "*"))
+    return out
+
 def og_movw(rd: int, imm: int) -> tuple[int, int]:
     return (0xF240 | (((imm >> 11) & 1) << 10) | ((imm >> 12) & 0xF),
             (((imm >> 8) & 7) << 12) | (rd << 8) | (imm & 0xFF))
@@ -493,6 +527,10 @@ def main() -> None:
             log_a = vsd_a.get("A:\\VPAT.LOG", b"").decode("ascii", errors="replace")
             assert "VPAT anc=11/11 hk=6/6 fmt=13/13" in log_a, f"Bad VPAT.LOG: {log_a!r}"
             assert "live=NTSC(64) br=200M vbv2=182400 fmtA9=03FC og=1 ai=1" in log_a, f"Bad VPAT.LOG body: {log_a!r}"
+            ntsc_tpl = [x for x, _ in pre_entries]
+            order = menu_order_check(g, ntsc_tpl, "NTSC boot")
+            assert order[0].startswith("6K/5.9K 23.98p") and read_menu_entries(g)[0][0] == 0x00ED, order[:3]
+            print("       NTSC MOV order (* = unlocked): " + " | ".join(order))
             print("[PASS] QEMU Test 1 (Default 200M Stock Passthrough + Instant Sync 34->64 + 13/13 Fmt + 6/6 Hooks + VPAT.LOG): PASS!")
 
             # Test 2: Full Native Stock Execution for ALL 17 NTSC Unlocked Modes under Default 200M + Unlimited Time
@@ -745,6 +783,7 @@ def main() -> None:
             assert len(q_no_og) == 62 and 0x00F0 not in q_no_og and 0x00ED not in q_no_og
             key(K_CENTER); key(0x00)
             assert len(read_menu_entries(g)) == 64
+            menu_order_check(g, ntsc_tpl, "OpenGate OFF->ON")
 
             # Row 3: ALL-I toggle ON -> OFF -> ON
             key(K_DOWN); key(0x00)
@@ -807,6 +846,8 @@ def main() -> None:
             vq.run_thumb(g, FN_MENU_BUILD, 0x0A002FF0, {VA_MENU_BUILD_AFTER_COPY}, h, lr=RET_TRAP)
             pal_qids = [q for q, _ in read_menu_entries(g)]
             assert len(pal_qids) == 28, f"Expected 28 PAL entries (22+6), got {len(pal_qids)}"
+            pal_tpl = [struct.unpack_from("<H", g.rmem(0x08A68C84 + i * 8, 2))[0] for i in range(22)]
+            print("       PAL MOV order (* = unlocked): " + " | ".join(menu_order_check(g, pal_tpl, "PAL rebuild")))
             for q, exp_bps, _hc, label in PAL_UNLOCKED_MODES:
                 assert q in pal_qids, f"PAL {label} missing"
                 _, ok = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
