@@ -56,6 +56,9 @@ static S5KeyRemote       s_rk_cur;
 static uint32_t          s_rk_phase;  /* 0 idle, 1 holding, 2 gap */
 static uint32_t          s_rk_cnt;
 static uint32_t          s_rk_last_ms;
+static s5_key_pkt_filter_fn s_pkt_filter_fn[S5_KEY_PKT_FILTER_SLOTS];
+static void                *s_pkt_filter_ctx[S5_KEY_PKT_FILTER_SLOTS];
+static int8_t               s_pkt_filter_owner[S5_KEY_PKT_FILTER_SLOTS];
 static uint32_t        s_next_order    = 1u;
 static uint32_t        s_fb_ms         = 0u;
 
@@ -266,6 +269,8 @@ void s5_key_init(void) {
     s_rk_head = s_rk_tail = 0u;
     s_rk_phase = s_rk_cnt = 0u;
     s_rk_last_ms = 0u;
+    key_zero_bytes(s_pkt_filter_fn, sizeof(s_pkt_filter_fn));
+    key_zero_bytes(s_pkt_filter_ctx, sizeof(s_pkt_filter_ctx));
     s_next_order           = 1u;
     s_fb_ms                = 0u;
     s_prev_switch_init     = 0u;
@@ -292,6 +297,9 @@ void s5_key_set_loading_owner(int32_t owner_slot) {
 }
 
 void s5_key_release_owner(int32_t owner_slot) {
+    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i)
+        if (s_pkt_filter_fn[i] && (int32_t)s_pkt_filter_owner[i] == owner_slot)
+            (void)s5_key_pkt_filter_remove((int)i);
     for (uint32_t i = 0u; i < S5_KEY_MAX_ACTIONS; ++i) {
         if (s_actions[i].used && (int32_t)s_actions[i].owner_slot == owner_slot) {
             if (s_actions[i].hook_h >= 0)
@@ -1145,4 +1153,38 @@ void s5_key_remote_tick(uint32_t now_ms) {
         --s_rk_cnt;
     if (s_rk_cnt == 0u)
         s_rk_phase = 0u;
+/* ---- Raw packet pre-filters (run before UI, key hooks and stock firmware) ---- */
+
+int s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx) {
+    if (!fn)
+        return S5_ERR_INVAL;
+    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i) {
+        if (s_pkt_filter_fn[i] == 0) {
+            s_pkt_filter_ctx[i]   = ctx;
+            s_pkt_filter_owner[i] = (int8_t)s_loading_owner;
+            __asm__ volatile("dmb ish" ::: "memory");
+            s_pkt_filter_fn[i] = fn;   /* publish last */
+            return (int)i;
+        }
+    }
+    return S5_ERR_INVAL;
+}
+
+int s5_key_pkt_filter_remove(int slot) {
+    if (slot < 0 || (uint32_t)slot >= S5_KEY_PKT_FILTER_SLOTS)
+        return S5_ERR_INVAL;
+    s_pkt_filter_fn[slot] = 0;
+    __asm__ volatile("dmb ish" ::: "memory");
+    s_pkt_filter_ctx[slot] = 0;
+    return S5_OK;
+}
+
+void s5_key_run_pkt_filters(uint32_t *pkt) {
+    if (!pkt)
+        return;
+    for (uint32_t i = 0u; i < S5_KEY_PKT_FILTER_SLOTS; ++i) {
+        s5_key_pkt_filter_fn fn = s_pkt_filter_fn[i];
+        if (fn)
+            fn(s_pkt_filter_ctx[i], pkt);
+    }
 }

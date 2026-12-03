@@ -222,6 +222,12 @@ typedef struct {
     int           (*bt_adv_raw)(uint8_t connectable, uint16_t interval_ms,
                                 const uint8_t *adv_data, uint8_t adv_len,
                                 const uint8_t *scan_rsp, uint8_t scan_rsp_len);
+    /* Raw physical key packet pre-filter (v2 extension; check struct_size). Runs once per
+     * ~20 ms poll at 0x06642F5C BEFORE Luminol UI, key hooks and stock firmware read the
+     * packet, so a filter may rewrite it in place (e.g. drive-dial nibble pkt+0x30[7:4],
+     * synthesized held/trig/rel bits). Returns a slot id >= 0, or < 0 when all slots are used. */
+    int              (*key_pkt_filter_add)(s5_key_pkt_filter_fn fn, void *ctx);
+    int              (*key_pkt_filter_remove)(int slot);
 } S5CoreApi;
 
 typedef int  (*s5_plugin_init_fn)(const S5CoreApi *api); /* return 0=ok */

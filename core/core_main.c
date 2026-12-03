@@ -151,6 +151,8 @@ static const S5CoreApi g_core_api = {
     .net_wifi_ctrl            = s5_net_wifi_ctrl,
     .net_send_phys            = s5_net_send_phys,
     .bt_adv_raw               = s5_bt_adv_raw,
+    .key_pkt_filter_add       = s5_key_pkt_filter_add,
+    .key_pkt_filter_remove    = s5_key_pkt_filter_remove,
 };
 
 static volatile S5BootstrapEnv *s_boot_env       = 0;

@@ -371,6 +371,13 @@ int              s5_key_get_last_capture(S5KeyCaptureInfo *out_cap);
 int              s5_key_remote_press(uint32_t bank, uint32_t mask, uint32_t hold_polls);
 uint32_t         s5_key_remote_pending(void);
 void             s5_key_remote_tick(uint32_t now_ms);   /* uiTSK heartbeat only */
+/* Raw physical key packet pre-filter: runs once per poll before UI / key hooks / stock firmware.
+ * Filters may rewrite the packet in place (drive dial nibble, synthesized key bits). */
+#define S5_KEY_PKT_FILTER_SLOTS 4u
+typedef void (*s5_key_pkt_filter_fn)(void *ctx, uint32_t *pkt);
+int              s5_key_pkt_filter_add(s5_key_pkt_filter_fn fn, void *ctx);
+int              s5_key_pkt_filter_remove(int slot);
+void             s5_key_run_pkt_filters(uint32_t *pkt);
 
 #ifdef S5_HOST_TEST
 void s5_key_test_set_screen(uint16_t screen_id, uint32_t rec, uint32_t busy,

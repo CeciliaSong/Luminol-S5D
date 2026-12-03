@@ -2820,6 +2820,7 @@ __attribute__((weak)) void s5_photo_poll_heal(void) {}
  * Drives L3 Live Ticker + postboot1/postboot3/postboot5 self-heal + hardware-proven direct button interception! */
 static int __attribute__((used, noinline)) ui_hook_phys_gate_with_pkt(uint32_t *pkt) {
     s_poll_seq++;
+    s5_key_run_pkt_filters(pkt); /* plugin rewrites land before UI, key hooks and stock firmware */
     if ((s_poll_seq & 7u) == 0u) {
         (void)ui_try_install_postboot1_hooks();
         s5_devlink_poll_heal();
