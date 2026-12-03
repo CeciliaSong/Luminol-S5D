@@ -15,6 +15,15 @@
 #include "s5_kv_abi.h"
 #include "s5_sdk.h"
 
+/* Inner-shareable barrier for the remote-key queue; host tests (x86) use a full fence. */
+static inline void s5_key_dmb(void) {
+#ifdef S5_HOST_TEST
+    __sync_synchronize();
+#else
+    __asm__ volatile("dmb ish" ::: "memory");
+#endif
+}
+
 #define S5_VA_GUI_SCREEN_ID    0x08A9288Cu
 #define S5_GUI_SCREEN_LIVEVIEW 0x1001u
 #define S5_VA_GUI_LV_ACTIVE    0x08A928B4u
@@ -1087,7 +1096,7 @@ int s5_key_remote_press(uint32_t bank, uint32_t mask, uint32_t hold_polls) {
     e->rsv  = 0u;
     e->hold = (uint16_t)(hold_polls > S5_KEY_REMOTE_MAX_POLLS ? S5_KEY_REMOTE_MAX_POLLS : hold_polls);
     e->mask = mask;
-    __asm__ volatile("dmb ish" ::: "memory");
+    s5_key_dmb();
     s_rk_head = h + 1u;
     __atomic_store_n(&s_rk_lock, 0u, __ATOMIC_RELEASE);
     return S5_OK;
@@ -1141,7 +1150,7 @@ void s5_key_remote_tick(uint32_t now_ms) {
     s_rk_last_ms = now_ms;
     if (s_rk_phase == 0u) {
         uint32_t t = s_rk_tail;
-        __asm__ volatile("dmb ish" ::: "memory");
+        s5_key_dmb();
         s_rk_cur = s_rk_q[t % S5_KEY_REMOTE_QUEUE];
         s_rk_tail = t + 1u;
         s_rk_cnt = s_rk_cur.hold;
@@ -1175,7 +1184,7 @@ int s5_key_tick_add(s5_key_tick_fn fn, void *ctx) {
         if (s_tick_fn[i] == 0) {
             s_tick_ctx[i]   = ctx;
             s_tick_owner[i] = (int8_t)s_loading_owner;
-            __asm__ volatile("dmb ish" ::: "memory");
+            s5_key_dmb();
             s_tick_fn[i] = fn;   /* publish last */
             return (int)i;
         }
@@ -1187,7 +1196,7 @@ int s5_key_tick_remove(int slot) {
     if (slot < 0 || (uint32_t)slot >= S5_KEY_TICK_SLOTS)
         return S5_ERR_INVAL;
     s_tick_fn[slot] = 0;
-    __asm__ volatile("dmb ish" ::: "memory");
+    s5_key_dmb();
     s_tick_ctx[slot] = 0;
     return S5_OK;
 }
