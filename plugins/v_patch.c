@@ -825,7 +825,7 @@ static uint16_t vp_menu_sort_key(uint16_t qid) {
         return 0xFFFFu;
     uint32_t res, fps, br = d[5];
     switch (d[2]) {               /* row[+0x08] resolution class */
-    case 0x0Au: res = (q == 0x00EDu) ? 0u : 1u; break; /* 6K OG 5952 / 5.9K 5888 */
+    case 0x0Au: res = (q == 0x00EDu || q == 0x00EEu) ? 0u : 1u; break; /* 6K OG 5952 / 5.9K 5888 */
     case 0x0Bu: res = 2u; break;  /* 5.4K OG */
     case 6u:    res = 3u; break;  /* C4K */
     case 5u:    res = 4u; break;  /* 4K UHD */

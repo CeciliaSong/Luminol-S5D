@@ -220,7 +220,7 @@ def menu_order_check(g, stock_tpl: list[int], label: str) -> list[str]:
 
     def key(x: int) -> tuple[int, int, int]:
         r = row(x)
-        rr = (0 if (x & 0x7FFF) == 0x00ED else 1) if r[2] == 0x0A else res_rank.get(r[2], 7)
+        rr = (0 if (x & 0x7FFF) in (0x00ED, 0x00EE) else 1) if r[2] == 0x0A else res_rank.get(r[2], 7)
         return (rr, fps_rank.get(r[3], 6), -r[5])
 
     keys = [key(x) for x in q]
