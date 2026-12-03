@@ -43,7 +43,8 @@
  *        - 0x1055 (5.4K OG 25.00p, w[0]=89M) & 0x1057 (5.9K 25.00p, w[0]=89M): up to 210M (88.6M).
  *        - 0x1058 (5.9K 24.00p, w[0]=91M) & 0x1059 (5.9K 23.98p, w[0]=91M): 100% untouched stock
  *          passthrough (w[17]=1, w[18]=192M, rc12=stock, VBV2=182,400) even under 250M/265M!
- *        - 0x00ED (6K OG 23.98p, w[0]=91M): 100% untouched stock 200M (strict OOM redline).
+ *        - 0x00ED (6K OG 23.98p, w[0]=91M): never above stock 200M (strict OOM redline); the optional
+ *          experimental "6K OG 输出尺寸/码率" items may only shrink its output size and LOWER its bitrate.
  *        - 4K/C4K/4K-A ALL-I (0x0090..B8): 100% untouched native stock 400M 4:2:2 10-bit H.264.
  *
  * ZERO FPU/VFP, ZERO libc/heap, ZERO SD I/O inside hooks or dram_sleep teardown, stack <= 256 B.
@@ -931,10 +932,274 @@ static void vp_restore_rec_max_sec(void) {
     s5_dmb_sy();
 }
 
+/* ========================= 6K Open Gate Oversampled Output Size (RAM-only, zero hooks) =========================
+ *
+ * Patch data adapted from rileydeacon/s5-unlocker v2.1 (MIT License, Copyright (c) Riley Deacon),
+ * re-verified value-for-value against MC801 V2.90 03/05/07 (docs/VPATCH_OPENGATE_PITFALLS.md §五).
+ *
+ * The sensor keeps the stock 6K Open Gate readout (QID 0x00ED, 6064x4040 12-bit, same ~31 ms rolling
+ * shutter); only the resizer output size changes. Sites (all outside S5_PROTECTED_RANGES and every other
+ * v_patch site):
+ *   - 2 encoder descriptors 0x06A08A64 (24.00p) / 0x06A08AD8 (23.98p): width/height, height/32,
+ *     macroblocks/2, and (lower-only) bitrate w[6]/w[7]/w[18];
+ *   - 2 dual-core HEVC tile layouts 0x06A10BD4 / 0x06A10D54 (left/right tile widths, full size);
+ *   - 3 MOVW width/height immediates (0x0656E0F0 stage3 r0, 0x066DF88A stage4 r1, 0x077C20BE VCL r0);
+ *   - the UTF-16 6K OG menu label 0x074DBE96 ("5952x3968(3:2),23.98p", 21 chars).
+ * Every switch first checks that ALL sites still hold the values of the currently applied state (stock on
+ * first use); one mismatch aborts with zero writes. Never written while recording. 6K/OFF/unload/power-off
+ * writes the stock values back. Bitrate is only ever LOWERED (VPATCH_OPENGATE_PITFALLS red line: never
+ * raise 6K w[6]/w[7]/w[18], never touch w[17]/rc12).
+ */
+#define VP_OG_DESC24                 0x06A08A64u
+#define VP_OG_DESC2398               0x06A08AD8u
+#define VP_OG_DESC_SPAN              (2u * 0x74u)
+#define VP_OG_TILE1                  0x06A10BD4u
+#define VP_OG_TILE2                  0x06A10D54u
+#define VP_OG_TILE_SPAN              (VP_OG_TILE2 + 0x170u - VP_OG_TILE1)
+#define VP_OG_MOVW_S3                0x0656E0F0u /* movw r0,#5952 ; movw r0,#3968 */
+#define VP_OG_MOVW_S4                0x066DF88Au /* movw r1,#5952 ; movw r1,#3968 */
+#define VP_OG_MOVW_VCL               0x077C20BEu /* movw r0,#5952 ; movw r0,#3968 */
+#define VP_OG_LABEL                  0x074DBE96u
+#define VP_OG_LABEL_CHARS            21u
+
+#define VP_OG_SIZE_COUNT             5u
+#define VP_OG_BR_COUNT               4u
+
+#define VP_OG_OK                     0u
+#define VP_OG_MISMATCH               1u
+#define VP_OG_DEFERRED               2u
+
+/* { width, height, left tile width, right tile width } */
+static const uint16_t VP_OG_RES[VP_OG_SIZE_COUNT][4] = {
+    { 5952u, 3968u, 3072u, 2880u }, /* 6K (stock) */
+    { 4608u, 3072u, 2304u, 2304u }, /* 4.6K */
+    { 4224u, 2816u, 2176u, 2048u }, /* 4.2K */
+    { 3840u, 2560u, 1920u, 1920u }, /* 3.84K */
+    { 2880u, 1920u, 1536u, 1344u }, /* 2.88K */
+};
+/* { w[6] target, w[7] peak, w[18] soft cap } — stock first, lower-only */
+static const uint32_t VP_OG_BPS[VP_OG_BR_COUNT][3] = {
+    { 200000000u, 200000000u, 192000000u },
+    { 150000000u, 150000000u, 144000000u },
+    { 100000000u, 100000000u,  96000000u },
+    {  72000000u,  72000000u,  69120000u },
+};
+static const uint8_t VP_OG_BR_MBPS[VP_OG_BR_COUNT] = { 200u, 150u, 100u, 72u };
+static const char *const VP_OG_SIZE_LABELS[VP_OG_SIZE_COUNT] = {
+    "6K (原厂)", "4.6K 4608×3072", "4.2K 4224×2816", "3.84K 3840×2560", "2.88K 2880×1920",
+};
+static const char *const VP_OG_BR_LABELS[VP_OG_BR_COUNT] = {
+    "200M (原厂)", "150M", "100M", "72M",
+};
+
+enum {
+    OGF_FW = 0, OGF_FH, OGF_H32, OGF_MBS, OGF_F00, OGF_F44, OGF_QH, OGF_W0, OGF_W1,
+    OGF_BRT, OGF_BRM, OGF_BRA,
+    OGF_MW0_R0, OGF_MW1_R0, OGF_MH0_R0, OGF_MH1_R0,
+    OGF_MW0_R1, OGF_MW1_R1, OGF_MH0_R1, OGF_MH1_R1,
+};
+
+typedef struct {
+    uint32_t va;
+    uint8_t  field;
+    uint8_t  is16;
+    uint8_t  is_code;
+    uint8_t  pad;
+} VpOgSite;
+
+#define OG_DESC(b) \
+    { (b) + 0x18u, OGF_BRT, 0u, 0u, 0u }, { (b) + 0x1Cu, OGF_BRM, 0u, 0u, 0u }, \
+    { (b) + 0x20u, OGF_FW,  0u, 0u, 0u }, { (b) + 0x24u, OGF_FH,  0u, 0u, 0u }, \
+    { (b) + 0x48u, OGF_BRA, 0u, 0u, 0u }, { (b) + 0x54u, OGF_H32, 0u, 0u, 0u }, \
+    { (b) + 0x5Cu, OGF_H32, 0u, 0u, 0u }, { (b) + 0x60u, OGF_MBS, 0u, 0u, 0u }
+#define OG_TILE(b) \
+    { (b) + 0x000u, OGF_F00, 0u, 0u, 0u }, { (b) + 0x044u, OGF_F44, 0u, 0u, 0u }, \
+    { (b) + 0x048u, OGF_QH,  0u, 0u, 0u }, { (b) + 0x0D8u, OGF_W0,  0u, 0u, 0u }, \
+    { (b) + 0x0DCu, OGF_FH,  0u, 0u, 0u }, { (b) + 0x0E0u, OGF_FW,  0u, 0u, 0u }, \
+    { (b) + 0x0E4u, OGF_FH,  0u, 0u, 0u }, { (b) + 0x0F8u, OGF_W0,  0u, 0u, 0u }, \
+    { (b) + 0x100u, OGF_W1,  0u, 0u, 0u }, { (b) + 0x104u, OGF_FH,  0u, 0u, 0u }, \
+    { (b) + 0x108u, OGF_FW,  0u, 0u, 0u }, { (b) + 0x10Cu, OGF_FH,  0u, 0u, 0u }, \
+    { (b) + 0x160u, OGF_W0,  0u, 0u, 0u }, { (b) + 0x164u, OGF_FH,  0u, 0u, 0u }, \
+    { (b) + 0x168u, OGF_W1,  0u, 0u, 0u }, { (b) + 0x16Cu, OGF_FH,  0u, 0u, 0u }
+#define OG_MOVW(b, rsuf) \
+    { (b) + 0u, OGF_MW0_##rsuf, 1u, 1u, 0u }, { (b) + 2u, OGF_MW1_##rsuf, 1u, 1u, 0u }, \
+    { (b) + 6u, OGF_MH0_##rsuf, 1u, 1u, 0u }, { (b) + 8u, OGF_MH1_##rsuf, 1u, 1u, 0u }
+
+static const VpOgSite k_og_sites[] = {
+    OG_DESC(VP_OG_DESC24), OG_DESC(VP_OG_DESC2398),
+    OG_TILE(VP_OG_TILE1),  OG_TILE(VP_OG_TILE2),
+    OG_MOVW(VP_OG_MOVW_S3, R0), OG_MOVW(VP_OG_MOVW_S4, R1), OG_MOVW(VP_OG_MOVW_VCL, R0),
+};
+_Static_assert(sizeof(k_og_sites) / sizeof(k_og_sites[0]) == 60u, "6K OG oversample: 16 desc + 32 tile + 12 MOVW sites");
+
+static int32_t          s_og_size          = 0;  /* UI: VP_OG_RES index (0 = stock 6K) */
+static int32_t          s_og_br            = 0;  /* UI: VP_OG_BPS index (0 = stock 200M) */
+static uint8_t          s_og_cur_size      = 0u; /* what firmware RAM currently holds */
+static uint8_t          s_og_cur_br        = 0u;
+static uint8_t          s_og_state         = VP_OG_OK;
+static uint32_t         s_og_bad_va        = 0u;
+
+static uint32_t vp_og_movw_half(uint32_t rd, uint32_t imm16, int second) {
+    if (!second)
+        return 0xF240u | (((imm16 >> 11) & 1u) << 10) | ((imm16 >> 12) & 0xFu);
+    return (((imm16 >> 8) & 7u) << 12) | (rd << 8) | (imm16 & 0xFFu);
+}
+
+static uint32_t vp_og_value(uint32_t field, uint32_t sz, uint32_t br) {
+    const uint32_t fw = VP_OG_RES[sz][0], fh = VP_OG_RES[sz][1];
+    const uint32_t w0 = VP_OG_RES[sz][2], w1 = VP_OG_RES[sz][3];
+    const uint32_t qh = (fh >> 5) >> 2;
+    switch (field) {
+    case OGF_FW:     return fw;
+    case OGF_FH:     return fh;
+    case OGF_H32:    return fh >> 5;
+    case OGF_MBS:    return ((fw >> 4) * (fh >> 4)) >> 1;
+    case OGF_F00:    return ((w0 >> 5) << 16) | 2u;
+    case OGF_F44:    return (qh << 16) | qh;
+    case OGF_QH:     return qh;
+    case OGF_W0:     return w0;
+    case OGF_W1:     return w1;
+    case OGF_BRT:    return VP_OG_BPS[br][0];
+    case OGF_BRM:    return VP_OG_BPS[br][1];
+    case OGF_BRA:    return VP_OG_BPS[br][2];
+    case OGF_MW0_R0: return vp_og_movw_half(0u, fw, 0);
+    case OGF_MW1_R0: return vp_og_movw_half(0u, fw, 1);
+    case OGF_MH0_R0: return vp_og_movw_half(0u, fh, 0);
+    case OGF_MH1_R0: return vp_og_movw_half(0u, fh, 1);
+    case OGF_MW0_R1: return vp_og_movw_half(1u, fw, 0);
+    case OGF_MW1_R1: return vp_og_movw_half(1u, fw, 1);
+    case OGF_MH0_R1: return vp_og_movw_half(1u, fh, 0);
+    default:         return vp_og_movw_half(1u, fh, 1); /* OGF_MH1_R1 */
+    }
+}
+
+/* Stock "5952x3968(3:2),23.98p"; lowered bitrate -> "3840x2560,150M,23.98p" (s5-unlocker format). */
+static void vp_og_label(uint32_t sz, uint32_t br, char *out /* >= 24 B */) {
+    uint32_t p = 0u;
+    out[0] = '\0';
+    s5_str_append_u32(out, &p, 24u, VP_OG_RES[sz][0]);
+    s5_str_append_ch(out, &p, 24u, 'x');
+    s5_str_append_u32(out, &p, 24u, VP_OG_RES[sz][1]);
+    if (br == 0u) {
+        s5_str_append(out, &p, 24u, "(3:2),23.98p");
+    } else {
+        s5_str_append_ch(out, &p, 24u, ',');
+        s5_str_append_u32(out, &p, 24u, VP_OG_BR_MBPS[br]);
+        s5_str_append(out, &p, 24u, "M,23.98p");
+    }
+}
+
+static uint32_t vp_og_rd(const VpOgSite *s) {
+    return s->is16 ? (uint32_t)*(const volatile uint16_t *)(uintptr_t)s->va
+                   : *(const volatile uint32_t *)(uintptr_t)s->va;
+}
+
+static int vp_og_matches(uint32_t sz, uint32_t br) {
+    char lbl[24];
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_og_sites); ++i) {
+        if (vp_og_rd(&k_og_sites[i]) != vp_og_value(k_og_sites[i].field, sz, br)) {
+            s_og_bad_va = k_og_sites[i].va;
+            return 0;
+        }
+    }
+    vp_og_label(sz, br, lbl);
+    const volatile uint16_t *u16 = (const volatile uint16_t *)(uintptr_t)VP_OG_LABEL;
+    uint32_t end = 0u;
+    for (uint32_t i = 0u; i < VP_OG_LABEL_CHARS; ++i) {
+        uint16_t want = 0u;
+        if (!end) {
+            if (lbl[i] == '\0') end = 1u;
+            else want = (uint16_t)(uint8_t)lbl[i];
+        }
+        if (u16[i] != want) {
+            s_og_bad_va = VP_OG_LABEL + i * 2u;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void vp_og_write(uint32_t sz, uint32_t br) {
+    char lbl[24];
+    /* Data first (descriptors, tiles, label), code immediates last */
+    for (uint32_t pass = 0u; pass < 2u; ++pass) {
+        for (uint32_t i = 0u; i < VP_ARR_LEN(k_og_sites); ++i) {
+            const VpOgSite *s = &k_og_sites[i];
+            if (s->is_code != pass)
+                continue;
+            uint32_t v = vp_og_value(s->field, sz, br);
+            if (s->is16)
+                *(volatile uint16_t *)(uintptr_t)s->va = (uint16_t)v;
+            else
+                *(volatile uint32_t *)(uintptr_t)s->va = v;
+        }
+        if (pass == 0u) {
+            vp_og_label(sz, br, lbl);
+            volatile uint16_t *u16 = (volatile uint16_t *)(uintptr_t)VP_OG_LABEL;
+            uint32_t end = 0u;
+            for (uint32_t i = 0u; i < VP_OG_LABEL_CHARS; ++i) {
+                uint16_t v = 0u;
+                if (!end) {
+                    if (lbl[i] == '\0') end = 1u;
+                    else v = (uint16_t)(uint8_t)lbl[i];
+                }
+                u16[i] = v;
+            }
+            s5_dmb_sy();
+            if (s_api && s_api->dcache_clean_inv) {
+                s_api->dcache_clean_inv(VP_OG_DESC24, VP_OG_DESC_SPAN);
+                s_api->dcache_clean_inv(VP_OG_TILE1, VP_OG_TILE_SPAN);
+                s_api->dcache_clean_inv(VP_OG_LABEL & ~3u, VP_OG_LABEL_CHARS * 2u + 4u);
+            }
+        }
+    }
+    s5_dmb_sy();
+    if (s_api && s_api->dcache_clean_inv) {
+        s_api->dcache_clean_inv(VP_OG_MOVW_S3, 12u);
+        s_api->dcache_clean_inv(VP_OG_MOVW_S4 & ~3u, 12u);
+        s_api->dcache_clean_inv(VP_OG_MOVW_VCL & ~3u, 12u);
+    }
+    if (s_api && s_api->icache_sync_smp) {
+        s_api->icache_sync_smp(VP_OG_MOVW_S3, 12u);
+        s_api->icache_sync_smp(VP_OG_MOVW_S4 & ~3u, 12u);
+        s_api->icache_sync_smp(VP_OG_MOVW_VCL & ~3u, 12u);
+    }
+}
+
+static uint32_t vp_og_clamp(int32_t v, uint32_t n) {
+    return (v > 0 && (uint32_t)v < n) ? (uint32_t)v : 0u;
+}
+
+/* force_stock != 0: write stock back (OFF / unload / power-off). Never writes while recording. */
+static void vp_og_sync(int force_stock) {
+    uint32_t want_sz = 0u, want_br = 0u;
+    if (!force_stock && vp_is_active() && s_og_en) {
+        want_sz = vp_og_clamp(s_og_size, VP_OG_SIZE_COUNT);
+        want_br = vp_og_clamp(s_og_br, VP_OG_BR_COUNT);
+    }
+    if (want_sz == s_og_cur_size && want_br == s_og_cur_br) {
+        s_og_state = VP_OG_OK;
+        return;
+    }
+    if (vp_is_recording()) {
+        s_og_state = VP_OG_DEFERRED;
+        return;
+    }
+    if (!vp_og_matches(s_og_cur_size, s_og_cur_br)) {
+        s_og_state = VP_OG_MISMATCH;
+        return;
+    }
+    vp_og_write(want_sz, want_br);
+    s_og_cur_size = (uint8_t)want_sz;
+    s_og_cur_br   = (uint8_t)want_br;
+    s_og_state    = VP_OG_OK;
+}
+
 static void vp_sync_all_ram_state(int force_stock) {
     vp_sync_fmt_table(force_stock);
     vp_sync_s74c_vbv2_all(force_stock);
     vp_sync_live_menu(force_stock);
+    vp_og_sync(force_stock);
     if (force_stock || !vp_is_active())
         vp_restore_rec_max_sec();
 }
@@ -1180,6 +1445,7 @@ static void vp_on_deinit(void) {
         vp_sync_s74c_vbv2_all(2);
         vp_sync_fmt_table(2);
         vp_sync_live_menu(2);
+        vp_og_sync(2);
         vp_restore_rec_max_sec();
     }
 
@@ -1263,9 +1529,44 @@ static void vp_set_og_en(void *ctx, int32_t v) {
     }
     *(int32_t *)ctx = v ? 1 : 0;
     vp_sync_live_menu(0);
+    vp_og_sync(0);
     if (s_api && s_api->ui_is_open && s_api->ui_is_open())
         s_api->ui_invalidate();
 }
+
+static void vp_og_toast(void) {
+    if (!s_api || !s_api->ui_toast || !(s_api->ui_is_open && s_api->ui_is_open()))
+        return;
+    if (!s_core_valid)
+        s_api->ui_toast(vp_init_err_toast(), 1500u);
+    else if (s_og_state == VP_OG_MISMATCH)
+        s_api->ui_toast("6K OG 数据与原厂不符，已中止写入", 1800u);
+    else if (!s_enabled || !s_og_en)
+        s_api->ui_toast("需先开启视频解锁与 OpenGate 解锁", 1500u);
+    else if (s_og_cur_size == 0u && s_og_cur_br == 0u)
+        s_api->ui_toast("6K OG 已恢复原厂 5952×3968 200M", 1500u);
+    else
+        s_api->ui_toast("已设置：仅 59.94Hz 的 6K OG 23.98p，重新选一次录像画质后生效", 2200u);
+}
+
+static void vp_set_og_out(void *ctx, int32_t v, uint32_t n) {
+    if (vp_is_recording()) {
+        if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+            if (s_api->ui_toast)
+                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+            s_api->ui_invalidate();
+        }
+        return;
+    }
+    *(int32_t *)ctx = (int32_t)vp_og_clamp(v, n);
+    vp_og_sync(0);
+    vp_og_toast();
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open())
+        s_api->ui_invalidate();
+}
+
+static void vp_set_og_size(void *ctx, int32_t v) { vp_set_og_out(ctx, v, VP_OG_SIZE_COUNT); }
+static void vp_set_og_br(void *ctx, int32_t v)   { vp_set_og_out(ctx, v, VP_OG_BR_COUNT); }
 
 static void vp_set_alli_en(void *ctx, int32_t v) {
     if (vp_is_recording()) {
@@ -1387,6 +1688,10 @@ static void vp_preload_persisted_cfg(void) {
         s_og_en = v ? 1 : 0;
     if (s_api->kv_get_i32(h, "_ui.4", &v) == S5_KV_OK)
         s_alli_en = v ? 1 : 0;
+    if (s_api->kv_get_i32(h, "_ui.8", &v) == S5_KV_OK)
+        s_og_size = (int32_t)vp_og_clamp(v, VP_OG_SIZE_COUNT);
+    if (s_api->kv_get_i32(h, "_ui.9", &v) == S5_KV_OK)
+        s_og_br = (int32_t)vp_og_clamp(v, VP_OG_BR_COUNT);
 }
 
 /* ========================= Plugin Entrypoint ========================= */
@@ -1400,6 +1705,12 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_br_idx           = VP_BR_200M; /* Conservative stock 200M default */
     s_og_en            = 1;
     s_alli_en          = 1;
+    s_og_size          = 0;
+    s_og_br            = 0;
+    s_og_cur_size      = 0u;
+    s_og_cur_br        = 0u;
+    s_og_state         = VP_OG_OK;
+    s_og_bad_va        = 0u;
     s_latched_br_idx   = (uint32_t)VP_BR_200M;
     s_deinited         = 0u;
     s_committed        = 0u;
@@ -1481,7 +1792,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         return -10;
     }
 
-    static const S5UiItemSpec items[7] = {
+    static const S5UiItemSpec items[9] = {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
@@ -1508,6 +1819,25 @@ int s5_plugin_init(const S5CoreApi *api) {
             .ctx = &s_alli_en, .get_val = vp_get_i32, .set_val = vp_set_alli_en,
         },
         {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "6K OG 输出尺寸",
+            .enum_labels = VP_OG_SIZE_LABELS, .enum_count = VP_OG_SIZE_COUNT,
+            .ctx = &s_og_size, .get_val = vp_get_i32, .set_val = vp_set_og_size,
+            .help = "传感器仍按 6K Open Gate 全幅读出，机内缩小输出（超采）\n"
+                    "仅系统频率 59.94Hz 下的 6K OG 23.98p；需开启 OpenGate 解锁\n"
+                    "只改内存，选 6K、关闭或卸载即恢复原厂（实验，未上机验证）",
+        },
+        {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 9u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "6K OG 码率",
+            .enum_labels = VP_OG_BR_LABELS, .enum_count = VP_OG_BR_COUNT,
+            .ctx = &s_og_br, .get_val = vp_get_i32, .set_val = vp_set_og_br,
+            .help = "只能调低 6K OG 的码率（原厂 200M）\n"
+                    "缩小输出尺寸后可配合降低码率节省存储卡空间",
+        },
+        {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "各帧率安全上限",
@@ -1526,7 +1856,7 @@ int s5_plugin_init(const S5CoreApi *api) {
             .on_action = vp_act_refresh,
         },
     };
-    for (uint32_t i = 0u; i < 7u; ++i) {
+    for (uint32_t i = 0u; i < 9u; ++i) {
         if (api->ui_register_item(l1, &items[i]) < 0) {
             vp_on_deinit();
             return -11;

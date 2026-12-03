@@ -38,6 +38,10 @@ Proves against real decrypted stock MC801 V2.90 03_program.bin + 05_postboot1.bi
      zeroes plugin code+.bss yet previously returned pointers (consumer 0x06547C56 -> [r5,#0x48] @
      0x06547C8C) stay 100% intact & non-zero, and s5_plugin_hot_load() reuses exact same addresses
      with zero byte mutation (leaving 0x07200000 S5HP & 0x07202000 S5BootGuard untouched).
+ 12. 6K Open Gate oversampled output size (data from rileydeacon/s5-unlocker v2.1, MIT): a foreign
+     value at any of the 60 sites aborts with zero writes; 4.2K / 3.84K + lower-only 100M write the
+     exact descriptor / tile / MOVW / UTF-16 label values; no writes while recording; OpenGate OFF and
+     power-off (Test 7) restore all spans byte-for-byte.
 """
 
 from __future__ import annotations
@@ -183,6 +187,64 @@ def read_menu_entries(g: vq.GDB) -> list[tuple[int, int]]:
             break
         out.append((q, vis))
     return out
+
+
+# ---- 6K Open Gate oversampled output size (data: rileydeacon/s5-unlocker v2.1, MIT) ----
+OG_DESC = (0x06A08A64, 0x06A08AD8)
+OG_TILE = (0x06A10BD4, 0x06A10D54)
+OG_MOVW = ((0x0656E0F0, 0), (0x066DF88A, 1), (0x077C20BE, 0))
+OG_LABEL = 0x074DBE96
+OG_RES = [(5952, 3968, 3072, 2880), (4608, 3072, 2304, 2304), (4224, 2816, 2176, 2048),
+          (3840, 2560, 1920, 1920), (2880, 1920, 1536, 1344)]
+OG_BPS = [(200_000_000, 200_000_000, 192_000_000), (150_000_000, 150_000_000, 144_000_000),
+          (100_000_000, 100_000_000, 96_000_000), (72_000_000, 72_000_000, 69_120_000)]
+OG_BR_M = (200, 150, 100, 72)
+# Byte spans snapshotted before boot and compared byte-for-byte after every restore
+OG_SPANS = ((0x06A08A64, 2 * 0x74), (0x06A10BD4, 0x06A10D54 + 0x170 - 0x06A10BD4),
+            (0x0656E0F0, 12), (0x066DF88A, 12), (0x077C20BE, 12), (OG_LABEL, 44))
+
+
+def og_movw(rd: int, imm: int) -> tuple[int, int]:
+    return (0xF240 | (((imm >> 11) & 1) << 10) | ((imm >> 12) & 0xF),
+            (((imm >> 8) & 7) << 12) | (rd << 8) | (imm & 0xFF))
+
+
+def og_expect(sz: int, br: int) -> dict[int, tuple[int, int]]:
+    """va -> (width_bytes, value) for every site, plus the UTF-16 label."""
+    fw, fh, w0, w1 = OG_RES[sz]
+    h32, mbs, qh = fh >> 5, ((fw >> 4) * (fh >> 4)) >> 1, (fh >> 5) >> 2
+    f00, f44 = ((w0 >> 5) << 16) | 2, (qh << 16) | qh
+    bt, bm, ba = OG_BPS[br]
+    out: dict[int, tuple[int, int]] = {}
+    for b in OG_DESC:
+        for off, v in ((0x18, bt), (0x1C, bm), (0x20, fw), (0x24, fh), (0x48, ba),
+                       (0x54, h32), (0x5C, h32), (0x60, mbs)):
+            out[b + off] = (4, v)
+    for b in OG_TILE:
+        for off, v in ((0x000, f00), (0x044, f44), (0x048, qh), (0x0D8, w0), (0x0DC, fh), (0x0E0, fw),
+                       (0x0E4, fh), (0x0F8, w0), (0x100, w1), (0x104, fh), (0x108, fw), (0x10C, fh),
+                       (0x160, w0), (0x164, fh), (0x168, w1), (0x16C, fh)):
+            out[b + off] = (4, v)
+    for va, rd in OG_MOVW:
+        (a, b2), (c, d) = og_movw(rd, fw), og_movw(rd, fh)
+        out.update({va: (2, a), va + 2: (2, b2), va + 6: (2, c), va + 8: (2, d)})
+    label = f"{fw}x{fh}(3:2),23.98p" if br == 0 else f"{fw}x{fh},{OG_BR_M[br]}M,23.98p"
+    assert len(label) <= 21
+    for i in range(21):
+        out[OG_LABEL + 2 * i] = (2, ord(label[i]) if i < len(label) else 0)
+    return out
+
+
+def og_assert(g, sz: int, br: int, what: str) -> None:
+    for va, (w, v) in og_expect(sz, br).items():
+        got = ru32(g, va) if w == 4 else ru16(g, va)
+        assert got == v, f"{what}: 0x{va:08X} = 0x{got:X}, expected 0x{v:X}"
+    for b in OG_DESC:  # uncached high-VA alias must see the same descriptor
+        assert ru32(g, (b + 0x20) | 0x80000000) == OG_RES[sz][0], f"{what}: high-VA alias stale"
+
+
+def og_snapshot(g) -> list[bytes]:
+    return [g.rmem(va, n) for va, n in OG_SPANS]
 
 
 def clear_all_hw_guard_flags(g: vq.GDB) -> None:
@@ -367,6 +429,8 @@ def main() -> None:
                 assert ru32(g, va) == 182400
             assert ru32(g, 0x06462C34) == 0x06F15E30
             assert ru32(g, 0x066931B8) == 0x08A68B6C
+            og_assert(g, 0, 0, "Stock 6K OG")
+            og_stock = og_snapshot(g)
             print("[PASS] QEMU Test 0 (Stock Base FW): 0 static video patches, stock fmt/VBV2/pointers OK!")
 
             # Trigger Stage-1 boot of S5_DK.BIN + v_patch.s5p
@@ -693,8 +757,40 @@ def main() -> None:
             assert len(read_menu_entries(g)) == 64
             assert all(ru32(g, va) == 0x03FC for va in FMT_PATCH_ADDRS_ALL)
 
-            # Row 6: Refresh Action
-            for _ in range(3):
+            # Test 12: 6K OG oversampled output size + lower-only bitrate (rows 4/5)
+            og_assert(g, 0, 0, "Default 6K")
+            key(K_DOWN); key(0x00)                      # Row 4: 6K OG 输出尺寸
+            bad_va = OG_TILE[1] + 0x100
+            good = g.rmem(bad_va, 4)
+            g.wmem(bad_va, struct.pack("<I", 0x12345678))  # foreign value -> must abort with 0 writes
+            key(K_CENTER); key(0x00)                    # 6K -> 4.6K (refused)
+            assert ru32(g, OG_DESC[1] + 0x20) == 5952 and ru16(g, OG_LABEL) == ord("5"), "Mismatch must not write"
+            assert "不符" in get_active_toast(g, h, get_toast_fn)
+            g.wmem(bad_va, good)
+            key(K_CENTER); key(0x00)                    # -> 4.2K
+            og_assert(g, 2, 0, "4.2K")
+            key(K_CENTER); key(0x00)                    # -> 3.84K
+            og_assert(g, 3, 0, "3.84K")
+            assert "59.94Hz" in get_active_toast(g, h, get_toast_fn)
+            key(K_DOWN); key(0x00)                      # Row 5: 6K OG 码率
+            key(K_CENTER); key(0x00); key(K_CENTER); key(0x00)  # 200M -> 150M -> 100M
+            og_assert(g, 3, 2, "3.84K 100M")
+            # Recording lock: no writes while 0x0B3939D8 != 0
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x01")
+            key(K_CENTER); key(0x00)
+            og_assert(g, 3, 2, "3.84K 100M while recording")
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x00")
+            # OpenGate toggle OFF restores byte-exact stock, ON re-applies
+            key(K_UP); key(0x00); key(K_UP); key(0x00); key(K_UP); key(0x00)   # Row 2
+            key(K_CENTER); key(0x00)
+            assert og_snapshot(g) == og_stock, "OpenGate OFF must restore 6K OG byte-for-byte"
+            key(K_CENTER); key(0x00)
+            og_assert(g, 3, 2, "OpenGate ON re-apply")
+            key(K_DOWN); key(0x00)                      # back to Row 3
+            print("[PASS] QEMU Test 12 (6K OG Oversample: fingerprint abort, 4.2K/3.84K + 100M, rec lock, OFF/ON byte-exact): PASS!")
+
+            # Row 8: Refresh Action
+            for _ in range(5):
                 key(K_DOWN); key(0x00)
             vsd_a.pop("A:\\VPAT.LOG", None)
             key(K_CENTER); key(0x00)
@@ -739,6 +835,7 @@ def main() -> None:
             assert len(read_menu_entries(g)) == 34, "Live menu not truncated back to 34 on dram_sleep!"
             assert g.rmem(ADDR_NEXT_MENU_TBL, 32) == next_tbl_before
             assert ru32(g, ADDR_REC_MAX_SEC) == 0x707, "0x08CC2048 not restored on dram_sleep!"
+            assert og_snapshot(g) == og_stock, "6K OG oversample not restored on dram_sleep!"
             print("[PASS] QEMU Test 7 (Power-Off 0x0644F9BE Teardown): ALL 6 hooks + 13 fmt + 6 VBV2 + live menu + timer 100% stock!")
 
         # ----------------------------------------------------------------------
@@ -821,13 +918,13 @@ def main() -> None:
             assert all(ru32(g, va) == 182400 for va in VBV2_ADDRS)
             assert len(read_menu_entries(g)) == 34
 
-            # Verify UI status item (item_id=6, index 5) reports Hook failure (NEVER "锚点异常 11/11"!)
+            # Verify UI status item (item_id=6, index 7 after the two OG rows) reports Hook failure (NEVER "锚点异常 11/11"!)
             status_buf_va = 0x0A003200
             active_out_va = 0x0A003280
             g.wmem(status_buf_va, b"\x00" * 64)
             vq.run_thumb(
                 g, fmt_item_fn & ~1, 0x0A002FF0, {RET_TRAP}, h,
-                r0=5, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
+                r0=7, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
             )
             st_text = read_cstr(g, status_buf_va, 64)
             assert "Hook挂接失败" in st_text and "锚点异常" not in st_text, (
