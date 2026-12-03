@@ -151,7 +151,7 @@ python3 tools/s5_dev.py mem 0x07100000 0x10000 --out core_dump.bin
 `press`（原厂实体键）+ `screen`（OSD 截屏）+ `mem`（只读 DRAM）+ `get`（取 SD 文件）组成一个**不用人碰相机**的闭环，
 适合 AI agent 或脚本做真机实验：操作相机 → 看界面 → 抓内存 → 对比 → 决定下一步。
 
-> **实测环境：** macOS（Apple Silicon，`brew install libusb` + `pyusb`），相机直连 Mac，
+> **实测环境：** 真机 **DC-S5D**（V2.90 固件）；macOS（Apple Silicon，`brew install libusb` + `pyusb`），相机直连 Mac，
 > 使用**苹果原装普通 USB 2.0 USB-C 对 USB-C 线**（充电线即可，不需要雷雳 / USB 3 线），相机 USB 模式 `PC (Tether)`。
 > 一次 `press` / `screen` / 64 B `mem` 往返都在百毫秒以内；`get` 实测约 3.7 MiB/s。Windows / Linux 尚未用这套流程实测。
 
