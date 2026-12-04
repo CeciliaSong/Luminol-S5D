@@ -2561,29 +2561,29 @@ static void build_rcp_slot_fname(char *out, uint32_t slot_1based) {
 }
 
 /* Reusable enum labels (compact ASCII + existing CJK to respect 1 MB S5_DK.BIN font cap!) */
-static const char *const LBL_SCAN[2]  = { "Print", "Slide/Scan" };
-static const char *const LBL_CS[4]    = { "Auto", "V-Log", "sRGB/709", "HLG" };
-static const char *const LBL_GRID[2]  = { "17^3 Fast", "33^3 High" };
-static const char *const LBL_GC[4]    = { "CAM16-UCS", "Oklch", "ACES-RGC", "Off" };
-static const char *const LBL_FMT[4]   = { "16mm Cine", "24mm Half", "35mm FF", "60mm MF" };
-static const char *const LBL_CLOUD[2] = { "Fine 1x", "Cloud 3x3" };
-static const char *const LBL_HSP[4]   = { "Off", "Probe", "SDR-HLG", "HDR-Film" };
-static const char *const LBL_LSB[2]   = { "LSB-first", "MSB-first" };
+static const char *const LBL_SCAN[2]  = { "放大印相", "反转/扫描" };
+static const char *const LBL_CS[4]    = { "自动", "V-Log", "sRGB/709", "HLG" };
+static const char *const LBL_GRID[2]  = { "17 快速", "33 精细" };
+static const char *const LBL_GC[4]    = { "CAM16-UCS", "Oklch", "ACES-RGC", "关" };
+static const char *const LBL_FMT[4]   = { "16mm 电影", "半格", "35mm 全幅", "120 中画幅" };
+static const char *const LBL_CLOUD[2] = { "细腻", "染料云" };
+static const char *const LBL_HSP[4]   = { "关", "探测", "SDR-HLG", "HDR 胶片" };
+static const char *const LBL_LSB[2]   = { "低位在前", "高位在前" };
 static const char *const LBL_DIFF_FAM[5] = {
-    "Off", "Glimmerglass", "Black Pro-Mist", "Pro-Mist", "CineBloom"
+    "关", "Glimmerglass", "Black Pro-Mist", "Pro-Mist", "CineBloom"
 };
 static const char *const LBL_DIFF_STR[5] = { "1/8", "1/4", "1/2", "1", "2" };
 
 static const char *const LBL_FILMS[20] = {
-    "Portra 400", "Portra 160", "Portra 800", "Portra800+1", "Portra800+2",
-    "Ektar 100", "Gold 200", "UltraMax400", "V3 50D", "V3 250D",
-    "Verita 200D", "V3 200T", "V3 500T", "Fuji 400H", "Fuji C200",
-    "Fuji XTRA", "Velvia 100", "Provia 100F", "Ektachr 100", "Kodachr 64",
+    "Portra 400", "Portra 160", "Portra 800", "Portra 800 +1", "Portra 800 +2",
+    "Ektar 100", "Gold 200", "UltraMax 400", "Vision3 50D", "Vision3 250D",
+    "Verita 200D", "Vision3 200T", "Vision3 500T", "Fuji 400H", "Fuji C200",
+    "Fuji Xtra 400", "Velvia 100", "Provia 100F", "Ektachrome 100", "Kodachrome 64",
 };
 
 static const char *const LBL_PRINTS[8] = {
-    "Portra Endr", "Supra Endr", "Ultra Endr", "Endr Prem",
-    "Ektacolor", "Fuji Crystl", "Kodak 2383", "Kodak 2393",
+    "Portra Endura", "Supra Endura", "Ultra Endura", "Endura Premier",
+    "Ektacolor Edge", "Fuji Crystal", "Kodak 2383", "Kodak 2393",
 };
 
 /* Non-intrusive V-Log reminder: Live View HUD badge + toast when V-Log is not enabled */
@@ -2592,14 +2592,17 @@ static void maybe_warn_not_vlog(void) {
         return;
     if (!is_camera_vlog_active()) {
         if (is_camera_hlg_active() && s_cfg.hsp_mode >= SPK_HSP_SDR_HLG)
-            s_api->ui_toast("Note: HLG active (V-Log for JPG)", 2200u);
+            s_api->ui_toast("HLG 已开启：JPG 仍需 V-Log", 2200u);
         else
-            s_api->ui_toast("Warn: Set Photo Style -> V-Log!", 2600u);
+            s_api->ui_toast("请把照片格调设为 V-Log", 2600u);
     }
 }
 
+/* Closed-state OSD line under the stock Photo Style icon, same look and place as the lut17 LUT line
+ * (the two plugins are mutually exclusive): "胶片 Portra 400", "+ (需 V-Log)" when the Photo Style
+ * is wrong, "+ (HLG 10-bit)" for the HLG photo path. Black-outlined stock OSD text, no box. */
 static void vlog_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
-    (void)ctx;
+    (void)ctx; (void)surf_h;
     if (!s_api || !s_cfg.enabled || !s_ready)
         return;
     if (s_api->ui_is_open && s_api->ui_is_open())
@@ -2607,27 +2610,31 @@ static void vlog_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     uint8_t disp_mode = *(const volatile uint8_t *)(uintptr_t)S5_VA_LV_DISP_MODE;
     if (disp_mode == 2u) /* Never draw over Playback */
         return;
-    if (is_camera_vlog_active())
-        return;
-    if (!s_api->gfx_fill_rrect || !s_api->gfx_draw_text || !s_api->gfx_measure_text)
+    if (!s_api->gfx_draw_text)
         return;
 
-    int is_hlg_hsp = (is_camera_hlg_active() && s_cfg.hsp_mode >= SPK_HSP_SDR_HLG);
-    const char *msg = is_hlg_hsp ? "SPK: HLG 10b (V-Log for JPG)"
-                                 : "! SpektraFilm: Enable V-Log";
-    uint32_t bg_col = is_hlg_hsp ? 0x202020D8u : 0xF0AD14E8u;
-    uint8_t  fg_col = is_hlg_hsp ? S5_UI_COL_WHITE : S5_UI_COL_DARK;
-
-    int32_t tw = s_api->gfx_measure_text(1u, msg);
-    if (tw < 80) tw = 220;
-    int32_t bw = tw + 28;
-    int32_t bh = 34;
-    if (bw > surf_w - 24) bw = surf_w - 24;
-    int32_t bx = (surf_w - bw) / 2;
-    int32_t by = (surf_h >= 600) ? 16 : 10;
-
-    s_api->gfx_fill_rrect(bx, by, bw, bh, 8, bg_col);
-    s_api->gfx_draw_text(bx + 14, by + 6, 1u, fg_col, msg);
+    char line[48];
+    uint32_t p = 0u;
+    line[0] = '\0';
+    str_append(line, &p, sizeof(line), "胶片 ");
+    int32_t fi = s_cfg.film_idx;
+    str_append(line, &p, sizeof(line), (fi >= 0 && fi < 20) ? LBL_FILMS[fi] : "--");
+    int warn = 0;
+    if (!is_camera_vlog_active()) {
+        if (is_camera_hlg_active() && s_cfg.hsp_mode >= SPK_HSP_SDR_HLG) {
+            str_append(line, &p, sizeof(line), " (HLG 10-bit)");
+        } else {
+            str_append(line, &p, sizeof(line), " (需 V-Log)");
+            warn = 1;
+        }
+    }
+    (void)surf_w;
+    uint8_t col = warn ? S5_UI_COL_AMBER : S5_UI_COL_WHITE;
+    if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, gfx_draw_native) + sizeof(s_api->gfx_draw_native)) &&
+        s_api->gfx_draw_native)
+        s_api->gfx_draw_native(S5_GFX_NATIVE_OSD_TEXT, 160, 58, 1, (int32_t)col, (uint32_t)(uintptr_t)line);
+    else
+        s_api->gfx_draw_text(160, 58, 1u, col, line);
 }
 
 /* Generic UI callbacks (ctx points directly to &s_cfg.<field>!) */
@@ -2687,15 +2694,15 @@ static void cb_action_rebake(void *ctx) {
         } else {
             char msg[48]; uint32_t p = 0u;
             msg[0] = '\0';
-            str_append(msg, &p, sizeof(msg), "Baked ");
+            str_append(msg, &p, sizeof(msg), "已烘焙 ");
             str_append_u32(msg, &p, sizeof(msg), s_active_grid);
-            str_append(msg, &p, sizeof(msg), "^3 in ");
+            str_append(msg, &p, sizeof(msg), " 格，用时 ");
             str_append_u32(msg, &p, sizeof(msg), s_last_bake_ms);
             str_append(msg, &p, sizeof(msg), "ms");
             s_api->ui_toast(msg, 1800u);
         }
     } else {
-        s_api->ui_toast("Missing A:\\SPK\\CORE.SPK", 2200u);
+        s_api->ui_toast("缺少 A:\\SPK\\CORE.SPK", 2200u);
     }
     s_api->ui_invalidate();
 }
@@ -2764,7 +2771,7 @@ static void fmt_diff_info(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t p = 0u; buf[0] = '\0';
     if (s_cfg.diff_family < 1 || s_cfg.diff_family > 4) {
-        str_append(buf, &p, cap, "Off (No optical filter)");
+        str_append(buf, &p, cap, "关（无柔焦滤镜）");
         return;
     }
     static const char *const TAG[4] = { "Glim", "BPM", "PM", "CB" };
@@ -2794,11 +2801,11 @@ static void fmt_vlog_check(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t p = 0u; buf[0] = '\0';
     if (is_camera_vlog_active()) {
-        str_append(buf, &p, cap, "V-Log ON (Optimal)");
+        str_append(buf, &p, cap, "V-Log（最佳）");
     } else if (is_camera_hlg_active()) {
-        str_append(buf, &p, cap, "HLG ON (Use V-Log for JPG)");
+        str_append(buf, &p, cap, "HLG（JPG 请用 V-Log）");
     } else {
-        str_append(buf, &p, cap, "! OFF (Set V-Log!)");
+        str_append(buf, &p, cap, "未开 V-Log");
     }
 }
 
@@ -2807,26 +2814,25 @@ static void fmt_version(void *ctx, char *buf, uint32_t cap) {
     uint32_t p = 0u;
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
-    str_append(buf, &p, cap, "v2.0 Beta");
+    str_append(buf, &p, cap, "v2.0 测试版");
 }
 
 static void fmt_status(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t p = 0u; buf[0] = '\0';
     if (!s_core_ok) {
-        str_append(buf, &p, cap, "BETA: NO A:\\SPK\\CORE.SPK");
+        str_append(buf, &p, cap, "缺少 A:\\SPK\\CORE.SPK");
         return;
     }
     if (!s_ready) {
-        str_append(buf, &p, cap, "BETA: ERR LOAD STOCK");
+        str_append(buf, &p, cap, "胶片数据读取失败");
         return;
     }
-    str_append(buf, &p, cap, "BETA ");
-    if (!is_camera_vlog_active()) {
-        str_append(buf, &p, cap, "!NO-VLOG ");
+        if (!is_camera_vlog_active()) {
+        str_append(buf, &p, cap, "非V-Log ");
     }
     str_append_u32(buf, &p, cap, s_active_grid);
-    str_append(buf, &p, cap, "^3 ");
+    str_append(buf, &p, cap, "格 ");
     if (s_last_pipe == 2u) {
         str_append(buf, &p, cap, "HSP ");
     } else {
@@ -2870,7 +2876,7 @@ static void fmt_hsp_info(void *ctx, char *buf, uint32_t cap) {
 static void cb_hsp_dump_probe(void *ctx) {
     (void)ctx;
     if (s_hsp_snap.magic != SPK_HSP_SNAP_MAGIC) {
-        s_api->ui_toast("Shoot 1 HLG photo first", 1800u);
+        s_api->ui_toast("请先拍一张 HLG 照片", 1800u);
         return;
     }
     char path[28];
@@ -2882,7 +2888,7 @@ static void cb_hsp_dump_probe(void *ctx) {
             ok = 1;
         s_api->file_close(fd);
     }
-    s_api->ui_toast(ok ? "Saved SPK\\HSP_PRB.BIN" : "Probe dump failed", 1800u);
+    s_api->ui_toast(ok ? "已保存 SPK\\HSP_PRB.BIN" : "探测数据保存失败", 1800u);
 }
 
 static void ui_init_item(S5UiItemSpec *it, uint16_t id, uint8_t kind, const char *label, void *ctx) {
@@ -2934,7 +2940,7 @@ static void fmt_rcp_sel(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t p = 0u; buf[0] = '\0';
     if (s_rcp_count == 0u) {
-        str_append(buf, &p, cap, "(Empty)");
+        str_append(buf, &p, cap, "（空）");
         return;
     }
     int32_t idx = cb_get_rcp_sel(0);
@@ -2953,13 +2959,13 @@ static void fmt_rcp_active(void *ctx, char *buf, uint32_t cap) {
     if (s_cfg.active_recipe[0])
         str_append_n(buf, &p, cap, s_cfg.active_recipe, SPK_RCP_NAME_MAX);
     else
-        str_append(buf, &p, cap, "(Custom)");
+        str_append(buf, &p, cap, "（自定义）");
 }
 
 static void cb_rcp_apply(void *ctx) {
     (void)ctx;
     if (s_rcp_count == 0u) {
-        s_api->ui_toast("No recipe to apply", 1400u);
+        s_api->ui_toast("没有可套用的配方", 1400u);
         return;
     }
     int32_t idx = cb_get_rcp_sel(0);
@@ -2971,7 +2977,7 @@ static void cb_rcp_apply(void *ctx) {
         maybe_warn_not_vlog();
     } else {
         char msg[48]; uint32_t p = 0u; msg[0] = '\0';
-        str_append(msg, &p, sizeof(msg), "Applied: ");
+        str_append(msg, &p, sizeof(msg), "已套用：");
         str_append_n(msg, &p, sizeof(msg), s_recipes[idx].name, SPK_RCP_NAME_MAX);
         s_api->ui_toast(msg, 1600u);
     }
@@ -3000,7 +3006,7 @@ static void cb_rcp_save_overwrite(void *ctx) {
     int rc = rcp_save_library_sd();
     rcp_sync_rename_buf();
     char msg[48]; uint32_t p = 0u; msg[0] = '\0';
-    str_append(msg, &p, sizeof(msg), (rc == 0) ? "Saved: " : "SD Err: ");
+    str_append(msg, &p, sizeof(msg), (rc == 0) ? "已保存：" : "SD 卡错误：");
     str_append_n(msg, &p, sizeof(msg), s_recipes[idx].name, SPK_RCP_NAME_MAX);
     s_api->ui_toast(msg, 1600u);
     s_api->ui_invalidate();
@@ -3024,7 +3030,7 @@ static void cb_rcp_save_new(void *ctx) {
     int rc = rcp_save_library_sd();
     rcp_sync_rename_buf();
     char msg[48]; uint32_t p = 0u; msg[0] = '\0';
-    str_append(msg, &p, sizeof(msg), (rc == 0) ? "New: " : "SD Err: ");
+    str_append(msg, &p, sizeof(msg), (rc == 0) ? "已新建：" : "SD 卡错误：");
     str_append_n(msg, &p, sizeof(msg), uname, SPK_RCP_NAME_MAX);
     s_api->ui_toast(msg, 1600u);
     s_api->ui_invalidate();
@@ -3033,7 +3039,7 @@ static void cb_rcp_save_new(void *ctx) {
 static void cb_rcp_duplicate(void *ctx) {
     (void)ctx;
     if (s_rcp_count == 0u) {
-        s_api->ui_toast("No recipe to copy", 1400u);
+        s_api->ui_toast("没有可复制的配方", 1400u);
         return;
     }
     if (s_rcp_count >= SPK_MAX_RECIPES) {
@@ -3050,7 +3056,7 @@ static void cb_rcp_duplicate(void *ctx) {
     int rc = rcp_save_library_sd();
     rcp_sync_rename_buf();
     char msg[48]; uint32_t p = 0u; msg[0] = '\0';
-    str_append(msg, &p, sizeof(msg), (rc == 0) ? "Copied: " : "SD Err: ");
+    str_append(msg, &p, sizeof(msg), (rc == 0) ? "已复制：" : "SD 卡错误：");
     str_append_n(msg, &p, sizeof(msg), s_recipes[s_rcp_sel].name, SPK_RCP_NAME_MAX);
     s_api->ui_toast(msg, 1600u);
     s_api->ui_invalidate();
@@ -3161,14 +3167,14 @@ static void cb_rename_clear(void *ctx) {
 static void cb_rename_save(void *ctx) {
     (void)ctx;
     if (s_rcp_count == 0u) {
-        s_api->ui_toast("No recipe selected", 1400u);
+        s_api->ui_toast("未选择配方", 1400u);
         return;
     }
     char clean[SPK_RCP_NAME_MAX];
     spk_rcp_copy_str(clean, sizeof(clean), s_rename_buf);
     spk_rcp_trim_trailing(clean);
     if (!clean[0]) {
-        s_api->ui_toast("Name cannot be empty", 1500u);
+        s_api->ui_toast("名称不能为空", 1500u);
         return;
     }
     int32_t idx = cb_get_rcp_sel(0);
@@ -3182,7 +3188,7 @@ static void cb_rename_save(void *ctx) {
     int rc = rcp_save_library_sd();
     rcp_sync_rename_buf();
     char msg[48]; uint32_t p = 0u; msg[0] = '\0';
-    str_append(msg, &p, sizeof(msg), (rc == 0) ? "Renamed: " : "SD Err: ");
+    str_append(msg, &p, sizeof(msg), (rc == 0) ? "已改名：" : "SD 卡错误：");
     str_append_n(msg, &p, sizeof(msg), clean, SPK_RCP_NAME_MAX);
     s_api->ui_toast(msg, 1600u);
     s_api->ui_invalidate();
@@ -3224,12 +3230,12 @@ static void cb_rcp_import_sd(void *ctx) {
         (void)rcp_save_library_sd();
         rcp_sync_rename_buf();
         char msg[48]; uint32_t p = 0u; msg[0] = '\0';
-        str_append(msg, &p, sizeof(msg), "Imported ");
+        str_append(msg, &p, sizeof(msg), "已导入 ");
         str_append_u32(msg, &p, sizeof(msg), total_added);
-        str_append(msg, &p, sizeof(msg), " recipe(s)");
+        str_append(msg, &p, sizeof(msg), " 个配方");
         s_api->ui_toast(msg, 1800u);
     } else {
-        s_api->ui_toast("No new IMPORT/Rxx.JSN", 1800u);
+        s_api->ui_toast("没有新的 IMPORT/Rxx.JSN", 1800u);
     }
     s_api->ui_invalidate();
 }
@@ -3237,7 +3243,7 @@ static void cb_rcp_import_sd(void *ctx) {
 static void cb_rcp_export_sd(void *ctx) {
     (void)ctx;
     if (s_rcp_count == 0u) {
-        s_api->ui_toast("No recipe to export", 1400u);
+        s_api->ui_toast("没有可导出的配方", 1400u);
         return;
     }
     int32_t idx = cb_get_rcp_sel(0);
@@ -3255,10 +3261,10 @@ static void cb_rcp_export_sd(void *ctx) {
     }
     char msg[48]; uint32_t p = 0u; msg[0] = '\0';
     if (rc == 0) {
-        str_append(msg, &p, sizeof(msg), "Exported ");
+        str_append(msg, &p, sizeof(msg), "已导出 ");
         str_append(msg, &p, sizeof(msg), fname);
     } else {
-        str_append(msg, &p, sizeof(msg), "Export failed");
+        str_append(msg, &p, sizeof(msg), "导出失败");
     }
     s_api->ui_toast(msg, 1800u);
 }
@@ -3268,11 +3274,11 @@ static void cb_rcp_reload_sd(void *ctx) {
     int cnt = rcp_load_library_sd(0);
     char msg[48]; uint32_t p = 0u; msg[0] = '\0';
     if (cnt > 0) {
-        str_append(msg, &p, sizeof(msg), "Loaded ");
+        str_append(msg, &p, sizeof(msg), "已读取 ");
         str_append_u32(msg, &p, sizeof(msg), (uint32_t)cnt);
-        str_append(msg, &p, sizeof(msg), " recipe(s)");
+        str_append(msg, &p, sizeof(msg), " 个配方");
     } else {
-        str_append(msg, &p, sizeof(msg), "No RECIPES.JSN on SD");
+        str_append(msg, &p, sizeof(msg), "SD 卡上没有 RECIPES.JSN");
     }
     s_api->ui_toast(msg, 1600u);
     s_api->ui_invalidate();
@@ -3294,21 +3300,21 @@ static void cb_rcp_delete_dialog_res(void *ctx, int32_t btn_idx) {
     save_cfg();
     (void)rcp_save_library_sd();
     rcp_sync_rename_buf();
-    s_api->ui_toast("Recipe deleted", 1400u);
+    s_api->ui_toast("配方已删除", 1400u);
     s_api->ui_invalidate();
 }
 
 static void cb_rcp_delete(void *ctx) {
     (void)ctx;
     if (s_rcp_count == 0u) {
-        s_api->ui_toast("No recipe to delete", 1400u);
+        s_api->ui_toast("没有可删除的配方", 1400u);
         return;
     }
     static const S5UiDialogSpec dlg = {
-        .title       = "Delete Recipe",
-        .message     = "Delete selected recipe\nfrom RECIPES.JSN?",
-        .btn_left    = "Cancel",
-        .btn_right   = "Delete",
+        .title       = "删除配方",
+        .message     = "从 RECIPES.JSN 删除\n当前选中的配方？",
+        .btn_left    = "取消",
+        .btn_right   = "删除",
         .default_btn = 0u,
         .on_result   = cb_rcp_delete_dialog_res,
     };
@@ -3322,356 +3328,203 @@ static void cb_reset_dialog_res(void *ctx, int32_t btn_idx) {
     s_cfg.sel_recipe = s_rcp_sel;
     save_cfg();
     (void)rebuild_spectral_luts();
-    s_api->ui_toast("SpektraFilm reset", 1500u);
+    s_api->ui_toast("胶片模拟已恢复默认", 1500u);
     s_api->ui_invalidate();
 }
 
 static void cb_rcp_reset_defaults(void *ctx) {
     (void)ctx;
     static const S5UiDialogSpec dlg = {
-        .title       = "Reset Defaults",
-        .message     = "Reset current SpektraFilm\nsettings to default?",
-        .btn_left    = "Cancel",
-        .btn_right   = "Reset",
+        .title       = "恢复默认",
+        .message     = "把胶片模拟的当前设置\n恢复为默认？",
+        .btn_left    = "取消",
+        .btn_right   = "恢复",
         .default_btn = 0u,
         .on_result   = cb_reset_dialog_res,
     };
     (void)s_api->ui_show_dialog(&dlg);
 }
 
+/* Native Luminol layout (same look as the LUT / 视频解锁 pages): one L1 tab, five short pages in
+ * shooting order, Chinese labels, engineering knobs pushed into sub-pages. Item ids are unchanged so
+ * the "cfg" KV blob and saved recipes keep working. */
+static S5UiHandle reg_page(const char *title) {
+    return s_api->ui_create_page(title, FOURCC_SPKR);
+}
+
+static void reg_int(S5UiHandle pg, uint16_t id, const char *label, int32_t *field,
+                    int16_t mn, int16_t mx, int16_t st, int16_t fst,
+                    void (*setter)(void *, int32_t), void (*fmt)(void *, char *, uint32_t)) {
+    S5UiItemSpec it;
+    ui_init_item(&it, id, S5_UI_INT, label, field);
+    it.int_min = mn; it.int_max = mx; it.int_step = st; it.int_fast_step = fst;
+    it.set_val = setter; it.format_val = fmt;
+    s_api->ui_register_item(pg, &it);
+}
+
+static void reg_enum(S5UiHandle pg, uint16_t id, const char *label, int32_t *field,
+                     const char *const *labels, uint8_t cnt, void (*setter)(void *, int32_t)) {
+    S5UiItemSpec it;
+    ui_init_item(&it, id, S5_UI_ENUM, label, field);
+    it.enum_labels = labels; it.enum_count = cnt; it.set_val = setter;
+    s_api->ui_register_item(pg, &it);
+}
+
+static void reg_action(S5UiHandle pg, uint16_t id, const char *label, void (*fn)(void *)) {
+    S5UiItemSpec it;
+    ui_init_item(&it, id, S5_UI_ACTION, label, 0);
+    it.get_val = 0; it.on_action = fn;
+    s_api->ui_register_item(pg, &it);
+}
+
+static void reg_info(S5UiHandle pg, uint16_t id, const char *label, int live,
+                     void (*fmt)(void *, char *, uint32_t)) {
+    S5UiItemSpec it;
+    ui_init_item(&it, id, S5_UI_INFO, label, 0);
+    if (live) { it.flags |= S5_UI_FLAG_LIVE; it.refresh_ms = 500u; }
+    it.get_val = 0; it.format_val = fmt;
+    s_api->ui_register_item(pg, &it);
+}
+
+static void reg_sub(S5UiHandle pg, uint16_t id, const char *label, S5UiHandle target) {
+    if (target == S5_UI_INVALID_HANDLE) return;
+    S5UiItemSpec it;
+    ui_init_item(&it, id, S5_UI_SUBPAGE, label, 0);
+    it.get_val = 0; it.target_page = target;
+    s_api->ui_register_item(pg, &it);
+}
+
 static void register_ui(void) {
-    S5UiHandle l1 = s_api->ui_add_l1_tab("Spektra Beta", FOURCC_SPKR);
+    S5UiHandle l1 = s_api->ui_add_l1_tab("胶片模拟", FOURCC_SPKR);
     if (l1 == S5_UI_INVALID_HANDLE) return;
 
-    /* Subpage A: Scheme-1 Inline Rename (6 items) */
-    S5UiHandle pg_ren = s_api->ui_create_page("Rename Recipe", FOURCC_SPKR);
-    if (pg_ren != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 41u, S5_UI_INFO, "Name", 0);
-        it.get_val = 0; it.format_val = fmt_rename_preview;
-        s_api->ui_register_item(pg_ren, &it);
-
-        ui_init_item(&it, 42u, S5_UI_INT, "Cursor Pos", 0);
-        it.int_min = -1; it.int_max = (int16_t)SPK_RCP_NAME_MAX;
-        it.int_step = 1; it.int_fast_step = 1;
-        it.get_val = cb_get_rename_pos; it.set_val = cb_set_rename_pos;
-        it.format_val = fmt_rename_pos;
-        s_api->ui_register_item(pg_ren, &it);
-
-        ui_init_item(&it, 43u, S5_UI_INT, "Character", 0);
-        it.int_min = -1; it.int_max = RENAME_ALPHA_LEN;
-        it.int_step = 1; it.int_fast_step = 5;
-        it.get_val = cb_get_rename_char; it.set_val = cb_set_rename_char;
-        it.format_val = fmt_rename_char;
-        s_api->ui_register_item(pg_ren, &it);
-
-        ui_init_item(&it, 44u, S5_UI_ACTION, "Delete Char", 0);
-        it.get_val = 0; it.on_action = cb_rename_del_char;
-        s_api->ui_register_item(pg_ren, &it);
-
-        ui_init_item(&it, 45u, S5_UI_ACTION, "Clear Name", 0);
-        it.get_val = 0; it.on_action = cb_rename_clear;
-        s_api->ui_register_item(pg_ren, &it);
-
-        ui_init_item(&it, 46u, S5_UI_ACTION, "Save Name", 0);
-        it.get_val = 0; it.on_action = cb_rename_save;
-        s_api->ui_register_item(pg_ren, &it);
-    }
-
-    /* Subpage B: Recipe SD Import / Export / Manage (6 items) */
-    S5UiHandle pg_sd = s_api->ui_create_page("Recipe SD", FOURCC_SPKR);
-    if (pg_sd != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 51u, S5_UI_INFO, "Active", 0);
-        it.get_val = 0; it.format_val = fmt_rcp_active;
-        s_api->ui_register_item(pg_sd, &it);
-
-        ui_init_item(&it, 52u, S5_UI_ACTION, "Import SD", 0);
-        it.get_val = 0; it.on_action = cb_rcp_import_sd;
-        s_api->ui_register_item(pg_sd, &it);
-
-        ui_init_item(&it, 53u, S5_UI_ACTION, "Export .JSN", 0);
-        it.get_val = 0; it.on_action = cb_rcp_export_sd;
-        s_api->ui_register_item(pg_sd, &it);
-
-        ui_init_item(&it, 54u, S5_UI_ACTION, "Reload SD", 0);
-        it.get_val = 0; it.on_action = cb_rcp_reload_sd;
-        s_api->ui_register_item(pg_sd, &it);
-
-        ui_init_item(&it, 55u, S5_UI_ACTION, "Delete Recipe", 0);
-        it.get_val = 0; it.on_action = cb_rcp_delete;
-        s_api->ui_register_item(pg_sd, &it);
-
-        ui_init_item(&it, 56u, S5_UI_ACTION, "Reset Default", 0);
-        it.get_val = 0; it.on_action = cb_rcp_reset_defaults;
-        s_api->ui_register_item(pg_sd, &it);
-    }
-
-    /* L2 Tab 1 (FIRST TAB): Recipes (7 items) */
-    S5UiHandle p0 = s_api->ui_add_l2_tab(l1, "Recipes");
-    if (p0 != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 31u, S5_UI_INT, "Recipe", 0);
-        it.int_min = -1; it.int_max = (int16_t)SPK_MAX_RECIPES;
-        it.int_step = 1; it.int_fast_step = 1;
-        it.get_val = cb_get_rcp_sel; it.set_val = cb_set_rcp_sel;
-        it.format_val = fmt_rcp_sel;
-        s_api->ui_register_item(p0, &it);
-
-        ui_init_item(&it, 32u, S5_UI_ACTION, "Apply Recipe", 0);
-        it.get_val = 0; it.on_action = cb_rcp_apply;
-        s_api->ui_register_item(p0, &it);
-
-        ui_init_item(&it, 33u, S5_UI_ACTION, "Save Overwrite", 0);
-        it.get_val = 0; it.on_action = cb_rcp_save_overwrite;
-        s_api->ui_register_item(p0, &it);
-
-        ui_init_item(&it, 34u, S5_UI_ACTION, "Save As New", 0);
-        it.get_val = 0; it.on_action = cb_rcp_save_new;
-        s_api->ui_register_item(p0, &it);
-
-        ui_init_item(&it, 35u, S5_UI_ACTION, "Duplicate", 0);
-        it.get_val = 0; it.on_action = cb_rcp_duplicate;
-        s_api->ui_register_item(p0, &it);
-
-        if (pg_ren != S5_UI_INVALID_HANDLE) {
-            ui_init_item(&it, 36u, S5_UI_SUBPAGE, "Rename", 0);
-            it.get_val = 0; it.target_page = pg_ren;
-            s_api->ui_register_item(p0, &it);
-        }
-
-        if (pg_sd != S5_UI_INVALID_HANDLE) {
-            ui_init_item(&it, 37u, S5_UI_SUBPAGE, "SD & Manage", 0);
-            it.get_val = 0; it.target_page = pg_sd;
-            s_api->ui_register_item(p0, &it);
+    /* ---- Sub-pages ---- */
+    S5UiHandle pg_out = reg_page("输出与诊断");
+    if (pg_out != S5_UI_INVALID_HANDLE) {
+        reg_enum(pg_out, 25u, "LUT 格点", &s_cfg.grid_mode, LBL_GRID, 2u, cb_set_spectral);
+        reg_enum(pg_out, 26u, "色域压缩", &s_cfg.gc_mode, LBL_GC, 4u, cb_set_spectral);
+        reg_enum(pg_out, 61u, "10-bit HLG 照片", &s_cfg.hsp_mode, LBL_HSP, 4u, cb_set_spatial);
+        reg_action(pg_out, 7u, "立即重新烘焙", cb_action_rebake);
+        reg_info(pg_out, 65u, "照片格调", 1, fmt_vlog_check);
+        reg_info(pg_out, 64u, "HSP 状态", 0, fmt_hsp_info);
+        reg_enum(pg_out, 62u, "HSP 位序", &s_cfg.hsp_lsb_msb, LBL_LSB, 2u, cb_set_spatial);
+        reg_action(pg_out, 63u, "保存 HSP 探测数据", cb_hsp_dump_probe);
+        {
+            S5UiItemSpec it;
+            ui_init_item(&it, 76u, S5_UI_INFO, "版本", 0);
+            it.flags |= S5_UI_FLAG_DISABLED;
+            it.get_val = 0; it.format_val = fmt_version;
+            s_api->ui_register_item(pg_out, &it);
         }
     }
 
-    /* Subpage C: Advanced Darkroom & Chemistry (7 items) */
-    S5UiHandle pg_dk2 = s_api->ui_create_page("More Darkroom", FOURCC_SPKR);
+    S5UiHandle pg_dk2 = reg_page("更多暗房");
     if (pg_dk2 != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 81u, S5_UI_INT, "Print Fast G", &s_cfg.print_gamma_fast);
-        it.int_min = 70; it.int_max = 150; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_gamma;
-        s_api->ui_register_item(pg_dk2, &it);
-
-        ui_init_item(&it, 82u, S5_UI_INT, "Print Slow G", &s_cfg.print_gamma_slow);
-        it.int_min = 70; it.int_max = 150; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_gamma;
-        s_api->ui_register_item(pg_dk2, &it);
-
-        ui_init_item(&it, 15u, S5_UI_INT, "Preflash", &s_cfg.preflash_pct);
-        it.int_min = 0; it.int_max = 100; it.int_step = 10; it.int_fast_step = 20;
-        it.set_val = cb_set_spectral; it.format_val = fmt_pct;
-        s_api->ui_register_item(pg_dk2, &it);
-
-        ui_init_item(&it, 16u, S5_UI_INT, "Dev Exhaust", &s_cfg.dev_exhaust);
-        it.int_min = 0; it.int_max = 100; it.int_step = 10; it.int_fast_step = 20;
-        it.set_val = cb_set_spectral; it.format_val = fmt_pct;
-        s_api->ui_register_item(pg_dk2, &it);
-
-        ui_init_item(&it, 17u, S5_UI_INT, "DIR Couplers", &s_cfg.dir_pct);
-        it.int_min = 0; it.int_max = 150; it.int_step = 10; it.int_fast_step = 20;
-        it.set_val = cb_set_spectral; it.format_val = fmt_pct;
-        s_api->ui_register_item(pg_dk2, &it);
-
-        ui_init_item(&it, 83u, S5_UI_INT, "Print Glare", &s_cfg.glare_x100);
-        it.int_min = 0; it.int_max = 200; it.int_step = 1; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_glare;
-        s_api->ui_register_item(pg_dk2, &it);
-
-        ui_init_item(&it, 5u, S5_UI_ENUM, "Input CS", &s_cfg.input_cs);
-        it.enum_labels = LBL_CS; it.enum_count = 4u; it.set_val = cb_set_spectral;
-        s_api->ui_register_item(pg_dk2, &it);
+        reg_int(pg_dk2, 81u, "相纸亮部反差", &s_cfg.print_gamma_fast, 70, 150, 5, 10, cb_set_spectral, fmt_gamma);
+        reg_int(pg_dk2, 82u, "相纸暗部反差", &s_cfg.print_gamma_slow, 70, 150, 5, 10, cb_set_spectral, fmt_gamma);
+        reg_int(pg_dk2, 15u, "预闪光", &s_cfg.preflash_pct, 0, 100, 10, 20, cb_set_spectral, fmt_pct);
+        reg_int(pg_dk2, 16u, "显影液疲劳", &s_cfg.dev_exhaust, 0, 100, 10, 20, cb_set_spectral, fmt_pct);
+        reg_int(pg_dk2, 17u, "DIR 耦合剂", &s_cfg.dir_pct, 0, 150, 10, 20, cb_set_spectral, fmt_pct);
+        reg_int(pg_dk2, 83u, "相纸眩光", &s_cfg.glare_x100, 0, 200, 1, 10, cb_set_spectral, fmt_glare);
+        reg_enum(pg_dk2, 5u, "输入色彩", &s_cfg.input_cs, LBL_CS, 4u, cb_set_spectral);
     }
 
-    /* L2 Tab 2: Stock & Pipeline (7 items) */
-    S5UiHandle p1 = s_api->ui_add_l2_tab(l1, "Film Stock");
+    S5UiHandle pg_ren = reg_page("配方改名");
+    if (pg_ren != S5_UI_INVALID_HANDLE) {
+        reg_info(pg_ren, 41u, "名称", 0, fmt_rename_preview);
+        {
+            S5UiItemSpec it;
+            ui_init_item(&it, 42u, S5_UI_INT, "光标位置", 0);
+            it.int_min = -1; it.int_max = (int16_t)SPK_RCP_NAME_MAX; it.int_step = 1; it.int_fast_step = 1;
+            it.get_val = cb_get_rename_pos; it.set_val = cb_set_rename_pos; it.format_val = fmt_rename_pos;
+            s_api->ui_register_item(pg_ren, &it);
+            ui_init_item(&it, 43u, S5_UI_INT, "字符", 0);
+            it.int_min = -1; it.int_max = RENAME_ALPHA_LEN; it.int_step = 1; it.int_fast_step = 5;
+            it.get_val = cb_get_rename_char; it.set_val = cb_set_rename_char; it.format_val = fmt_rename_char;
+            s_api->ui_register_item(pg_ren, &it);
+        }
+        reg_action(pg_ren, 44u, "删除字符", cb_rename_del_char);
+        reg_action(pg_ren, 45u, "清空名称", cb_rename_clear);
+        reg_action(pg_ren, 46u, "保存名称", cb_rename_save);
+    }
+
+    S5UiHandle pg_sd = reg_page("配方 SD 卡管理");
+    if (pg_sd != S5_UI_INVALID_HANDLE) {
+        reg_info(pg_sd, 51u, "当前配方", 0, fmt_rcp_active);
+        reg_action(pg_sd, 52u, "从 SD 卡导入", cb_rcp_import_sd);
+        reg_action(pg_sd, 53u, "导出为 .JSN", cb_rcp_export_sd);
+        reg_action(pg_sd, 54u, "重新读取 SD 卡", cb_rcp_reload_sd);
+        reg_action(pg_sd, 55u, "删除配方", cb_rcp_delete);
+        reg_action(pg_sd, 56u, "恢复默认设置", cb_rcp_reset_defaults);
+    }
+
+    /* ---- Page 1: 胶片 (what you shoot on) ---- */
+    S5UiHandle p1 = s_api->ui_add_l2_tab(l1, "胶片");
     if (p1 != S5_UI_INVALID_HANDLE) {
         S5UiItemSpec it;
-
-        ui_init_item(&it, 1u, S5_UI_TOGGLE, "SpektraFilm", &s_cfg.enabled);
+        ui_init_item(&it, 1u, S5_UI_TOGGLE, "胶片模拟", &s_cfg.enabled);
+        it.set_val = cb_set_toggle;
+        it.help = "81 波段光谱模型：胶卷 → 放大机 → 相纸，烘成 3D LUT 后直出 JPEG\n"
+                  "请把照片格调设为 V-Log；与 LUT 插件二选一（测试版）";
+        s_api->ui_register_item(p1, &it);
+        reg_enum(p1, 2u, "胶卷", &s_cfg.film_idx, LBL_FILMS, 20u, cb_set_film);
+        reg_enum(p1, 3u, "相纸", &s_cfg.print_idx, LBL_PRINTS, 8u, cb_set_spectral);
+        reg_enum(p1, 4u, "冲印方式", &s_cfg.scan_film, LBL_SCAN, 2u, cb_set_spectral);
+        reg_enum(p1, 8u, "画幅", &s_cfg.film_fmt, LBL_FMT, 4u, cb_set_spectral);
+        ui_init_item(&it, 6u, S5_UI_TOGGLE, "实时预览", &s_cfg.lv_sync);
         it.set_val = cb_set_toggle;
         s_api->ui_register_item(p1, &it);
-
-        ui_init_item(&it, 2u, S5_UI_ENUM, "Film", &s_cfg.film_idx);
-        it.enum_labels = LBL_FILMS; it.enum_count = 20u; it.set_val = cb_set_film;
-        s_api->ui_register_item(p1, &it);
-
-        ui_init_item(&it, 3u, S5_UI_ENUM, "Print", &s_cfg.print_idx);
-        it.enum_labels = LBL_PRINTS; it.enum_count = 8u; it.set_val = cb_set_spectral;
-        s_api->ui_register_item(p1, &it);
-
-        ui_init_item(&it, 4u, S5_UI_ENUM, "Process", &s_cfg.scan_film);
-        it.enum_labels = LBL_SCAN; it.enum_count = 2u; it.set_val = cb_set_spectral;
-        s_api->ui_register_item(p1, &it);
-
-        ui_init_item(&it, 8u, S5_UI_ENUM, "Film Format", &s_cfg.film_fmt);
-        it.enum_labels = LBL_FMT; it.enum_count = 4u; it.set_val = cb_set_spectral;
-        s_api->ui_register_item(p1, &it);
-
-        ui_init_item(&it, 6u, S5_UI_TOGGLE, "LiveView LUT", &s_cfg.lv_sync);
-        it.set_val = cb_set_toggle;
-        s_api->ui_register_item(p1, &it);
-
-        ui_init_item(&it, 7u, S5_UI_ACTION, "Rebake Now", 0);
-        it.get_val = 0; it.on_action = cb_action_rebake;
-        s_api->ui_register_item(p1, &it);
+        reg_sub(p1, 9u, "输出与诊断", pg_out);
     }
 
-    /* L2 Tab 3: Darkroom & Enlarger (7 items) */
-    S5UiHandle p2 = s_api->ui_add_l2_tab(l1, "Darkroom");
+    /* ---- Page 2: 暗房 (exposure and colour at the enlarger) ---- */
+    S5UiHandle p2 = s_api->ui_add_l2_tab(l1, "暗房");
     if (p2 != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 11u, S5_UI_INT, "Exposure EV", &s_cfg.ev_x10);
-        it.int_min = -20; it.int_max = 20; it.int_step = 2; it.int_fast_step = 5;
-        it.set_val = cb_set_spectral; it.format_val = fmt_ev;
-        s_api->ui_register_item(p2, &it);
-
-        ui_init_item(&it, 12u, S5_UI_INT, "Film Gamma", &s_cfg.film_gamma);
-        it.int_min = 70; it.int_max = 150; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_gamma;
-        s_api->ui_register_item(p2, &it);
-
-        ui_init_item(&it, 18u, S5_UI_INT, "Print Exp EV", &s_cfg.print_exp_x10);
-        it.int_min = -20; it.int_max = 20; it.int_step = 2; it.int_fast_step = 5;
-        it.set_val = cb_set_spectral; it.format_val = fmt_ev;
-        s_api->ui_register_item(p2, &it);
-
-        ui_init_item(&it, 19u, S5_UI_INT, "Print Gamma", &s_cfg.print_gamma);
-        it.int_min = 70; it.int_max = 150; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_gamma;
-        s_api->ui_register_item(p2, &it);
-
-        ui_init_item(&it, 13u, S5_UI_INT, "Yellow CC", &s_cfg.y_shift);
-        it.int_min = -40; it.int_max = 40; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_cc;
-        s_api->ui_register_item(p2, &it);
-
-        ui_init_item(&it, 14u, S5_UI_INT, "Magenta CC", &s_cfg.m_shift);
-        it.int_min = -40; it.int_max = 40; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spectral; it.format_val = fmt_cc;
-        s_api->ui_register_item(p2, &it);
-
-        if (pg_dk2 != S5_UI_INVALID_HANDLE) {
-            ui_init_item(&it, 20u, S5_UI_SUBPAGE, "More Darkroom", 0);
-            it.get_val = 0; it.target_page = pg_dk2;
-            s_api->ui_register_item(p2, &it);
-        }
+        reg_int(p2, 11u, "胶片曝光", &s_cfg.ev_x10, -20, 20, 2, 5, cb_set_spectral, fmt_ev);
+        reg_int(p2, 12u, "胶片反差", &s_cfg.film_gamma, 70, 150, 5, 10, cb_set_spectral, fmt_gamma);
+        reg_int(p2, 18u, "印放曝光", &s_cfg.print_exp_x10, -20, 20, 2, 5, cb_set_spectral, fmt_ev);
+        reg_int(p2, 19u, "相纸反差", &s_cfg.print_gamma, 70, 150, 5, 10, cb_set_spectral, fmt_gamma);
+        reg_int(p2, 13u, "黄色滤光", &s_cfg.y_shift, -40, 40, 5, 10, cb_set_spectral, fmt_cc);
+        reg_int(p2, 14u, "品红滤光", &s_cfg.m_shift, -40, 40, 5, 10, cb_set_spectral, fmt_cc);
+        reg_sub(p2, 20u, "更多暗房", pg_dk2);
     }
 
-    /* L2 Tab 4: Optics, Grain & Scanner (7 items) */
-    S5UiHandle p3 = s_api->ui_add_l2_tab(l1, "Optics & FX");
+    /* ---- Page 3: 质感 (light in the emulsion, grain, scan) ---- */
+    S5UiHandle p3 = s_api->ui_add_l2_tab(l1, "质感");
     if (p3 != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 28u, S5_UI_INT, "Emul Scatter", &s_cfg.scatter_pct);
-        it.int_min = 0; it.int_max = 200; it.int_step = 10; it.int_fast_step = 25;
-        it.set_val = cb_set_spatial; it.format_val = fmt_pct;
-        s_api->ui_register_item(p3, &it);
-
-        ui_init_item(&it, 21u, S5_UI_INT, "Halation", &s_cfg.hal_pct);
-        it.int_min = 0; it.int_max = 300; it.int_step = 10; it.int_fast_step = 25;
-        it.set_val = cb_set_spatial; it.format_val = fmt_pct;
-        s_api->ui_register_item(p3, &it);
-
-        ui_init_item(&it, 29u, S5_UI_INT, "Hi-Boost EV", &s_cfg.boost_ev_x10);
-        it.int_min = 0; it.int_max = 60; it.int_step = 5; it.int_fast_step = 10;
-        it.set_val = cb_set_spatial; it.format_val = fmt_ev;
-        s_api->ui_register_item(p3, &it);
-
-        ui_init_item(&it, 22u, S5_UI_INT, "Film Grain", &s_cfg.grain_pct);
-        it.int_min = 0; it.int_max = 200; it.int_step = 10; it.int_fast_step = 25;
-        it.set_val = cb_set_spatial; it.format_val = fmt_pct;
-        s_api->ui_register_item(p3, &it);
-
-        ui_init_item(&it, 23u, S5_UI_ENUM, "Grain Type", &s_cfg.grain_cloud);
-        it.enum_labels = LBL_CLOUD; it.enum_count = 2u; it.set_val = cb_set_spatial;
-        s_api->ui_register_item(p3, &it);
-
-        ui_init_item(&it, 24u, S5_UI_INT, "Scanner USM", &s_cfg.usm_pct);
-        it.int_min = 0; it.int_max = 100; it.int_step = 10; it.int_fast_step = 20;
-        it.set_val = cb_set_spatial; it.format_val = fmt_pct;
-        s_api->ui_register_item(p3, &it);
-
-        ui_init_item(&it, 27u, S5_UI_INFO, "Status", 0);
-        it.flags |= S5_UI_FLAG_LIVE; it.refresh_ms = 500u;
-        it.get_val = 0; it.format_val = fmt_status;
-        s_api->ui_register_item(p3, &it);
+        reg_int(p3, 21u, "光晕", &s_cfg.hal_pct, 0, 300, 10, 25, cb_set_spatial, fmt_pct);
+        reg_int(p3, 28u, "乳剂散射", &s_cfg.scatter_pct, 0, 200, 10, 25, cb_set_spatial, fmt_pct);
+        reg_int(p3, 29u, "高光增益", &s_cfg.boost_ev_x10, 0, 60, 5, 10, cb_set_spatial, fmt_ev);
+        reg_int(p3, 22u, "颗粒", &s_cfg.grain_pct, 0, 200, 10, 25, cb_set_spatial, fmt_pct);
+        reg_enum(p3, 23u, "颗粒类型", &s_cfg.grain_cloud, LBL_CLOUD, 2u, cb_set_spatial);
+        reg_int(p3, 24u, "扫描锐化", &s_cfg.usm_pct, 0, 100, 10, 20, cb_set_spatial, fmt_pct);
+        reg_info(p3, 27u, "状态", 1, fmt_status);
     }
 
-    /* L2 Tab 5: Grid, Gamut & 10-bit HLG Photo (.HSP) (7 items) */
-    S5UiHandle p4 = s_api->ui_add_l2_tab(l1, "Grid & HSP");
+    /* ---- Page 4: 柔焦滤镜 (optical diffusion in front of the lens) ---- */
+    S5UiHandle p4 = s_api->ui_add_l2_tab(l1, "柔焦滤镜");
     if (p4 != S5_UI_INVALID_HANDLE) {
-        S5UiItemSpec it;
-
-        ui_init_item(&it, 25u, S5_UI_ENUM, "LUT Grid", &s_cfg.grid_mode);
-        it.enum_labels = LBL_GRID; it.enum_count = 2u; it.set_val = cb_set_spectral;
-        s_api->ui_register_item(p4, &it);
-
-        ui_init_item(&it, 26u, S5_UI_ENUM, "Gamut Comp", &s_cfg.gc_mode);
-        it.enum_labels = LBL_GC; it.enum_count = 4u; it.set_val = cb_set_spectral;
-        s_api->ui_register_item(p4, &it);
-
-        ui_init_item(&it, 61u, S5_UI_ENUM, "HSP 10-bit", &s_cfg.hsp_mode);
-        it.enum_labels = LBL_HSP; it.enum_count = 4u; it.set_val = cb_set_spatial;
-        s_api->ui_register_item(p4, &it);
-
-        ui_init_item(&it, 62u, S5_UI_ENUM, "LSB Order", &s_cfg.hsp_lsb_msb);
-        it.enum_labels = LBL_LSB; it.enum_count = 2u; it.set_val = cb_set_spatial;
-        s_api->ui_register_item(p4, &it);
-
-        ui_init_item(&it, 63u, S5_UI_ACTION, "Dump Probe", 0);
-        it.get_val = 0; it.on_action = cb_hsp_dump_probe;
-        s_api->ui_register_item(p4, &it);
-
-        ui_init_item(&it, 64u, S5_UI_INFO, "HSP Info", 0);
-        it.get_val = 0; it.format_val = fmt_hsp_info;
-        s_api->ui_register_item(p4, &it);
-
-        ui_init_item(&it, 65u, S5_UI_INFO, "V-Log Check", 0);
-        it.flags |= S5_UI_FLAG_LIVE; it.refresh_ms = 500u;
-        it.get_val = 0; it.format_val = fmt_vlog_check;
-        s_api->ui_register_item(p4, &it);
+        reg_enum(p4, 71u, "滤镜", &s_cfg.diff_family, LBL_DIFF_FAM, 5u, cb_set_spatial);
+        reg_enum(p4, 72u, "强度", &s_cfg.diff_strength, LBL_DIFF_STR, 5u, cb_set_spatial);
+        reg_int(p4, 73u, "光晕大小", &s_cfg.diff_scale, 50, 200, 10, 25, cb_set_spatial, fmt_pct);
+        reg_int(p4, 74u, "光晕色温", &s_cfg.diff_warmth, -100, 100, 10, 25, cb_set_spatial, fmt_diff_warmth);
+        reg_info(p4, 75u, "参数", 0, fmt_diff_info);
     }
 
-    /* L2 Tab 6: Optical Diffusion Filters (Glimmerglass, Black Pro-Mist, Pro-Mist, CineBloom) */
-    S5UiHandle p5 = s_api->ui_add_l2_tab(l1, "Diffusion");
+    /* ---- Page 5: 配方 (saved looks) ---- */
+    S5UiHandle p5 = s_api->ui_add_l2_tab(l1, "配方");
     if (p5 != S5_UI_INVALID_HANDLE) {
         S5UiItemSpec it;
-
-        ui_init_item(&it, 71u, S5_UI_ENUM, "Filter", &s_cfg.diff_family);
-        it.enum_labels = LBL_DIFF_FAM; it.enum_count = 5u; it.set_val = cb_set_spatial;
+        ui_init_item(&it, 31u, S5_UI_INT, "配方", 0);
+        it.int_min = -1; it.int_max = (int16_t)SPK_MAX_RECIPES; it.int_step = 1; it.int_fast_step = 1;
+        it.get_val = cb_get_rcp_sel; it.set_val = cb_set_rcp_sel; it.format_val = fmt_rcp_sel;
         s_api->ui_register_item(p5, &it);
-
-        ui_init_item(&it, 72u, S5_UI_ENUM, "Strength", &s_cfg.diff_strength);
-        it.enum_labels = LBL_DIFF_STR; it.enum_count = 5u; it.set_val = cb_set_spatial;
-        s_api->ui_register_item(p5, &it);
-
-        ui_init_item(&it, 73u, S5_UI_INT, "Size Scale", &s_cfg.diff_scale);
-        it.int_min = 50; it.int_max = 200; it.int_step = 10; it.int_fast_step = 25;
-        it.set_val = cb_set_spatial; it.format_val = fmt_pct;
-        s_api->ui_register_item(p5, &it);
-
-        ui_init_item(&it, 74u, S5_UI_INT, "Halo Warmth", &s_cfg.diff_warmth);
-        it.int_min = -100; it.int_max = 100; it.int_step = 10; it.int_fast_step = 25;
-        it.set_val = cb_set_spatial; it.format_val = fmt_diff_warmth;
-        s_api->ui_register_item(p5, &it);
-
-        ui_init_item(&it, 75u, S5_UI_INFO, "Filter Info", 0);
-        it.get_val = 0; it.format_val = fmt_diff_info;
-        s_api->ui_register_item(p5, &it);
-
-        ui_init_item(&it, 76u, S5_UI_INFO, "Version", 0);
-        it.flags |= S5_UI_FLAG_DISABLED;
-        it.get_val = 0; it.format_val = fmt_version;
-        s_api->ui_register_item(p5, &it);
+        reg_action(p5, 32u, "套用配方", cb_rcp_apply);
+        reg_action(p5, 33u, "覆盖保存", cb_rcp_save_overwrite);
+        reg_action(p5, 34u, "另存为新配方", cb_rcp_save_new);
+        reg_action(p5, 35u, "复制配方", cb_rcp_duplicate);
+        reg_sub(p5, 36u, "配方改名", pg_ren);
+        reg_sub(p5, 37u, "SD 卡管理", pg_sd);
     }
 }
 
@@ -3783,7 +3636,7 @@ int s5_plugin_init(const S5CoreApi *api) {
     (void)rcp_load_library_sd(1);
     register_ui();
 
-    /* Register Live View V-Log reminder HUD (auto-hides in Playback, Menu, or when V-Log is ON) */
+    /* Register the Live View film OSD line (hidden in Playback and while a menu is open) */
     if (api->ui_register_hud && api->ui_set_hud_visible) {
         S5UiHudSpec hud;
         hud.plugin_fourcc = FOURCC_SPKR;

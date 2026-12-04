@@ -777,12 +777,16 @@ def main() -> None:
                 _, rv = run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
                 assert rv == 1, f"Anti-penetration key gate failed for b0=0x{b0:X} b1=0x{b1:X}"
 
-            # Open Luminol UI -> L1="SpektraFilm", L2[0]="Recipes" focused!
+            # Open Luminol UI -> L1="胶片模拟", L2 rail on [0]="胶片"; 配方 is L2[4]
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
-            # Clear open-guard (phantom SET) + enter L2[0] ("Recipes") right list
+            # Clear open-guard (phantom SET), walk the L2 rail to 配方, enter its list
             for _ in range(12):
                 press_key(0x00)
-            press_key(0x02)  # RIGHT: L2("Recipes") -> LIST (cursor=0: "Recipe")
+            press_key(0x02)  # RIGHT: L2[0] "胶片" -> LIST
+            press_key(0x01)  # LEFT: LIST -> L2 rail (on L2[0])
+            for _ in range(4):
+                press_key(0x08)  # DOWN x4 on L2 rail: 胶片 -> 暗房 -> 质感 -> 柔焦滤镜 -> 配方
+            press_key(0x02)  # RIGHT: L2("配方") -> LIST (cursor=0: "配方")
 
             # Navigate to row 6 ("SD & Manage") -> enter -> row 1 ("Import SD") -> SET!
             for _ in range(6):
@@ -903,10 +907,9 @@ def main() -> None:
 
             # Navigate UI to L2[5] "Diffusion" -> toggle Filter to Off (from Black Pro-Mist=2 -> 1 -> 0) & compare uniform wall!
             press_key(0x01)      # LEFT: pop "Recipe SD" back to Recipes list
-            press_key(0x01)      # LEFT: list -> L2 rail (on L2[0] "Recipes")
-            for _ in range(5):
-                press_key(0x08)  # DOWN x5 -> L2[5] "Diffusion"
-            press_key(0x02)      # RIGHT: enter "Diffusion" list (cursor=0: "Filter" = Black Pro-Mist [2])
+            press_key(0x01)      # LEFT: list -> L2 rail (on L2[4] "配方")
+            press_key(0x04)      # UP -> L2[3] "柔焦滤镜"
+            press_key(0x02)      # RIGHT: enter "柔焦滤镜" list (cursor=0: "滤镜" = Black Pro-Mist [2])
             press_key(0x00, 0xAB)  # DIAL_L: 2 -> 1 (Glimmerglass)
             exif_glim = capture_exif_desc()
             assert "Glim 1/2" in exif_glim, f"Expected Glimmerglass in EXIF after UI step, got: {exif_glim!r}"
@@ -1048,15 +1051,14 @@ def main() -> None:
             assert len(lv_calls) == 5
             assert (lv_calls[-1]["slot"], lv_calls[-1]["lcd"], lv_calls[-1]["hdmi"]) == (1, 1, 1)
 
-            # 8D. Open Luminol UI -> L2[1] "Film Stock" -> row 5 "LiveView LUT": toggle OFF (unsuppressed)!
+            # 8D. Open Luminol UI -> L2[0] "胶片" -> row 5 "实时预览": toggle OFF (unsuppressed)!
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             for _ in range(12):
                 press_key(0x00)
-            press_key(0x01)  # LEFT: LIST (Recipes) -> L2 rail
-            press_key(0x08)  # DOWN on L2 rail: L2[0] "Recipes" -> L2[1] "Film Stock"
-            press_key(0x02)  # RIGHT: enter "Film Stock" list (cursor=0: "SpektraFilm")
+            press_key(0x01)  # LEFT: LIST -> L2 rail (on L2[0] "胶片")
+            press_key(0x02)  # RIGHT: enter "胶片" list (cursor=0: "胶片模拟")
             for _ in range(5):
-                press_key(0x08)  # DOWN x5 -> row 5 ("LiveView LUT")
+                press_key(0x08)  # DOWN x5 -> row 5 ("实时预览")
             press_key(0x10)  # CENTER: toggle LiveView LUT OFF!
             assert len(lv_calls) == 6, f"8D: UI toggle OFF did not call lv_lut_apply! calls={lv_calls}"
             assert (lv_calls[-1]["slot"], lv_calls[-1]["lcd"], lv_calls[-1]["hdmi"]) == (0, 0, 0)
@@ -1144,9 +1146,10 @@ def main() -> None:
                         "s5_ui_gfx_fill_rrect",
                         "s5_ui_gfx_draw_text",
                         "s5_ui_gfx_measure_text",
+                        "s5_ui_gfx_draw_native",
                     ):
                         core_syms[sym.name] = sym["st_value"]
-            assert len(core_syms) == 5, f"Missing core UI symbols in s5_devkit_core.elf: {core_syms}"
+            assert len(core_syms) == 6, f"Missing core UI symbols in s5_devkit_core.elf: {core_syms}"
 
             # Close Luminol UI so HUD is allowed to render on Live View
             run_thumb(g, core_syms["s5_ui_close"] & ~1, 0x0A002FF0, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
@@ -1173,6 +1176,18 @@ def main() -> None:
                 hud_texts.append(txt)
                 gg.wreg(15, gg.rreg(14) & ~1)
 
+            def stub_native(gg: GDB) -> None:
+                sp = gg.rreg(13)
+                _hh, arg = struct.unpack("<iI", gg.rmem(sp, 8))
+                if gg.rreg(0) == 6:  # S5_GFX_NATIVE_OSD_TEXT: w = style, h = colour id, arg = utf8
+                    txt = gg.rmem(arg, 64).split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+                    hud_texts.append(txt)
+                    hud_cols.append(_hh)
+                gg.wreg(15, gg.rreg(14) & ~1)
+
+            hud_cols: list[int] = []
+            va_native = core_syms["s5_ui_gfx_draw_native"] & ~1
+            h[va_native] = stub_native; g.bp(va_native)
             va_meas  = core_syms["s5_ui_gfx_measure_text"] & ~1
             va_rrect = core_syms["s5_ui_gfx_fill_rrect"] & ~1
             va_text  = core_syms["s5_ui_gfx_draw_text"] & ~1
@@ -1181,25 +1196,28 @@ def main() -> None:
             h[va_rrect] = stub_rrect;  g.bp(va_rrect)
             h[va_text] = stub_text;    g.bp(va_text)
 
-            # Case 1: Standard (0x00) in Live View -> MUST draw Amber V-Log warning badge!
+            # Case 1: Standard (0x00) in Live View -> stock-style OSD line, amber "(需 V-Log)" hint, no box
             g.wmem(0x08AA0CA7, b"\x01")
             g.wmem(0x08CC1864, b"\x00")
             run_thumb(g, va_rhuds, 0x0A002FF0, {RET_TRAP}, h, r0=1024, r1=768, lr=RET_TRAP)
-            assert len(hud_rrects) == 1 and hud_rrects[0][4] == 0xF0AD14E8, f"8H Standard rrect: {hud_rrects}"
-            assert hud_texts == ["! SpektraFilm: Enable V-Log"], f"8H Standard text: {hud_texts}"
+            assert len(hud_rrects) == 0, f"8H Standard drew a box: {hud_rrects}"
+            assert len(hud_texts) == 1 and hud_texts[0].startswith("胶片 ") and hud_texts[0].endswith("(需 V-Log)") \
+                and hud_cols == [3], f"8H Standard text: {hud_texts} cols={hud_cols}"
 
-            # Case 2: HLG (0x0C) in Live View -> MUST draw dark HLG 10b informational badge!
-            hud_rrects.clear(); hud_texts.clear()
+            # Case 2: HLG (0x0C) in Live View -> "(HLG 10-bit)" in white
+            hud_rrects.clear(); hud_texts.clear(); hud_cols.clear()
             g.wmem(0x08CC1864, b"\x0C")
             run_thumb(g, va_rhuds, 0x0A002FF0, {RET_TRAP}, h, r0=1024, r1=768, lr=RET_TRAP)
-            assert len(hud_rrects) == 1 and hud_rrects[0][4] == 0x202020D8, f"8H HLG rrect: {hud_rrects}"
-            assert hud_texts == ["SPK: HLG 10b (V-Log for JPG)"], f"8H HLG text: {hud_texts}"
+            assert len(hud_rrects) == 0 and len(hud_texts) == 1 and hud_texts[0].endswith("(HLG 10-bit)") \
+                and hud_cols == [0], f"8H HLG text: {hud_texts} cols={hud_cols}"
 
-            # Case 3: V-Log (0x0A) in Live View -> MUST draw NOTHING!
-            hud_rrects.clear(); hud_texts.clear()
+            # Case 3: V-Log (0x0A) in Live View -> plain film line, white
+            hud_rrects.clear(); hud_texts.clear(); hud_cols.clear()
             g.wmem(0x08CC1864, b"\x0A")
             run_thumb(g, va_rhuds, 0x0A002FF0, {RET_TRAP}, h, r0=1024, r1=768, lr=RET_TRAP)
-            assert len(hud_rrects) == 0 and len(hud_texts) == 0, f"8H V-Log leaked HUD: {hud_texts}"
+            assert len(hud_rrects) == 0 and len(hud_texts) == 1 and "(" not in hud_texts[0] \
+                and hud_cols == [0], f"8H V-Log text: {hud_texts} cols={hud_cols}"
+            hud_texts.clear(); hud_cols.clear()
 
             # Case 4: Playback mode (0x08AA0CA7 == 2) even on Standard (0x00) -> MUST draw NOTHING!
             g.wmem(0x08AA0CA7, b"\x02")
@@ -1208,11 +1226,11 @@ def main() -> None:
             assert len(hud_rrects) == 0 and len(hud_texts) == 0, f"8H Playback leaked HUD: {hud_texts}"
 
             g.wmem(0x08AA0CA7, b"\x01")
-            g.unbp(va_meas); g.unbp(va_rrect); g.unbp(va_text)
-            del h[va_meas]; del h[va_rrect]; del h[va_text]
+            g.unbp(va_meas); g.unbp(va_rrect); g.unbp(va_text); g.unbp(va_native)
+            del h[va_meas]; del h[va_rrect]; del h[va_text]; del h[va_native]
             print(
                 "[PASS] 8H. V-Log Not-Enabled Live View HUD Reminder: "
-                "Standard=AmberBadge, HLG=InfoBadge, V-Log=Hidden, Playback=Hidden"
+                "Standard=OSD+需V-Log, HLG=OSD+HLG, V-Log=OSD, Playback=Hidden"
             )
 
             # Clean final shutdown (also exercises spktr_on_deinit -> slot1 restore + all 12 hooks restored!)
