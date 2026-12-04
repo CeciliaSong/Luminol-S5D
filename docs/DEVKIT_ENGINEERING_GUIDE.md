@@ -296,7 +296,7 @@
 | 9 | 持久暂存区可以放在 `0x0F300000` | `20_osdover.bin` 映射到 `0x0F000000..0x0FA00000`，`0x0F300000` 正是英文指针表！ | `S5BootGuard` 与环形日志已迁至 **`0x07202000`** |
 | 10 | 静态拍照直出 JPEG 走 `07_postboot3 @ 0x877537A2` | 真机静态拍照 0 命中；且 `07_postboot3` 实跑于 Cached Low-VA `0x07707000` | 改挂 **`03_program @ 0x06890D38 -> 0x068243C0` (CDU)** + Pass-1/2 去重 |
 | 11 | `hook_inline(0x066A07F4)` 解锁全格调 LUT | `0x066A07F4` 是全局 `is_vlog_style()`，内联挂钩会污染回放/测光/ISO | 仅挂 Live View 调用点 **`hook_bl(0x066AE7C4)`** |
-| 12 | 仅改 RCP `w[6]/w[7]` 就能解锁 300M 码率 & 6K Open Gate | `0x06547BF4` 有 96M/核硬钳位；`rc12` 未缩放；**6K OG 需求 100M/核溢出 `07_postboot3` 84M/核固定池必 Crash** | 清 `w[17]=0` + 同步缩放 `rc12`/`rec_mode`/UI 表；用 5.4K OG / 5.9K 替代 6K OG |
+| 12 | 仅改 RCP `w[6]/w[7]` 就能解锁 300M 码率 & 6K Open Gate | `0x06547BF4` 有 96M/核硬钳位；`rc12` 未缩放；**6K OG 需求 100M/核溢出 `07_postboot3` 84M/核固定池必 Crash** | 清 `w[17]=0` + 同步缩放 `rc12`/`rec_mode`/UI 表；用 5.9K 替代（5.4K OG `0x00F0/0x00EF` 开录即挂死，见 LumiMod/Luminol#55，已从菜单移除） |
 | 13 | 通道 4 盲刷早于 `postboot`，改坏 `postboot` 也能救砖 | `uiTSK001` 进通道 4 前无限等 TID 254 加载全部 `postboot1..5` 并校验 `"LOAD"` 后发 Event 125 | `postboot2/4` 硬锁、`postboot1/3/5` 强检完整 28B `"LOAD"` 段表 |
 | 14 | 通道 4 任意卡槽均可；`0x0681E9DE` 可改 `0xE009` | 槽 1 有卡即不查槽 2；`0xE009` 带着 `r0=0` 返回打废全部镜头升级 | 救砖卡放槽 1 且禁 `MC801e.upd`；`0x0681E9DE` 仅允许 `0xD009` 或 `0xE00A` |
 | 15 | 固件 48 分区里只有 `loader`/EEPROM 不能动，其余皆可通道 4 救回 | **`[32] usbcharge`** 是外部 STM32 Cortex-M0 充电芯片固件，Phase D 在写 NAND 前烧录，坏即硬件砖；`hdr[0x20..23]` 改错会跳 Phase C 抹校准 | 严格执行 Safe-Updater v2.1 23 硬锁分区 + 48 保护区（`1,965,678 B`）+ 头硬锁 |

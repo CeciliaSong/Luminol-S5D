@@ -40,7 +40,8 @@
  *
  *   3. DDR-Safe Per-Mode Bitrate Ceilings (91.00 MiB fixed HEVC pool @ 07:0x0773E3C0):
  *        - Default tier: 200M (原厂) — 100% stock HEVC rate-control & VBV2 (182,400) passthrough.
- *        - 0x1054 (5.4K OG 29.97p, w[0]=83M) & 0x1056 (5.9K 29.97p, w[0]=83M): up to 265M (88.9M).
+ *        - 0x1056 (5.9K 29.97p, w[0]=83M): up to 265M (88.9M). 0x1054/0x1055 (5.4K OG) are never
+ *          reached: 0x00F0/0x00EF stay hidden (REC hangs, LumiMod/Luminol#55).
  *        - 0x1055 (5.4K OG 25.00p, w[0]=89M) & 0x1057 (5.9K 25.00p, w[0]=89M): up to 210M (88.6M).
  *        - 0x1058 (5.9K 24.00p, w[0]=91M) & 0x1059 (5.9K 23.98p, w[0]=91M): 100% untouched stock
  *          passthrough (w[17]=1, w[18]=192M, rc12=stock, VBV2=182,400) even under 250M/265M!
@@ -203,8 +204,10 @@ static const char *const VP_ON_TOASTS[VP_BR_COUNT] = {
     "已开启视频解锁 (265M满血)",
 };
 
-static const uint16_t VP_QIDS_OG_NTSC[]    = { 0x00F0u, 0x00EDu }; /* 5.4K OG 29.97p + 6K OG 23.98p (stock 200M) */
-static const uint16_t VP_QIDS_OG_PAL[]     = { 0x00EFu };          /* 5.4K OG 25.00p (up to 210M) */
+/* 6K OG 23.98p only (stock 200M). 5.4K OG 0x00F0/0x00EF stay hidden: their res class 0x0B maps to
+ * sensor mode key 0x2E, which has no record in the CMOS driver table 0x06FB0770, so pressing REC
+ * blocks uiTSK forever (LumiMod/Luminol#55, fixed upstream in #64). */
+static const uint16_t VP_QIDS_OG_NTSC[]    = { 0x00EDu };
 static const uint16_t VP_QIDS_59K_NTSC[]   = { 0x00F4u, 0x00F1u }; /* 5.9K 29.97p + 5.9K 23.98p (stock 200M) */
 static const uint16_t VP_QIDS_59K_PAL[]    = { 0x00F3u };          /* 5.9K 25.00p (up to 210M) */
 static const uint16_t VP_QIDS_ALLI_NTSC[]  = {
@@ -412,8 +415,6 @@ static int vp_is_qid_unlocked(uint16_t base_qid, int is_pal) {
     if (!vp_is_active())
         return 0;
     if (is_pal) {
-        if (s_og_en && vp_list_has_u16(VP_QIDS_OG_PAL, VP_ARR_LEN(VP_QIDS_OG_PAL), base_qid))
-            return 1;
         if (vp_list_has_u16(VP_QIDS_59K_PAL, VP_ARR_LEN(VP_QIDS_59K_PAL), base_qid))
             return 1;
         if (vp_list_has_u16(VP_QIDS_EXTRA_PAL, VP_ARR_LEN(VP_QIDS_EXTRA_PAL), base_qid))
@@ -810,7 +811,6 @@ static uint16_t s_menu_keys[VP_MENU_BUF_MAX_ENTRIES];
 static int vp_is_unlocked_qid(uint16_t q) {
     q = (uint16_t)(q & 0x7FFFu);
     return (vp_list_has_u16(VP_QIDS_OG_NTSC,    VP_ARR_LEN(VP_QIDS_OG_NTSC),    q) ||
-            vp_list_has_u16(VP_QIDS_OG_PAL,     VP_ARR_LEN(VP_QIDS_OG_PAL),     q) ||
             vp_list_has_u16(VP_QIDS_59K_NTSC,   VP_ARR_LEN(VP_QIDS_59K_NTSC),   q) ||
             vp_list_has_u16(VP_QIDS_59K_PAL,    VP_ARR_LEN(VP_QIDS_59K_PAL),    q) ||
             vp_list_has_u16(VP_QIDS_ALLI_NTSC,  VP_ARR_LEN(VP_QIDS_ALLI_NTSC),  q) ||
@@ -900,9 +900,6 @@ static void vp_menu_append_all(uint16_t *buf, uint32_t *io_count, int is_pal,
         vp_menu_append_group(buf, io_count, VP_QIDS_EXTRA_NTSC, VP_ARR_LEN(VP_QIDS_EXTRA_NTSC),
                              vis_evaluated, crop_en);
     } else {
-        if (s_og_en)
-            vp_menu_append_group(buf, io_count, VP_QIDS_OG_PAL, VP_ARR_LEN(VP_QIDS_OG_PAL),
-                                 vis_evaluated, crop_en);
         vp_menu_append_group(buf, io_count, VP_QIDS_59K_PAL, VP_ARR_LEN(VP_QIDS_59K_PAL),
                              vis_evaluated, crop_en);
         vp_menu_append_group(buf, io_count, VP_QIDS_EXTRA_PAL, VP_ARR_LEN(VP_QIDS_EXTRA_PAL),

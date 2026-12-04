@@ -8,13 +8,13 @@ Proves against real decrypted stock MC801 V2.90 03_program.bin + 05_postboot1.bi
      0x067E6DA4!), 6/6 clean chained hooks, table pointers untouched, 0x08A68654 next table untouched,
      100% stock 8-bit & 10-bit modes preserved, ALL 6 VBV2 slots stay stock 182400, rcp_prof/rc12
      pass through 100% stock ROM pointers, and A:\\VPAT.LOG readback verified.
-  2. Full Native Stock Execution for ALL 17 NTSC Unlocked Modes under default 200M + unlimited time
+  2. Full Native Stock Execution for ALL 16 NTSC Unlocked Modes under default 200M + unlimited time
      (including real stock 30-min 0x707 -> 0x57E3F branch of 0x06826102).
   3. [CRITICAL #2] ALL 6 Pre-Whitelist Stock Hardware/Mode Safety Guards (0x06462892..0x06462960)
      + HDMI RAW Gate (0x06462962) verified live on stock 0x064629B2 -> 0x0646287E:
        - Guard 1: 10-bit mode + Mode-7 exclusion (0x08CC1820=0x44, 0x08CC1C08=7)
        - Guard 2: 4K/C4K/4K-A hi-res + !0x0666CBFC + Mode-7 exclusion
-       - Guard 3: APS-C / Ex-Tele crop lock (0x0668642E=1) blocks 5.4K/5.9K/6K (0x00F0/ED/F4/F1)
+       - Guard 3: APS-C / Ex-Tele crop lock (0x0668642E=1) blocks 5.9K/6K (0x00ED/F4/F1)
        - Guard 4: Special mode (0x08CC0DCC=1) blocks restricted QIDs (0x0D/0x6B/0x800D)
        - Guard 5: Live Cropping (0x08CB0EF6=1, 0x08CC4B48=1) blocks ALL unlocked QIDs
        - Guard 6: VFR / S&Q (0x066B26E6=1) + crop lock blocks FHD ALL-I (0x00BC/CA/D0) & 0x00F9
@@ -140,7 +140,6 @@ FMT_PATCH_ADDRS_ALL = FMT_PATCH_ADDRS_ALLI + FMT_PATCH_ADDRS_EXTRA
 
 # (qid, stock_200m_bps, boosted_265m_bps, has_crop, label)
 NTSC_UNLOCKED_MODES = (
-    (0x00F0, 200_000_000, 265_000_000, False, "5.4K OpenGate 29.97p HEVC"),
     (0x00ED, 200_000_000, 200_000_000, False, "6K OpenGate 23.98p HEVC (stock 200M!)"),
     (0x00F4, 200_000_000, 265_000_000, False, "5.9K 29.97p HEVC"),
     (0x00F1, 200_000_000, 200_000_000, False, "5.9K 23.98p HEVC (91 MiB redline stock!)"),
@@ -160,7 +159,6 @@ NTSC_UNLOCKED_MODES = (
 )
 
 PAL_UNLOCKED_MODES = (
-    (0x00EF, 210_000_000, False, "5.4K OpenGate 25.00p 210M HEVC"),
     (0x00F3, 210_000_000, False, "5.9K 25.00p 210M HEVC"),
     (0x008C, 200_000_000, True,  "C4K 50.00p 200M"),
     (0x00AF, 200_000_000, True,  "4K-A 50.00p 200M"),
@@ -490,7 +488,7 @@ def main() -> None:
                 f"Not all 12 rc12 slots prefilled in init: {g.rmem(VP_PERSIST_TBL_VA + 0x1C, 12)!r}"
             )
 
-            # Test 1: Default 200M (原厂) Passthrough + Instant Live NTSC Sync (34->64) + 13/13 Fmt + 6/6 Hooks
+            # Test 1: Default 200M (原厂) Passthrough + Instant Live NTSC Sync (34->63) + 13/13 Fmt + 6/6 Hooks
             assert g.rmem(FN_QID_TO_FORMAT, 6) == stock_fmt_fn_6b, "0x067E6DA4 must NOT be hooked!"
             assert ru16(g, 0x068261B6) == 0x4628, "0x068261B6 must stay stock (rec_limit uses clean hook)!"
             assert ru32(g, 0x06462C34) == 0x06F15E30 and ru32(g, 0x066931B8) == 0x08A68B6C
@@ -514,7 +512,10 @@ def main() -> None:
             live_entries = read_menu_entries(g)
             live_qids = [q for q, _ in live_entries]
             live_vis = dict(live_entries)
-            assert len(live_entries) == 64, f"Expected 64 instant NTSC live entries (34+30), got {len(live_entries)}"
+            assert len(live_entries) == 63, f"Expected 63 instant NTSC live entries (34+29), got {len(live_entries)}"
+            assert 0x00F0 not in live_vis, "5.4K OpenGate 0x00F0 must stay hidden (LumiMod/Luminol#55)"
+            _, ok_f0 = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=0x00F0, lr=RET_TRAP)
+            assert ok_f0 == 0, "5.4K OpenGate 0x00F0 must be rejected by the QID validator (#55)"
             for kept in STOCK_NTSC_8BIT_PRESERVED + STOCK_NTSC_10BIT_PRESERVED:
                 assert kept in live_qids and (kept | 0x8000) in live_qids, f"Stock mode 0x{kept:04X} lost!"
             for q, _bps200, _bps265, has_crop, label in NTSC_UNLOCKED_MODES:
@@ -526,17 +527,17 @@ def main() -> None:
 
             log_a = vsd_a.get("A:\\VPAT.LOG", b"").decode("ascii", errors="replace")
             assert "VPAT anc=11/11 hk=6/6 fmt=13/13" in log_a, f"Bad VPAT.LOG: {log_a!r}"
-            assert "live=NTSC(64) br=200M vbv2=182400 fmtA9=03FC og=1 ai=1" in log_a, f"Bad VPAT.LOG body: {log_a!r}"
+            assert "live=NTSC(63) br=200M vbv2=182400 fmtA9=03FC og=1 ai=1" in log_a, f"Bad VPAT.LOG body: {log_a!r}"
             ntsc_tpl = [x for x, _ in pre_entries]
             order = menu_order_check(g, ntsc_tpl, "NTSC boot")
             assert order[0].startswith("6K/5.9K 23.98p") and read_menu_entries(g)[0][0] == 0x00ED, order[:3]
             print("       NTSC MOV order (* = unlocked): " + " | ".join(order))
-            print("[PASS] QEMU Test 1 (Default 200M Stock Passthrough + Instant Sync 34->64 + 13/13 Fmt + 6/6 Hooks + VPAT.LOG): PASS!")
+            print("[PASS] QEMU Test 1 (Default 200M Stock Passthrough + Instant Sync 34->63 + 13/13 Fmt + 6/6 Hooks + VPAT.LOG): PASS!")
 
-            # Test 2: Full Native Stock Execution for ALL 17 NTSC Unlocked Modes under Default 200M + Unlimited Time
+            # Test 2: Full Native Stock Execution for ALL 16 NTSC Unlocked Modes under Default 200M + Unlimited Time
             vq.run_thumb(g, FN_MENU_BUILD, 0x0A002FF0, {VA_MENU_BUILD_AFTER_COPY}, h, lr=RET_TRAP)
             rebuilt_qids = [q for q, _ in read_menu_entries(g)]
-            assert len(rebuilt_qids) == 64, f"FN_MENU_BUILD expected 64 entries, got {len(rebuilt_qids)}"
+            assert len(rebuilt_qids) == 63, f"FN_MENU_BUILD expected 63 entries, got {len(rebuilt_qids)}"
 
             for q, exp_bps_200, _exp_bps_265, has_crop, label in NTSC_UNLOCKED_MODES:
                 assert q in rebuilt_qids, f"{label} missing after FN_MENU_BUILD"
@@ -575,14 +576,14 @@ def main() -> None:
             g.wmem(ADDR_REC_MAX_SEC, struct.pack("<I", 0))
             _, lim_30m = vq.run_thumb(g, FN_REC_TIME_LIMIT, 0x0A002FF0, {RET_TRAP}, h, lr=RET_TRAP)
             assert lim_30m == 0 and ru32(g, ADDR_REC_MAX_SEC) == 0x57E3F, "30-min rec_limit upgrade failed!"
-            print("[PASS] QEMU Test 2 (All 17 NTSC Modes @ Default 200M + Real 30-min 0x707->0x57E3F): PASS!")
+            print("[PASS] QEMU Test 2 (All 16 NTSC Modes @ Default 200M + Real 30-min 0x707->0x57E3F): PASS!")
 
             # Test 3: [CRITICAL #2] ALL 6 Pre-Whitelist Stock Hardware/Mode Guards + HDMI RAW Gate
             # Guard 1 (0x06462892..0x064628AC): 10-bit (desc[+0x24]==1) + 0x066B6BAA(0x44)==1 + mode7==7
             clear_all_hw_guard_flags(g)
             g.wmem(ADDR_REC_DIAL_MODE, b"\x44")
             g.wmem(ADDR_GUARD_MODE7, b"\x07")
-            for q in (0x00F0, 0x00ED, 0x00F4, 0x0090, 0x00A9, 0x00BC):
+            for q in (0x00ED, 0x00F4, 0x0090, 0x00A9, 0x00BC):
                 _, ok = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
                 assert ok == 0, f"Guard 1 (10-bit Mode-7) MUST block unlocked 0x{q:04X}!"
 
@@ -603,7 +604,7 @@ def main() -> None:
             # Guard 3 (0x064628D2..0x064628DF): APS-C / Ex-Tele crop lock (0x0668642E==1) blocks 5.4K/5.9K/6K!
             g.wmem(ADDR_CROP_LOCK_SEL, b"\x00")
             g.wmem(ADDR_CROP_LOCK_VAL, b"\x01")
-            for q in (0x00F0, 0x00ED, 0x00F4, 0x00F1):
+            for q in (0x00ED, 0x00F4, 0x00F1):
                 _, ok = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
                 assert ok == 0, f"Guard 3 (APS-C/Ex-Tele crop lock) MUST block 5.4K/5.9K/6K 0x{q:04X}!"
             # Meanwhile 4K ALL-I (res_cls=6, not 10/11) stays allowed under Guard 3
@@ -612,7 +613,7 @@ def main() -> None:
             # Verify real stock FN_MENU_UPDATE_VIS marks blocked 5.4K/5.9K/6K as 0x0102 while keeping 0x0090 0x0104
             vq.run_thumb(g, FN_MENU_UPDATE_VIS, 0x0A002FF0, {VA_MENU_VIS_DONE}, h, lr=RET_TRAP)
             vis_g3 = dict(read_menu_entries(g))
-            for q in (0x00F0, 0x00ED, 0x00F4, 0x00F1):
+            for q in (0x00ED, 0x00F4, 0x00F1):
                 assert vis_g3.get(q) == 0x0102, f"Guard 3 menu vis for 0x{q:04X} should be 0x0102, got {vis_g3.get(q)}"
             assert vis_g3.get(0x0090) == 0x0104, f"Guard 3 menu vis for 0x0090 should stay 0x0104, got {vis_g3.get(0x0090)}"
             clear_all_hw_guard_flags(g)
@@ -628,7 +629,7 @@ def main() -> None:
             # Guard 5 (0x0646290A..0x06462942): Live Cropping (0x08CB0EF6=1, 0x08CC4B48=1) blocks ALL unlocked QIDs!
             g.wmem(ADDR_LIVE_CROP_EN, b"\x01")
             g.wmem(ADDR_LIVE_CROP_TYPE, b"\x01")
-            for q in (0x00F0, 0x00ED, 0x00F4, 0x0090, 0x00A9, 0x00BC, 0x008B):
+            for q in (0x00ED, 0x00F4, 0x0090, 0x00A9, 0x00BC, 0x008B):
                 _, ok = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
                 assert ok == 0, f"Guard 5 (Live Cropping) MUST block unlocked 0x{q:04X}!"
             clear_all_hw_guard_flags(g)
@@ -646,13 +647,13 @@ def main() -> None:
 
             # HDMI RAW gate (0x06462962..0x06462968): blocks all non-RAW unlocked QIDs
             g.wmem(ADDR_HDMI_RAW_EN, b"\x01")
-            for q in (0x00F0, 0x00ED, 0x0090):
+            for q in (0x00ED, 0x0090):
                 _, ok = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
                 assert ok == 0, f"HDMI RAW gate MUST block unlocked 0x{q:04X}!"
             clear_all_hw_guard_flags(g)
 
             # Sanity: once all guards are cleared, unlocked modes are permitted again!
-            for q in (0x00F0, 0x00ED, 0x0090, 0x00BC):
+            for q in (0x00ED, 0x0090, 0x00BC):
                 _, ok = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
                 assert ok == 1, f"Unlocked 0x{q:04X} failed after clearing guards!"
             print("[PASS] QEMU Test 3 (ALL 6 Stock Pre-Whitelist Hardware/Mode Guards + HDMI RAW Gate): PASS!")
@@ -676,7 +677,7 @@ def main() -> None:
             assert all(ru32(g, va) == 182400 for va in VBV2_ADDRS), "Master OFF must restore VBV2 to 182400!"
             assert ru32(g, ADDR_REC_MAX_SEC) == 0x707, "Master OFF must restore 0x08CC2048 back to 0x707!"
             key(K_CENTER); key(0x00)
-            assert len(read_menu_entries(g)) == 64
+            assert len(read_menu_entries(g)) == 63
             toast_on_200 = get_active_toast(g, h, get_toast_fn)
             assert "265M" not in toast_on_200 and "200M" in toast_on_200, (
                 f"Master ON Toast at 200M must not hardcode 265M! Got: {toast_on_200!r}"
@@ -741,7 +742,7 @@ def main() -> None:
             rc_w = struct.unpack("<4I", g.rmem(rc_1056, 16))
             assert rc_w[0] == 273279 and rc_w[1] == 245951, f"rc12 mismatch: {rc_w}"
 
-            for q, _bps200, exp_bps_265, _hc, label in NTSC_UNLOCKED_MODES[:4]:
+            for q, _bps200, exp_bps_265, _hc, label in NTSC_UNLOCKED_MODES[:3]:
                 _, rec = vq.run_thumb(g, FN_QID_TO_REC_MODE, 0x0A002FF0, {RET_TRAP}, h, r0=q, lr=RET_TRAP)
                 _, bps = vq.run_thumb(g, FN_REC_MODE_GET_BPS, 0x0A002FF0, {RET_TRAP}, h, r0=rec, lr=RET_TRAP)
                 assert bps == exp_bps_265, f"{label} @ 265M: expected {exp_bps_265}, got {bps}"
@@ -760,7 +761,7 @@ def main() -> None:
             # Move up to Row 0 (Master) and press CENTER -> MUST ALSO BE BLOCKED while recording!
             key(K_UP); key(0x00)
             key(K_CENTER); key(0x00)
-            assert len(read_menu_entries(g)) == 64, "Master toggle mutated menu while recording!"
+            assert len(read_menu_entries(g)) == 63, "Master toggle mutated menu while recording!"
             assert ru32(g, VBV2_ADDRS[0]) == 265 * 977, "Master toggle mutated VBV2 while recording!"
             _, p_rec_check2 = vq.run_thumb(g, FN_RCP_PROF, 0x0A002FF0, {RET_TRAP}, h, r0=0x1056, lr=RET_TRAP)
             assert p_rec_check2 == p_265_1056_a, "Active rcp_prof mutated on master toggle while recording!"
@@ -782,18 +783,18 @@ def main() -> None:
             q_no_og = [q for q, _ in read_menu_entries(g)]
             assert len(q_no_og) == 62 and 0x00F0 not in q_no_og and 0x00ED not in q_no_og
             key(K_CENTER); key(0x00)
-            assert len(read_menu_entries(g)) == 64
+            assert len(read_menu_entries(g)) == 63
             menu_order_check(g, ntsc_tpl, "OpenGate OFF->ON")
 
             # Row 3: ALL-I toggle ON -> OFF -> ON
             key(K_DOWN); key(0x00)
             key(K_CENTER); key(0x00)
             q_no_ai = [q for q, _ in read_menu_entries(g)]
-            assert len(q_no_ai) == 46 and 0x0090 not in q_no_ai and 0x00A9 not in q_no_ai
+            assert len(q_no_ai) == 45 and 0x0090 not in q_no_ai and 0x00A9 not in q_no_ai
             assert all(ru32(g, va) == 0x03FA for va in FMT_PATCH_ADDRS_ALLI)
             assert all(ru32(g, va) == 0x03FC for va in FMT_PATCH_ADDRS_EXTRA)
             key(K_CENTER); key(0x00)
-            assert len(read_menu_entries(g)) == 64
+            assert len(read_menu_entries(g)) == 63
             assert all(ru32(g, va) == 0x03FC for va in FMT_PATCH_ADDRS_ALL)
 
             # Test 12: 6K OG oversampled output size + lower-only bitrate (rows 4/5)
@@ -810,7 +811,7 @@ def main() -> None:
             og_assert(g, 2, 0, "4.2K")
             key(K_CENTER); key(0x00)                    # -> 3.84K
             og_assert(g, 3, 0, "3.84K")
-            assert "59.94Hz" in get_active_toast(g, h, get_toast_fn)
+            assert "重选一次录制质量" in get_active_toast(g, h, get_toast_fn)
             key(K_DOWN); key(0x00)                      # Row 5: 6K OG 码率
             key(K_CENTER); key(0x00); key(K_CENTER); key(0x00)  # 200M -> 150M -> 100M
             og_assert(g, 3, 2, "3.84K 100M")
@@ -845,7 +846,10 @@ def main() -> None:
             g.wmem(ADDR_SYS_FREQ_PAL, b"\x01")
             vq.run_thumb(g, FN_MENU_BUILD, 0x0A002FF0, {VA_MENU_BUILD_AFTER_COPY}, h, lr=RET_TRAP)
             pal_qids = [q for q, _ in read_menu_entries(g)]
-            assert len(pal_qids) == 28, f"Expected 28 PAL entries (22+6), got {len(pal_qids)}"
+            assert len(pal_qids) == 27, f"Expected 27 PAL entries (22+5), got {len(pal_qids)}"
+            assert 0x00EF not in pal_qids, "5.4K OpenGate 0x00EF must stay hidden in PAL (#55)"
+            _, ok_ef = vq.run_thumb(g, FN_MENU_QID_ALLOWED, 0x0A002FF0, {RET_TRAP}, h, r0=0x00EF, lr=RET_TRAP)
+            assert ok_ef == 0, "5.4K OpenGate 0x00EF must be rejected by the PAL QID validator (#55)"
             pal_tpl = [struct.unpack_from("<H", g.rmem(0x08A68C84 + i * 8, 2))[0] for i in range(22)]
             print("       PAL MOV order (* = unlocked): " + " | ".join(menu_order_check(g, pal_tpl, "PAL rebuild")))
             for q, exp_bps, _hc, label in PAL_UNLOCKED_MODES:
@@ -897,12 +901,12 @@ def main() -> None:
             assert "VPAT anc=11/11 hk=6/6 fmt=13/13" in log_b and "live=SKIP(0)" in log_b, f"Bad MP4 log: {log_b!r}"
             assert ru16(g, 0x08A6845C) == 0x00FC and ru16(g, 0x08A6846C) == 0x00FD
 
-            # Switching to NTSC MOV immediately exposes all 64 entries!
+            # Switching to NTSC MOV immediately exposes all 63 entries!
             g.wmem(ADDR_ACTIVE_FMT, b"\x06")
             g.wmem(ADDR_SYS_FREQ_PAL, b"\x00")
             vq.run_thumb(g, FN_MENU_BUILD, 0x0A002FF0, {VA_MENU_BUILD_AFTER_COPY}, h, lr=RET_TRAP)
-            assert len(read_menu_entries(g)) == 64
-            print("[PASS] QEMU Test 8 (MP4 Boot Safety): live=SKIP(0), MP4 untouched, switching to MOV exposes 64 entries!")
+            assert len(read_menu_entries(g)) == 63
+            print("[PASS] QEMU Test 8 (MP4 Boot Safety): live=SKIP(0), MP4 untouched, switching to MOV exposes 63 entries!")
 
         # ----------------------------------------------------------------------
         # Run C: Core Firmware Anchor Mismatch Guard -> 0 hooks, 0 writes, err=ANCHOR
