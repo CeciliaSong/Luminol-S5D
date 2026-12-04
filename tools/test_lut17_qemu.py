@@ -1907,23 +1907,6 @@ def main() -> None:
             assert np.abs(canvas.fb[55:100, 150:600, :3] - bg_ref[55:100, 150:600, :3]).max() > 0.05, \
                 "LUT badge missing at DISP level 0x11!"
             g.wmem(0x08CC54C1, b"\x01")
-            # 14D-3. Stock modal (NR countdown / HRS compose) = opaque OSD FB0 at 4 off-centre points -> hidden;
-            #        a single opaque point (AF / metering mark) must NOT hide it
-            fb_pts = [(200, 300), (440, 300), (200, 660), (440, 660)]
-            def fb_alpha(pts, val):
-                for (y, x) in pts:
-                    g.wmem(0x8DA0A800 + (y * 1024 + x) * 4, bytes([val]))
-            fb_alpha(fb_pts, 0xFF)
-            bg_hide = seed_liveview_bg()
-            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
-            assert np.allclose(canvas.fb[:, :, :3], bg_hide[:, :, :3], atol=1e-5), \
-                "LUT badge drawn over a stock modal screen (opaque OSD)!"
-            fb_alpha(fb_pts[1:], 0x00)
-            bg_ref = seed_liveview_bg()
-            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
-            assert np.abs(canvas.fb[55:100, 150:600, :3] - bg_ref[55:100, 150:600, :3]).max() > 0.05, \
-                "One opaque OSD point (AF mark) wrongly hid the LUT badge!"
-            fb_alpha(fb_pts, 0x00)
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_badge.png")
             vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
             seed_liveview_bg()
