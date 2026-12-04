@@ -1132,9 +1132,14 @@ static void key_remote_send(uint32_t held, uint32_t trig, uint32_t rel) {
     if (held) pkt[b] |= m; else pkt[b] &= ~m;
     if (trig) {
         pkt[b + 1u] |= m;
-        if (s_rk_cur.bank == S5_KEY_BANK_B0 && (m & 0x0C000000u)) pb[0x3Fu] = 1u;
-        if (s_rk_cur.bank == S5_KEY_BANK_B1 && (m & 0x00000003u)) pb[0x41u] = 1u;
-        if (s_rk_cur.bank == S5_KEY_BANK_B1 && (m & 0x0000000Cu)) pb[0x42u] = 1u;
+        /* Signed detent count: stock reads the direction from its sign, not from the _l/_r bit
+         * (the lower bit of each pair = left = -1, the upper bit = right = +1) */
+        if (s_rk_cur.bank == S5_KEY_BANK_B0 && (m & 0x0C000000u))
+            pb[0x3Fu] = (m & 0x04000000u) ? 0xFFu : 1u;
+        if (s_rk_cur.bank == S5_KEY_BANK_B1 && (m & 0x00000003u))
+            pb[0x41u] = (m & 0x00000001u) ? 0xFFu : 1u;
+        if (s_rk_cur.bank == S5_KEY_BANK_B1 && (m & 0x0000000Cu))
+            pb[0x42u] = (m & 0x00000004u) ? 0xFFu : 1u;
     }
     if (rel) pkt[b + 3u] |= m;
 #ifndef S5_HOST_TEST
