@@ -351,7 +351,7 @@ def main() -> None:
         action="store_true",
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
-    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "shutoff", "wfm", "custom"]
+    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "shutoff", "timelapse", "wfm", "custom"]
     ap.add_argument(
         "--with-plugin-tests",
         action="store_true",
@@ -456,6 +456,13 @@ def main() -> None:
         "-o", str(host_exe),
     ], check=True)
     subprocess.run([str(host_exe)], check=True)
+    timelapse_test = build_dir / _exe("test_timelapse_ae")
+    subprocess.run([
+        "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+        str(DEVKIT_ROOT / "tests" / "test_timelapse_ae.c"),
+        "-o", str(timelapse_test),
+    ], check=True)
+    subprocess.run([str(timelapse_test)], check=True)
     if args.sanitize_host:
         print("\n--- [Gate 2+] Tier 1 Host-Native Unit Tests (ASan + UBSan) ---")
         host_san_exe = build_dir / _exe("host_mock_test_san")
@@ -551,6 +558,7 @@ def main() -> None:
             "# livend.s5p\n"
             "# hhrs.s5p\n"
             "# shutoff.s5p\n"
+            "# timelaps.s5p  # Time Lapse Shot exposure rules (A mode + Auto ISO)\n"
             "# Beta plugins (opt-in; spktr.s5p is mutually exclusive with lut17.s5p and needs A:\\SPK\\):\n"
             "# spktr.s5p\n"
             "# Self-test plugin (QEMU only):\n"

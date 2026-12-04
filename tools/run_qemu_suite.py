@@ -11,6 +11,7 @@ Suites:
     - wfm      : tools/test_wfm_qemu.py          (8 Hardware WFM/VSC PB1 self-heal + opacity pulse tests)
     - custom   : tools/test_custom_suite_qemu.py (6 5-plugin custom suite + CAS/cinhud/wfm tests)
     - hhrs     : tools/test_hhrs_qemu.py         (9 High Resolution handheld + 16-frame experiment + exposure range tests)
+    - timelapse: tools/test_timelapse_qemu.py    (Time Lapse exposure rules: native menu, stock release + record AE)
     - shutoff  : tools/test_shutoff_qemu.py      (6 power-off shutter curtain close tests)
     - livend   : tools/test_livend_qemu.py       (6 multi-exposure auto-sequence / Live ND tests)
     - devlink  : tools/test_devlink_qemu.py      (10 USB-C PTP DevLink hot-reload & DRAM heap tests)
@@ -64,6 +65,7 @@ SUITE_META = (
     ("custom", "L2", " ~6s", "6 5-plugin custom suite (lut17 + v_patch + wfm + cinhud + dualiso) tests"),
     ("cnlang", "L2", " ~1s", "4 pure-RAM zero-EEPROM 27-language unlock + native Setup priority + PB1 restore tests"),
     ("shutoff","L2", " ~6s", "6 Power-Off Shutter Curtain Close (Off/Once one-shot, real stock MSHUT, guards, teardown) tests"),
+    ("timelapse", "L2", " ~4s", "Time Lapse Shot exposure rules (timelaps.s5p): native menu, stock release and record AE"),
     ("hhrs",   "L2", " ~2s", "9 High Resolution handheld (8-frame IBIS + MODE2, RAM-only 16-frame experiment) + exposure range (hhrs.s5p) hook/restore tests"),
     ("livend", "L2", " ~5s", "6 multi-exposure auto-sequence (livend.s5p) heartbeat tick + stock key press tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
@@ -74,7 +76,7 @@ SUITE_META = (
 ALL_SUITES = tuple(s[0] for s in SUITE_META)
 TIER_MAP = {
     "all": ALL_SUITES,
-    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "livend", "devlink", "allplg"),
+    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "livend", "devlink", "allplg"),
     "l3": ("pvc03v", "deploy"),
 }
 
@@ -178,6 +180,8 @@ def _build_suite_cmd(suite: str, args: argparse.Namespace, qemu_bin: Path) -> li
         return [sys.executable, str(TOOLS_DIR / "test_shutoff_qemu.py"), *common]
     if suite == "hhrs":
         return [sys.executable, str(TOOLS_DIR / "test_hhrs_qemu.py"), *common]
+    if suite == "timelapse":
+        return [sys.executable, str(TOOLS_DIR / "test_timelapse_qemu.py"), *common]
     if suite == "livend":
         return [sys.executable, str(TOOLS_DIR / "test_livend_qemu.py"), *common]
     if suite == "devlink":

@@ -47,7 +47,7 @@ UI_MAX_HUDS = 16
 # Built-in plugin set shipped in plugins/*.c (order = LIST.TXT order used here).
 ALL_PLUGINS = [
     "lut17.s5p", "v_patch.s5p", "spktr.s5p",
-    "wfm.s5p", "cinhud.s5p", "dualiso.s5p", "cn_lang.s5p", "livend.s5p", "hhrs.s5p", "shutoff.s5p",
+    "wfm.s5p", "cinhud.s5p", "dualiso.s5p", "cn_lang.s5p", "livend.s5p", "hhrs.s5p", "timelaps.s5p", "shutoff.s5p",
 ]
 
 
