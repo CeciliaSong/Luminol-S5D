@@ -1822,10 +1822,10 @@ def main() -> None:
             assert phys_tick(b0=0, b0_rep=0x00200000) == 1, "AF Mode auto-repeat was not consumed!"
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_pre, "OpenVG state leak in HUD picker!"
-            # Stock Photo Style picker layout: the live view between the top bar, the right tiles and the
-            # bottom buttons MUST remain 100% untouched (proves ZERO solid vgClear!)
-            assert np.allclose(canvas.fb[130:540, 30:700, :3], bg_ref[130:540, 30:700, :3], atol=1e-5), \
-                "HUD picker overwrote the unobstructed Live View area (possible vgClear leak)!"
+            # Stock Photo Style picker hides the whole stock info OSD: the GUI surface between the top bar,
+            # the right tiles and the return tab MUST be cleared to fully transparent (live view plane shows).
+            assert np.allclose(canvas.fb[130:540, 100:700, :], 0.0, atol=1e-5), \
+                "HUD picker did not clear the stock info OSD to transparent!"
             # Grey top bar ("< name >") and the right parameter tiles MUST render
             diff_in_card = np.abs(canvas.fb[20:60, 200:700, :3] - bg_ref[20:60, 200:700, :3]).max()
             assert diff_in_card > 0.05, "LUT picker top bar did not render (or bounce-closed on repeat)!"

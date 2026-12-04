@@ -4716,14 +4716,6 @@ static void lut17_picker_tile(int32_t y, const char *label, const char *val, uin
     lut17_osd_text(vx, y + 6, 0u, val_col, val);
 }
 
-/* Stock bottom soft button ([DISP.加载/保存] / [设置]): translucent panel, rim, large white text */
-static void lut17_picker_button(int32_t x, int32_t w, const char *txt) {
-    const int32_t y = 566, h = 74;
-    lut17_stock_panel(x, y, w, h);
-    int32_t tw = s_api->gfx_measure_text(0u, txt);
-    lut17_osd_text(x + (w - tw) / 2, y + 12, 0u, S5_UI_COL_WHITE, txt);
-}
-
 /* Open state: the stock Photo Style picker layout (pixel-matched to the S5D 照片格调 screen):
  * grey top bar with '<' [ name ] '>', right-hand parameter tiles, bottom-left return tab.
  * Front dial / left-right = LUT, rear dial / up-down = strength, SET = keep, return = cancel. */
@@ -4735,6 +4727,12 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     uint32_t vsel = lut17_row_to_vis(sel, ft, &sel_found);
     uint32_t vtotal = lut17_vis_count(ft);
     int native = lut17_has_native_gfx();
+
+    /* 0. Stock picker hides the whole info OSD (top/bottom icons, touch tabs) and leaves only live view.
+     *    We draw last (eglSwap), so clear the GUI surface to transparent (vgClear, no blending) first;
+     *    the stock page compose repaints its icons on the next frame after the picker closes. */
+    if (s_api->gfx_rect_rgba8)
+        s_api->gfx_rect_rgba8(0, 0, 1920, 1200, 0u, 0u, 0u, 0u);
 
     /* 1. Top bar + orange-framed name box */
     s_api->gfx_fill_rrect(24, 0, 912, 83, 0, PICK_PANEL_RGBA);
@@ -4791,11 +4789,9 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     if (ft != LUT_STYLE_NONE)
         lut17_picker_tile(306, "格调", (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--", S5_UI_COL_WHITE);
 
-    /* 3. Bottom: stock return tab + key hint (stock [DISP.] button look) */
+    /* 3. Bottom: stock return tab only (front/rear dial + SET need no on-screen hint) */
     if (native)
         s_api->gfx_draw_native(S5_GFX_NATIVE_RETURN, 0, 0, 0, 0, 0u);
-    lut17_picker_button(117, 302, "前/后拨轮");
-    lut17_picker_button(821, 128, "确定");
 }
 
 static int lut17_is_live_shooting(void) {
