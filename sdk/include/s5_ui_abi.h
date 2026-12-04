@@ -86,6 +86,14 @@ typedef enum {
 #define S5_UI_COL_ACCENT_BLUE     8u    /* Panasonic S5 Setup sub-page title blue (#468CFF) */
 #define S5_UI_COL_ACCENT_RED      9u    /* Panasonic S5 Photo/Video sub-page title red (#FF3C28) */
 
+/* S5CoreApi.gfx_draw_native kinds: stock S5D glyphs for plugin HUD overlays */
+#define S5_GFX_NATIVE_RETURN      1u    /* bottom-left U-turn return tab (x/y/w/h ignored) */
+#define S5_GFX_NATIVE_CHEVRON_L   2u    /* Photo Style picker '<' centred at (x, y) */
+#define S5_GFX_NATIVE_CHEVRON_R   3u    /* Photo Style picker '>' centred at (x, y) */
+#define S5_GFX_NATIVE_TRI_DOWN    4u    /* small outline down triangle centred at (x, y) */
+#define S5_GFX_NATIVE_FRAME       5u    /* 3px square outline x,y,w,h; arg = RGBA8 */
+#define S5_GFX_NATIVE_OSD_TEXT    6u    /* live-view OSD text with black outline; w = style, h = color_id, arg = utf8 ptr */
+
 /* Built-in UI visual themes (persisted under __core__ in A:\S5_UD_A.BIN) */
 #define S5_UI_THEME_S5_SUBPAGE    0u    /* Authentic S5 Power Save Mode sub-page + right drawer (default) */
 #define S5_UI_THEME_MINIMAL       1u    /* Original Luminol minimal pure-black layout */
@@ -402,6 +410,7 @@ void       s5_ui_render_overlay(uint32_t dpy, uint32_t surf);
 void       s5_ui_gfx_fill_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint32_t rgba8);
 void       s5_ui_gfx_draw_text(int32_t x, int32_t y, uint8_t style, uint8_t color_id, const char *utf8);
 int32_t    s5_ui_gfx_measure_text(uint8_t style, const char *utf8);
+void       s5_ui_gfx_draw_native(uint32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t arg);
 
 /* Internal touch actions emitted by the current rendered hit regions. */
 enum {

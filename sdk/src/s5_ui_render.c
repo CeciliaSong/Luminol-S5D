@@ -226,6 +226,7 @@ uint16_t s5_ui_touch_hit(uint32_t x, uint32_t y, uint32_t width, uint32_t height
     return result;
 }
 static int32_t           s_cur_surf_h = 640;
+static int32_t           s_cur_vp_h   = 640;
 static S5UiHandle        s_render_vis_ids[S5_UI_MAX_ITEMS];
 static S5UiRailView      s_render_rail;
 
@@ -1624,6 +1625,55 @@ void s5_ui_gfx_draw_text(int32_t x, int32_t y, uint8_t style, uint8_t color_id, 
     ui_draw_text_col(s_cur_surf_h, (uint32_t)color_id, (uint32_t)style, x, y, utf8);
 }
 
+/* Stock S5D glyphs for plugin HUDs (exposed via S5CoreApi.gfx_draw_native) so a plugin can build a
+ * native-looking overlay (e.g. the Photo Style picker look) without re-drawing vector icons itself. */
+void s5_ui_gfx_draw_native(uint32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t arg) {
+    if (!g_ui_state.gpu_ready || !g_ui_state.paint_fill || !g_ui_state.paint_stroke)
+        return;
+    if (kind == S5_GFX_NATIVE_RETURN) {
+        ui_draw_s5_return_icon(s_cur_surf_h, s_cur_vp_h, C_S5_WHITE_FG);
+        return;
+    }
+    if (kind == S5_GFX_NATIVE_CHEVRON_L || kind == S5_GFX_NATIVE_CHEVRON_R) {
+        /* Stock Photo Style picker '<' / '>' : 16 x 48 open chevron, 3.5px stroke, centred at (x, y) */
+        static const int8_t chev_l[6] = {  8, -24,  -8, 0,   8, 24 };
+        static const int8_t chev_r[6] = { -8, -24,   8, 0,  -8, 24 };
+        ui_ico_stroke_poly(s_cur_surf_h, x, y, (kind == S5_GFX_NATIVE_CHEVRON_L) ? chev_l : chev_r,
+                           3u, F32_3_5, C_S5_WHITE_FG);
+        return;
+    }
+    if (kind == S5_GFX_NATIVE_TRI_DOWN) {
+        static const int8_t tri[8] = { -11, -6,  11, -6,  0, 6,  -11, -6 };
+        ui_ico_stroke_poly(s_cur_surf_h, x, y, tri, 4u, 0x40000000u /* 2.0f */, C_S5_WHITE_FG);
+        return;
+    }
+    if (kind == S5_GFX_NATIVE_FRAME && w > 0 && h > 0) {
+        /* Square-cornered outline, line width 3px (stock focus frame), colour = arg (RGBA8) */
+        uint32_t col[4] = {
+            ui_u8_to_f32((uint8_t)((arg >> 24) & 0xFFu)),
+            ui_u8_to_f32((uint8_t)((arg >> 16) & 0xFFu)),
+            ui_u8_to_f32((uint8_t)((arg >>  8) & 0xFFu)),
+            ui_u8_to_f32((uint8_t)((arg      ) & 0xFFu)),
+        };
+        ui_set_solid(g_ui_state.paint_fill, col);
+        ui_draw_rect(s_cur_surf_h, x, y, w, 3, VG_FILL_PATH);
+        ui_draw_rect(s_cur_surf_h, x, y + h - 3, w, 3, VG_FILL_PATH);
+        ui_draw_rect(s_cur_surf_h, x, y + 3, 3, h - 6, VG_FILL_PATH);
+        ui_draw_rect(s_cur_surf_h, x + w - 3, y + 3, 3, h - 6, VG_FILL_PATH);
+        return;
+    }
+    if (kind == S5_GFX_NATIVE_OSD_TEXT && arg) {
+        /* Live-view OSD text: stock #DCDCDC glyphs with a 2px black outline (no background box) */
+        const char *s = (const char *)(uintptr_t)arg;
+        uint32_t style = (uint32_t)(w & 0xFF);
+        static const int8_t off[8][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,1} };
+        for (uint32_t i = 0u; i < 8u; ++i)
+            ui_draw_text_col(s_cur_surf_h, S5_UI_COL_DARK, style, x + off[i][0], y + off[i][1], s);
+        ui_draw_text_col(s_cur_surf_h, (h > 0) ? (uint32_t)h : S5_UI_COL_WHITE, style, x, y, s);
+        return;
+    }
+}
+
 static void ui_fmt_page_counter(char *dst, uint32_t max_len, uint32_t cur_p, uint32_t tot_p) {
     if (max_len < 6u) return;
     if (cur_p > 99u) cur_p = 99u;
@@ -2936,6 +2986,7 @@ void s5_ui_render_overlay(uint32_t dpy, uint32_t surf) {
     ui_resolve_visible_viewport(surf, surf_w, surf_h, &vp_w, &vp_h);
     /* OpenVG bottom-up Y flip MUST use full EGL surf_h (768), while layout uses visible vp_w x vp_h (960x640)! */
     s_cur_surf_h = surf_h;
+    s_cur_vp_h   = vp_h;
 
     /* Capture any pre-existing OpenVG error before our overlay touches state */
     (void)ui_check_vg_err(S5_UI_VG_STAGE_PRE, cur_ctx, surf);

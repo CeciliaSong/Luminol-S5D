@@ -230,6 +230,8 @@ typedef struct {
     int              (*tick_remove)(int slot);
     int              (*key_remote_press)(uint32_t bank, uint32_t mask, uint32_t hold_polls);
     uint32_t         (*key_remote_pending)(void);
+    /* Stock S5D glyphs for HUD overlays (v2 extension; check struct_size). kind = S5_GFX_NATIVE_* */
+    void             (*gfx_draw_native)(uint32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t arg);
 } S5CoreApi;
 
 typedef int  (*s5_plugin_init_fn)(const S5CoreApi *api); /* return 0=ok */

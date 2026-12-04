@@ -155,6 +155,7 @@ static const S5CoreApi g_core_api = {
     .tick_remove              = s5_key_tick_remove,
     .key_remote_press         = s5_key_remote_press,
     .key_remote_pending       = s5_key_remote_pending,
+    .gfx_draw_native          = s5_ui_gfx_draw_native,
 };
 
 static volatile S5BootstrapEnv *s_boot_env       = 0;
