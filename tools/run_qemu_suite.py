@@ -10,7 +10,7 @@ Suites:
     - lut17    : tools/test_lut17_qemu.py        (13 pixel-exact 17^3/33^3 LUT + DAG + DCCIMVAC tests)
     - wfm      : tools/test_wfm_qemu.py          (8 Hardware WFM/VSC PB1 self-heal + opacity pulse tests)
     - custom   : tools/test_custom_suite_qemu.py (6 5-plugin custom suite + CAS/cinhud/wfm tests)
-    - hhrs     : tools/test_hhrs_qemu.py         (4 handheld High Resolution menu toggle tests)
+    - hhrs     : tools/test_hhrs_qemu.py         (8 High Resolution handheld + exposure range tests)
     - shutoff  : tools/test_shutoff_qemu.py      (6 power-off shutter curtain close tests)
     - livend   : tools/test_livend_qemu.py       (6 multi-exposure auto-sequence / Live ND tests)
     - devlink  : tools/test_devlink_qemu.py      (10 USB-C PTP DevLink hot-reload & DRAM heap tests)
@@ -64,7 +64,7 @@ SUITE_META = (
     ("custom", "L2", " ~6s", "6 5-plugin custom suite (lut17 + v_patch + wfm + cinhud + dualiso) tests"),
     ("cnlang", "L2", " ~1s", "4 pure-RAM zero-EEPROM 27-language unlock + native Setup priority + PB1 restore tests"),
     ("shutoff","L2", " ~6s", "6 Power-Off Shutter Curtain Close (Off/Once one-shot, real stock MSHUT, guards, teardown) tests"),
-    ("hhrs",   "L2", " ~2s", "4 handheld High Resolution menu toggle (hhrs.s5p) RAM-only apply/restore tests"),
+    ("hhrs",   "L2", " ~2s", "8 High Resolution handheld (8-frame IBIS + MODE2) + exposure range (hhrs.s5p) hook/restore tests"),
     ("livend", "L2", " ~5s", "6 multi-exposure auto-sequence (livend.s5p) heartbeat tick + stock key press tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
     ("allplg", "L2", " ~8s", "All built-in plugins co-load from one LIST.TXT (UI page/item table capacity guard)"),
