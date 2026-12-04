@@ -81,7 +81,7 @@ def main() -> None:
                 notify[0] += 1
 
             h[0x0645CED6] = hle_notify
-            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
+            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E, 0x06475E66]:
                 g.bp(a)
 
             g.wmem(VA_HANDHELD, b"\x00")
@@ -143,7 +143,19 @@ def main() -> None:
             assert (store(), hh()) == (0, 0), f"unload did not restore: store={store()} mirror={hh()}"
             print("[PASS] Test 4 (hot unload restores store + mirror)")
 
-    print(f"[DONE] ALL 4/4 hhrs.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
+            # 5. Core: AF-ON zoom mirror 0x08CC57E1 is re-synced from its store 0x062AFD61 (stock setter
+            #    semantics) by the uiTSK heartbeat, ~2.5 Hz.
+            g.wmem(0x062AFD61, b"\x01")
+            g.wmem(0x08CC57E1, b"\x00")
+            t_ms = 1000
+            for _ in range(24):
+                t_ms += 60
+                g.wmem(0x08AB6394, struct.pack("<I", t_ms))
+                vq.run_thumb(g, 0x06475E62, 0x0A002FF0, {0x06475E66}, h)
+            assert g.rmem(0x08CC57E1, 1)[0] == 1, "Core did not re-sync the AF-ON mirror"
+            print("[PASS] Test 5 (Core heartbeat re-syncs AF-ON mirror 0x08CC57E1 from 0x062AFD61)")
+
+    print(f"[DONE] ALL 5/5 hhrs.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
 
 
 if __name__ == "__main__":

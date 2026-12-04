@@ -2546,6 +2546,31 @@ static void ui_hook_soft_key(uint32_t *ev) {
 }
 
 static int  ui_try_install_postboot1_hooks(void);
+
+/* AF-ON zoom (Fn function 0xC3) only runs when mirror 0x08CC57E1 == 1. Every stock writer of that
+ * mirror (setter 0x06631628, 0x0655C278) copies the store byte 0x062AFD61 verbatim, so the two can
+ * only differ when the boot-time sync was skipped: seen on DC-S5D after a Luminol boot (zoom dead
+ * until an AF-S/AF-C change re-ran the setter). Re-sync verbatim, fingerprint-guarded, ~2.5 Hz. */
+#define VA_AFON_SETTER       0x06631628u
+#define VA_AFON_STORE_U8     0x062AFD61u
+#define VA_AFON_MIRROR_U8    0x08CC57E1u
+static int8_t s_afon_fp = -1;
+static void ui_fw_sync_afon_mirror(void) {
+    if (s_afon_fp < 0) {
+        const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)VA_AFON_SETTER;
+        s_afon_fp = (p[0] == 0x78214AB9u &&                                   /* ldr r2,=; ldrb r1,[r4] */
+                     *(const volatile uint32_t *)(uintptr_t)0x06631910u == VA_AFON_STORE_U8 &&
+                     *(const volatile uint32_t *)(uintptr_t)0x06631914u == VA_AFON_MIRROR_U8) ? 1 : 0;
+    }
+    if (s_afon_fp != 1)
+        return;
+    uint8_t st = *(const volatile uint8_t *)(uintptr_t)VA_AFON_STORE_U8;
+    volatile uint8_t *mir = (volatile uint8_t *)(uintptr_t)VA_AFON_MIRROR_U8;
+    if (*mir != st) {
+        *mir = st;
+        s5_dmb_sy();
+    }
+}
 extern void s5_devlink_poll_heal(void);
 extern void s5_photo_poll_heal(void);
 
@@ -2573,6 +2598,7 @@ static void ui_hook_heartbeat(void) {
             }
             if ((++s_hb_div & 7u) == 0u) {
                 (void)ui_try_install_postboot1_hooks();
+                ui_fw_sync_afon_mirror();
                 s5_devlink_poll_heal();
                 s5_photo_poll_heal();
             }
