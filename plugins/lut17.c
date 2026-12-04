@@ -4687,27 +4687,41 @@ static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
     lut17_osd_text(160, 58, 1u, paused ? S5_UI_COL_MUTED : S5_UI_COL_WHITE, line);
 }
 
+/* Stock Photo Style picker colours, pixel-sampled from a DevLink capture of the S5D 照片格调 screen
+ * (premultiplied FB): panels = black @ alpha 128, panel rims = white @ alpha 76 (3 px), 2 px clear gap.
+ * The stock page compose redraws this OSD layer every frame, so translucent fills do not accumulate. */
+#define PICK_PANEL_RGBA  0x00000080u
+#define PICK_RIM_RGBA    0xFFFFFF4Cu
+#define PICK_FRAME_RGBA  0xFFB316FFu
+
+/* Square panel with a 3 px translucent rim; rim and body never overlap (exact stock alpha) */
+static void lut17_stock_panel(int32_t x, int32_t y, int32_t w, int32_t h) {
+    s_api->gfx_fill_rrect(x, y, w, 3, 0, PICK_RIM_RGBA);
+    s_api->gfx_fill_rrect(x, y + h - 3, w, 3, 0, PICK_RIM_RGBA);
+    s_api->gfx_fill_rrect(x, y + 3, 3, h - 6, 0, PICK_RIM_RGBA);
+    s_api->gfx_fill_rrect(x + w - 3, y + 3, 3, h - 6, 0, PICK_RIM_RGBA);
+    s_api->gfx_fill_rrect(x + 3, y + 3, w - 6, h - 6, 0, PICK_PANEL_RGBA);
+}
+
 /* One right-column parameter tile of the stock Photo Style picker (228 x 57, grey, light border) */
 static void lut17_picker_tile(int32_t y, const char *label, const char *val, uint8_t val_col) {
-    const int32_t x = 723, w = 228, h = 57;
-    s_api->gfx_fill_rrect(x, y, w, h, 0, 0xB4B4B4FFu);
-    s_api->gfx_fill_rrect(x + 2, y + 2, w - 4, h - 4, 0, 0x7F7F7FFFu);
-    /* Stock tile: small label (icon column) left, outlined OSD value centred on x=860 */
-    lut17_osd_text(x + 12, y + 12, 1u, S5_UI_COL_WHITE, label);
-    int32_t vw = s_api->gfx_measure_text(2u, val);
+    const int32_t x = 722, w = 230, h = 59;
+    lut17_stock_panel(x, y, w, h);
+    /* Stock tile: icon column on the left (here a short label), large value centred on x=860 */
+    lut17_osd_text(x + 12, y + 14, 1u, S5_UI_COL_WHITE, label);
+    int32_t vw = s_api->gfx_measure_text(0u, val);
     int32_t vx = 860 - vw / 2;
     if (vx + vw > x + w - 8) vx = x + w - 8 - vw;
     if (vx < x + 96) vx = x + 96;
-    lut17_osd_text(vx, y + 8, 2u, val_col, val);
+    lut17_osd_text(vx, y + 6, 0u, val_col, val);
 }
 
-/* Stock bottom soft-button look ([DISP.保存] / [设置]): grey rounded, light rim, outlined text */
+/* Stock bottom soft button ([DISP.加载/保存] / [设置]): translucent panel, rim, large white text */
 static void lut17_picker_button(int32_t x, int32_t w, const char *txt) {
-    const int32_t y = 566, h = 68;
-    s_api->gfx_fill_rrect(x, y, w, h + 8, 8, 0xB4B4B4FFu);
-    s_api->gfx_fill_rrect(x + 2, y + 2, w - 4, h + 4, 7, 0x7F7F7FFFu);
-    int32_t tw = s_api->gfx_measure_text(1u, txt);
-    lut17_osd_text(x + (w - tw) / 2, y + 18, 1u, S5_UI_COL_WHITE, txt);
+    const int32_t y = 566, h = 74;
+    lut17_stock_panel(x, y, w, h);
+    int32_t tw = s_api->gfx_measure_text(0u, txt);
+    lut17_osd_text(x + (w - tw) / 2, y + 12, 0u, S5_UI_COL_WHITE, txt);
 }
 
 /* Open state: the stock Photo Style picker layout (pixel-matched to the S5D 照片格调 screen):
@@ -4723,11 +4737,11 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     int native = lut17_has_native_gfx();
 
     /* 1. Top bar + orange-framed name box */
-    s_api->gfx_fill_rrect(24, 0, 912, 82, 0, 0x7F7F7FFFu);
+    s_api->gfx_fill_rrect(24, 0, 912, 83, 0, PICK_PANEL_RGBA);
     if (native) {
         s_api->gfx_draw_native(S5_GFX_NATIVE_CHEVRON_L, 65, 41, 0, 0, 0u);
         s_api->gfx_draw_native(S5_GFX_NATIVE_CHEVRON_R, 893, 41, 0, 0, 0u);
-        s_api->gfx_draw_native(S5_GFX_NATIVE_FRAME, 110, 5, 740, 72, 0xFFB316FFu);
+        s_api->gfx_draw_native(S5_GFX_NATIVE_FRAME, 109, 5, 742, 73, PICK_FRAME_RGBA);
         s_api->gfx_draw_native(S5_GFX_NATIVE_TRI_DOWN, 480, 96, 0, 0, 0u);
     } else {
         s_api->gfx_fill_rrect(110, 5, 740, 3, 0, 0xFFB316FFu);
@@ -4746,9 +4760,9 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
         int32_t tw = s_api->gfx_measure_text(0u, name);
         int32_t bx = 120, bw = 720;
         if (tw <= bw)
-            s_api->gfx_draw_text(bx + (bw - tw) / 2, 17, 0u, S5_UI_COL_WHITE, name);
+            s_api->gfx_draw_text(bx + (bw - tw) / 2, 14, 0u, S5_UI_COL_WHITE, name);
         else
-            lut17_draw_text_trunc(bx, 17, 0u, S5_UI_COL_WHITE, bw, 0, name);
+            lut17_draw_text_trunc(bx, 14, 0u, S5_UI_COL_WHITE, bw, 0, name);
     }
 
     /* 2. Right-hand tiles: position, strength, grid */
@@ -4762,7 +4776,7 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
         str_append(buf, &p, sizeof(buf), "/");
         str_append_u32(buf, &p, sizeof(buf), (vtotal > 0u) ? (vtotal - 1u) : 0u);
     }
-    lut17_picker_tile(123, "LUT", buf, S5_UI_COL_WHITE);
+    lut17_picker_tile(122, "LUT", buf, S5_UI_COL_WHITE);
 
     int32_t pct = s_strength;
     if (pct < 0) pct = 0;
@@ -4780,8 +4794,8 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     /* 3. Bottom: stock return tab + key hint (stock [DISP.] button look) */
     if (native)
         s_api->gfx_draw_native(S5_GFX_NATIVE_RETURN, 0, 0, 0, 0, 0u);
-    lut17_picker_button(118, 380, "前拨轮 LUT  后拨轮 强度");
-    lut17_picker_button(822, 126, "确定");
+    lut17_picker_button(117, 302, "前/后拨轮");
+    lut17_picker_button(821, 128, "确定");
 }
 
 static int lut17_is_live_shooting(void) {

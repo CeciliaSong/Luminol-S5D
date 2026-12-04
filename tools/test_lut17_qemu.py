@@ -1871,6 +1871,12 @@ def main() -> None:
             seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_open.png")
+            # Same picker in the camera's default stock theme (S5 sub-page fonts), for visual review
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            seed_liveview_bg()
+            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_stock_theme.png")
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
             ex_after = read_exif_sw_hud()
             assert "Cinema TealOrange" in ex_after and "(80%)" in ex_after, f"Unexpected EXIF after HUD pick: {ex_after!r}"
 
@@ -1888,6 +1894,11 @@ def main() -> None:
             badge_diff = np.abs(canvas.fb[55:100, 150:600, :3] - bg_ref[55:100, 150:600, :3]).max()
             assert badge_diff > 0.05, "Collapsed 1-line LUT OSD line was not rendered!"
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_badge.png")
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            seed_liveview_bg()
+            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            canvas.save_png(DEVKIT_ROOT / "out" / "lut17_badge_stock_theme.png")
+            vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
 
             # Verify shooting with Cinema TealOrange @ 80% selected from HUD actually bakes pixels accurately!
             g.wmem(Y_ADDR, orig_y)
