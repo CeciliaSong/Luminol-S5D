@@ -4830,9 +4830,9 @@ static int lut17_stock_info_shown(void) {
 }
 
 /* Stock modal screens (slow-shutter NR countdown, "生成高分辨率图像", monitor panel) hide the info OSD
- * behind a dim (alpha >= 128) layer, while live view keeps the OSD centre transparent. No shared state flag
+ * behind an opaque layer, while live view keeps the OSD centre transparent. No shared state flag
  * exists for these (DevLink diffs of 7 MiB RAM), so sample the scanned-out OSD FB0 through its
- * uncached alias: 4 off-centre points all dimmed = stock modal up (AF/metering marks hit <= 1). */
+ * uncached alias: 4 off-centre points all opaque = stock modal up (AF/metering marks hit <= 1). */
 #define VA_OSD_FB0_UNCACHED   0x8DA0A800u
 #define OSD_FB_STRIDE_PX      1024u
 
@@ -4841,7 +4841,7 @@ static int lut17_stock_modal_up(void) {
     for (uint32_t i = 0u; i < 4u; ++i) {
         uint32_t off = ((uint32_t)pts[i][0] * OSD_FB_STRIDE_PX + pts[i][1]) * 4u;
         uint8_t a = *(const volatile uint8_t *)(uintptr_t)(VA_OSD_FB0_UNCACHED + off); /* [A,B,G,R] */
-        if (a < 0x80u) /* modal dim = alpha 128 (USB-power notice) or 255 (NR / HRS compose) */
+        if (a != 0xFFu)
             return 0;
     }
     return 1;
