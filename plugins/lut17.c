@@ -4829,6 +4829,24 @@ static int lut17_stock_info_shown(void) {
     return ((v & 0x01u) != 0u && (v & 0x0Cu) == 0u) ? 1 : 0;
 }
 
+/* Stock modal screens (slow-shutter NR countdown, "生成高分辨率图像", monitor panel) hide the info OSD
+ * behind an opaque layer, while live view keeps the OSD centre transparent. No shared state flag
+ * exists for these (DevLink diffs of 7 MiB RAM), so sample the scanned-out OSD FB0 through its
+ * uncached alias: 4 off-centre points all opaque = stock modal up (AF/metering marks hit <= 1). */
+#define VA_OSD_FB0_UNCACHED   0x8DA0A800u
+#define OSD_FB_STRIDE_PX      1024u
+
+static int lut17_stock_modal_up(void) {
+    static const uint16_t pts[4][2] = { { 200u, 300u }, { 440u, 300u }, { 200u, 660u }, { 440u, 660u } };
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        uint32_t off = ((uint32_t)pts[i][0] * OSD_FB_STRIDE_PX + pts[i][1]) * 4u;
+        uint8_t a = *(const volatile uint8_t *)(uintptr_t)(VA_OSD_FB0_UNCACHED + off); /* [A,B,G,R] */
+        if (a != 0xFFu)
+            return 0;
+    }
+    return 1;
+}
+
 static void lut17_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     (void)ctx;
     if (s_unloading || !s_api || !s_api->gfx_fill_rrect || !s_api->gfx_draw_text || !s_api->gfx_measure_text)
@@ -4839,7 +4857,7 @@ static void lut17_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     }
     if (s_picker_open)
         lut17_hud_render_picker(surf_w, surf_h);
-    else if (lut17_stock_info_shown())
+    else if (lut17_stock_info_shown() && !lut17_stock_modal_up())
         lut17_hud_render_badge(surf_w, surf_h); /* follows the stock info OSD (DISP) */
 }
 
