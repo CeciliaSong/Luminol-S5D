@@ -119,6 +119,9 @@ def main() -> None:
             g.wmem(VA_HH_STORE, b"\x01")   # leftover from a v2 test build
             g.wmem(VA_HANDHELD, b"\x01")
             g.wmem(VA_HRS_ACTIVE, b"\x00")
+            # Stock keeps the capture callback slot set while idle in HRS (DC-S5D boot straight into HRS):
+            # it must NOT count as busy, or the plugin refuses to start.
+            g.wmem(0x08AA7EF8, struct.pack("<I", 0x067FC1B7))
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             led = vq.read_ledger(g, ledger_addr)
@@ -289,7 +292,18 @@ def main() -> None:
                 g.wmem(0x08AB6394, struct.pack("<I", t_ms))
                 vq.run_thumb(g, 0x06475E62, 0x0A002FF0, {0x06475E66}, h)
             assert g.rmem(0x08CC57E1, 1)[0] == 1, "Core did not re-sync the AF-ON mirror"
-            print("[PASS] Test 8 (Core heartbeat re-syncs AF-ON mirror 0x08CC57E1 from 0x062AFD61)")
+            # Second AF-ON gate: function-ID mirrors 0x08CC5538/553A/561A stuck at 0x8b after a cold boot
+            g.wmem(0x062AFAB8, struct.pack("<HH", 0x1C, 0xF1))
+            g.wmem(0x062AFB9A, struct.pack("<H", 0x51))
+            g.wmem(0x08CC5538, struct.pack("<HH", 0x8B, 0x8B))
+            g.wmem(0x08CC561A, struct.pack("<H", 0x8B))
+            for _ in range(24):
+                t_ms += 60
+                g.wmem(0x08AB6394, struct.pack("<I", t_ms))
+                vq.run_thumb(g, 0x06475E62, 0x0A002FF0, {0x06475E66}, h)
+            assert struct.unpack("<HHH", g.rmem(0x08CC5538, 4) + g.rmem(0x08CC561A, 2)) == (0x1C, 0xF1, 0x51), \
+                "Core did not re-sync the AF-ON function-ID mirrors"
+            print("[PASS] Test 8 (Core heartbeat re-syncs AF-ON mirrors 0x08CC57E1 and function IDs 5538/553A/561A)")
 
     print(f"[DONE] ALL 9/9 hhrs.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
 

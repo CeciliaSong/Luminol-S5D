@@ -46,7 +46,6 @@
 #define VA_CAPTURE_PLAN       0x08CD0940u /* {mode, route, ., ., ., frames} published by 0x0681922A */
 #define VA_CAPTURE_SESSION_U8 0x08AA7A74u
 #define VA_CAPTURE_WAITER     0x08AA7A8Cu
-#define VA_CAPTURE_CALLBACK   0x08AA7EF8u
 #define VA_MOVIE_REC_U8       0x0B3939D8u
 
 #define PLAN_SINGLE           0x100u
@@ -129,6 +128,7 @@ _Static_assert(offsetof(HrFusionArgs, motion_processing) == 0xCu, "stock fusion 
 
 static const S5CoreApi *s_api = 0;
 static uint8_t  s_fw_ok = 0u;
+static uint8_t  s_busy_at_load = 0u;  /* fingerprints fine, but a capture was running at load */
 static uint8_t  s_hooked = 0u;
 static int32_t  s_handheld = 0;       /* menu value, 1 = on */
 static int32_t  s_expo = 1;           /* menu value, 1 = extended (default) */
@@ -158,9 +158,12 @@ static uint32_t rd32(uint32_t va) { return *(const volatile uint32_t *)(uintptr_
 
 static int in_hrs(void) { return rd8(VA_HRS_ACTIVE_U8) == 1u; }
 
+/* Capture session + waiter only. The callback slot 0x08AA7EF8 is NOT a busy flag: stock registers it
+ * on HRS entry and keeps it while idle (DC-S5D, 2026-12-04: booting straight into HRS left it set and
+ * the plugin refused to start). */
 static int camera_idle(void) {
     return rd8(VA_CAPTURE_SESSION_U8) == 0u && rd32(VA_CAPTURE_WAITER) == 0u &&
-           rd32(VA_CAPTURE_CALLBACK) == 0u && rd8(VA_MOVIE_REC_U8) == 0u;
+           rd8(VA_MOVIE_REC_U8) == 0u;
 }
 
 static int handheld_on(void) {
@@ -389,7 +392,7 @@ static void fmt_status(void *ctx, char *buf, uint32_t cap) {
     uint32_t p = 0u;
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
-    if (!s_fw_ok) { s5_str_append(buf, &p, cap, "固件不匹配,未启用"); return; }
+    if (!s_fw_ok) { s5_str_append(buf, &p, cap, s_busy_at_load ? "加载时相机忙,重启后生效" : "固件不匹配,未启用"); return; }
     s5_str_append(buf, &p, cap, in_hrs() ? "高分辨率:开" : "高分辨率:关");
     if (s_exp16) {
         s5_str_append(buf, &p, cap, " 16帧实验");
@@ -457,7 +460,11 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_applied = 0u;
     s_hook_n = 0u;
     s_hooked = 0u;
-    s_fw_ok = (fw_verify() && camera_idle()) ? 1u : 0u;
+    {
+        int fw = fw_verify();
+        s_busy_at_load = (fw && !camera_idle()) ? 1u : 0u;
+        s_fw_ok = (fw && !s_busy_at_load) ? 1u : 0u;
+    }
 
     if (api->register_deinit(hh_on_deinit) != 0)
         return -2;
