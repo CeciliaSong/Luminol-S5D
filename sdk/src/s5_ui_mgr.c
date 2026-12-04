@@ -2555,7 +2555,39 @@ static int  ui_try_install_postboot1_hooks(void);
 #define VA_AFON_STORE_U8     0x062AFD61u
 #define VA_AFON_MIRROR_U8    0x08CC57E1u
 static int8_t s_afon_fp = -1;
+
+/* Second AF-ON gate (DC-S5D, 2026-12-04, probed on camera): 0x0669BEE2 -> 0x066B492A reads a u16
+ * function ID from one of three mirror slots (selected by 0x08CC4B76: 6 -> 0x08CC553A, 7 -> 0x08CC561A,
+ * else 0x08CC5538) and 0x066B3BD2 rejects zoom when that ID's class is 6. The only stock writer
+ * 0x0666938E stores each slot to both its store (0x062AFABA / 0x062AFB9A / 0x062AFAB8) and mirror.
+ * After a cold boot without USB all three mirrors held 0x8b (class 6) while the stores held the real
+ * IDs, so AF-ON stayed dead until USB or an AF-S/AF-C change rewrote them. Re-sync store -> mirror. */
+#define VA_FID_WRITER        0x0666938Eu
+static int8_t s_fid_fp = -1;
+static void ui_fw_sync_afon_func_ids(void) {
+    static const uint32_t pairs[3][2] = {
+        { 0x062AFAB8u, 0x08CC5538u }, { 0x062AFABAu, 0x08CC553Au }, { 0x062AFB9Au, 0x08CC561Au },
+    };
+    if (s_fid_fp < 0) {
+        s_fid_fp = (*(const volatile uint32_t *)(uintptr_t)VA_FID_WRITER == 0x780148AEu &&   /* ldr r0,=; ldrb r1,[r0] */
+                    *(const volatile uint32_t *)(uintptr_t)0x06669644u == 0x062AFA08u &&
+                    *(const volatile uint32_t *)(uintptr_t)0x06669648u == 0x08CC4B76u &&
+                    *(const volatile uint32_t *)(uintptr_t)0x0666964Cu == 0x08CC0DA0u) ? 1 : 0;
+    }
+    if (s_fid_fp != 1)
+        return;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        uint16_t st = *(const volatile uint16_t *)(uintptr_t)pairs[i][0];
+        volatile uint16_t *mir = (volatile uint16_t *)(uintptr_t)pairs[i][1];
+        if (st < 0x200u && *mir != st) {
+            *mir = st;
+            s5_dmb_sy();
+        }
+    }
+}
+
 static void ui_fw_sync_afon_mirror(void) {
+    ui_fw_sync_afon_func_ids();
     if (s_afon_fp < 0) {
         const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)VA_AFON_SETTER;
         s_afon_fp = (p[0] == 0x78214AB9u &&                                   /* ldr r2,=; ldrb r1,[r4] */
