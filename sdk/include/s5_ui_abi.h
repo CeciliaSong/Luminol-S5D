@@ -32,7 +32,7 @@
 #define S5_UI_SUBPAGE_ROWS        6u         /* Authentic S5 Power Save Mode sub-page rows (above bottom-left return icon) */
 #define S5_UI_RAIL_ROWS_MAX       7u         /* Visible slots per vertical L1/L2 rail */
 #define S5_UI_VAL_TEXT_MAX        64u
-#define S5_UI_TOAST_MAX           48u
+#define S5_UI_TOAST_MAX           96u
 #define S5_UI_DIALOG_TITLE_MAX    48u
 #define S5_UI_DIALOG_MSG_MAX      160u
 #define S5_UI_DIALOG_BTN_MAX      24u

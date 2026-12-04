@@ -1850,19 +1850,19 @@ def main() -> None:
             assert np.abs(canvas.fb[20:60, 200:700, :3] - bg_ref[20:60, 200:700, :3]).max() > 0.05
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_open.png")
 
-            # 14C. Front dial CW (b1=0x02) = next LUT -> verify ZERO dial leak into 0x0663E3A6;
-            #      rear dial CCW (b1=0x04) x2 + DOWN x2 = strength 100 -> 80%
+            # 14C. Rear dial CW (b1=0x08) = next LUT -> verify ZERO dial leak into 0x0663E3A6;
+            #      front dial CCW (b1=0x01) x2 + DOWN x2 = strength 100 -> 80%
             orig_before = c["orig_phys"]
-            assert phys_tick(b1=0x02) == 1, "Front dial not consumed by expanded HUD picker!"
+            assert phys_tick(b1=0x08) == 1, "Rear dial not consumed by expanded HUD picker!"
             # Same-tick dial dispatch (0x0663E3A6) MUST ALSO be blocked!
             vq.run_thumb(g, 0x0663E3A6, 0x0A002FF0, {RET_TRAP}, h, r0=0x0A002FF0 + 0x48, lr=RET_TRAP)
             assert c["orig_phys"] == orig_before, "Dial event leaked past HUD into native camera 0x0663E3A6!"
             phys_tick(b0=0)
             for _ in range(2):
                 orig_before = c["orig_phys"]
-                assert phys_tick(b1=0x04) == 1, "Rear dial not consumed by expanded HUD picker!"
+                assert phys_tick(b1=0x01) == 1, "Front dial not consumed by expanded HUD picker!"
                 vq.run_thumb(g, 0x0663E3A6, 0x0A002FF0, {RET_TRAP}, h, r0=0x0A002FF0 + 0x48, lr=RET_TRAP)
-                assert c["orig_phys"] == orig_before, "Rear dial leaked to shutter/aperture while picker open!"
+                assert c["orig_phys"] == orig_before, "Front dial leaked to shutter/aperture while picker open!"
                 phys_tick(b0=0)
             for _ in range(2):
                 assert phys_tick(b0=K_DOWN) == 1  # DOWN x2 -> 80%
@@ -2038,27 +2038,27 @@ def main() -> None:
                 return parts[1].strip() if len(parts) > 1 else ""
 
             def picker_ring(style_byte: int, png: str | None = None) -> list[str]:
-                """Open the picker in style_byte and DIAL_R once around the visible ring."""
+                """Open the picker in style_byte and step the rear dial CW once around the visible ring."""
                 g.wmem(0x08CC1864, bytes([style_byte]))
                 assert flt_tick(b0=0x00200000) == 1, "AF Mode did not open the LUT picker"
                 flt_tick(b0=0)
                 seen: list[str] = []
                 for _ in range(len(all_titles) + 2):
-                    assert flt_tick(b1=0x02) == 1, "DIAL_R not consumed by the LUT picker"
+                    assert flt_tick(b1=0x08) == 1, "Rear dial CW not consumed by the LUT picker"
                     flt_tick(b0=0)
                     t = flt_active_title()
                     if t == "Plain A" and seen:
                         break
                     seen.append(t)
                 if png:
-                    # One DIAL_R step back onto the first tagged LUT, then render on a cleared frame
-                    assert flt_tick(b1=0x02) == 1
+                    # One rear-dial CW step back onto the first tagged LUT, then render on a cleared frame
+                    assert flt_tick(b1=0x08) == 1
                     flt_tick(b0=0)
                     canvas.fb[:, :, :3] = 0.0
                     canvas.fb[:, :, 3] = 1.0
                     vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
                     canvas.save_png(DEVKIT_ROOT / "out" / png)
-                    assert flt_tick(b1=0x01) == 1  # DIAL_L: restore "Plain A" for the next ring
+                    assert flt_tick(b1=0x04) == 1  # rear dial CCW: restore "Plain A" for the next ring
                     flt_tick(b0=0)
                 assert flt_tick(b0=0x00000100) == 0, "Half-shutter did not collapse the LUT picker"
                 flt_tick(b0=0)
@@ -2103,7 +2103,7 @@ def main() -> None:
             g.wmem(0x08CC1864, b"\x00")
             assert flt_tick(b0=0x00200000) == 1
             flt_tick(b0=0)
-            assert flt_tick(b1=0x02) == 1  # Plain A -> Std Hdr
+            assert flt_tick(b1=0x08) == 1  # rear dial CW: Plain A -> Std Hdr
             flt_tick(b0=0)
             assert flt_tick(b0=0x00000100) == 0
             flt_tick(b0=0)
@@ -2128,7 +2128,7 @@ def main() -> None:
             assert flt_active_title() == "Std Hdr"
             assert flt_tick(b0=0x00200000) == 1
             flt_tick(b0=0)
-            assert flt_tick(b1=0x01) == 1  # Std Hdr -> Plain A
+            assert flt_tick(b1=0x04) == 1  # rear dial CCW: Std Hdr -> Plain A
             flt_tick(b0=0)
             assert flt_tick(b0=0x00000100) == 0
             flt_tick(b0=0)
@@ -2170,13 +2170,13 @@ def main() -> None:
             phys_tick(b0=0)
             assert phys_tick(b0=0x00000800) == 1, "REC did not close the LUT picker!"
             phys_tick(b0=0)
-            # Stock Photo Style picker semantics: front dial = LUT, rear dial = strength, Back = cancel
+            # Picker dials: rear dial = LUT, front dial = strength, Back = cancel
             title0 = flt_active_title()
             assert phys_tick(b0=0x00000800) == 1; phys_tick(b0=0)
-            assert phys_tick(b1=0x02) == 1, "Front dial not consumed by the open picker"; phys_tick(b0=0)
-            for _ in range(2):  # rear dial CCW x2 = strength -10
-                assert phys_tick(b1=0x04) == 1, "Rear dial not consumed by the open picker"; phys_tick(b0=0)
-            assert phys_tick(b1=0x08) == 1, "Rear dial CW not consumed by the open picker"; phys_tick(b0=0)
+            assert phys_tick(b1=0x08) == 1, "Rear dial not consumed by the open picker"; phys_tick(b0=0)
+            for _ in range(2):  # front dial CCW x2 = strength -10
+                assert phys_tick(b1=0x01) == 1, "Front dial not consumed by the open picker"; phys_tick(b0=0)
+            assert phys_tick(b1=0x02) == 1, "Front dial CW not consumed by the open picker"; phys_tick(b0=0)
 
             def pct(t: str) -> int:
                 import re
@@ -2184,12 +2184,12 @@ def main() -> None:
                 return int(m.group(1)) if m else 100
 
             title1 = flt_active_title()
-            assert title1.split(" (")[0] != title0.split(" (")[0], f"Front dial did not change the LUT: {title0!r} -> {title1!r}"
-            assert pct(title1) == pct(title0) - 5, f"Rear dial did not step strength by 5: {title0!r} -> {title1!r}"
+            assert title1.split(" (")[0] != title0.split(" (")[0], f"Rear dial did not change the LUT: {title0!r} -> {title1!r}"
+            assert pct(title1) == pct(title0) - 5, f"Front dial did not step strength by 5: {title0!r} -> {title1!r}"
             assert phys_tick(b0=0x00000080) == 1, "Back was not consumed by the open picker"; phys_tick(b0=0)
             assert flt_active_title() == title0, f"Back did not restore the LUT: {flt_active_title()!r} != {title0!r}"
             assert phys_tick(b0=0x00000800) == 1; phys_tick(b0=0)
-            assert phys_tick(b1=0x02) == 1; phys_tick(b0=0)
+            assert phys_tick(b1=0x08) == 1; phys_tick(b0=0)
             title2 = flt_active_title()
             assert phys_tick(b0=0x00000800) == 1, "REC did not close (keep) the picker"; phys_tick(b0=0)
             assert flt_active_title() == title2 != title0, "Closing with the trigger key must keep the new LUT"

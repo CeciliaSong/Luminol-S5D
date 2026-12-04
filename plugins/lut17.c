@@ -4718,7 +4718,7 @@ static void lut17_picker_tile(int32_t y, const char *label, const char *val, uin
 
 /* Open state: the stock Photo Style picker layout (pixel-matched to the S5D 照片格调 screen):
  * grey top bar with '<' [ name ] '>', right-hand parameter tiles, bottom-left return tab.
- * Front dial / left-right = LUT, rear dial / up-down = strength, SET = keep, return = cancel. */
+ * Rear dial / left-right = LUT, front dial / up-down = strength, SET = keep, return = cancel. */
 static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     (void)surf_w; (void)surf_h;
     uint32_t sel = lut17_active_picker_row();
@@ -4763,7 +4763,7 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
             lut17_draw_text_trunc(bx, 14, 0u, S5_UI_COL_WHITE, bw, 0, name);
     }
 
-    /* 2. Right-hand tiles: position, strength, grid */
+    /* 2. Right-hand tiles: position, strength (+ style filter) */
     char buf[20];
     uint32_t p = 0u;
     if (sel == 0u) {
@@ -4784,10 +4784,8 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     str_append(buf, &p, sizeof(buf), "%");
     lut17_picker_tile(184, "强度", buf, (sel > 0u) ? S5_UI_COL_WHITE : S5_UI_COL_MUTED);
 
-    const char *grid = (sel == 0u || !s_catalog) ? "--" : ((s_catalog[sel - 1u].grid == 33u) ? "33" : "17");
-    lut17_picker_tile(245, "格点", grid, S5_UI_COL_WHITE);
     if (ft != LUT_STYLE_NONE)
-        lut17_picker_tile(306, "格调", (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--", S5_UI_COL_WHITE);
+        lut17_picker_tile(245, "格调", (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--", S5_UI_COL_WHITE);
 
     /* 3. No bottom soft keys: the picker is dial/button driven and touches pass through to AF. */
 }
@@ -4997,13 +4995,14 @@ static int lut17_on_picker_action(void *ctx, const S5KeyEvent *ev) {
     return S5_KEY_PASS;
 }
 
-/* Physical dial routing while the picker is open: 0 = not a dial, else +-1 LUT (front) or +-2 strength (rear) */
+/* Physical dial routing while the picker is open: 0 = not a dial, else +-1 LUT (rear / control dial)
+ * or +-2 strength (front) */
 static int lut17_dial_route(uint32_t key_id) {
     switch (key_id) {
-    case S5_KEY_ID_FRONT_DIAL_L: case S5_KEY_ID_GRIP_FDIAL_L: return -1;
-    case S5_KEY_ID_FRONT_DIAL_R: case S5_KEY_ID_GRIP_FDIAL_R: return 1;
-    case S5_KEY_ID_REAR_DIAL_L:  case S5_KEY_ID_GRIP_RDIAL_L: case S5_KEY_ID_CTRL_DIAL_L: return -2;
-    case S5_KEY_ID_REAR_DIAL_R:  case S5_KEY_ID_GRIP_RDIAL_R: case S5_KEY_ID_CTRL_DIAL_R: return 2;
+    case S5_KEY_ID_REAR_DIAL_L:  case S5_KEY_ID_GRIP_RDIAL_L: case S5_KEY_ID_CTRL_DIAL_L: return -1;
+    case S5_KEY_ID_REAR_DIAL_R:  case S5_KEY_ID_GRIP_RDIAL_R: case S5_KEY_ID_CTRL_DIAL_R: return 1;
+    case S5_KEY_ID_FRONT_DIAL_L: case S5_KEY_ID_GRIP_FDIAL_L: return -2;
+    case S5_KEY_ID_FRONT_DIAL_R: case S5_KEY_ID_GRIP_FDIAL_R: return 2;
     default: return 0;
     }
 }

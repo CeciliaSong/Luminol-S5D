@@ -141,8 +141,7 @@ static uint32_t s_hook_n = 0u;
 /* Diagnostics for the status line */
 static uint8_t  s_last_gate = 0xFFu;  /* 0 = IBIS allowed by us, 1 = stock block, 2 = stock pass */
 static uint8_t  s_last_fusion = 0xFFu;
-static uint8_t  s_last_frames = 0u;   /* MODE2 frame commands seen for the last fusion */
-static uint8_t  s_frame_cnt = 0u;
+static uint8_t  s_last_frames = 0u;   /* frames planned by stock for the last fusion (plan[5]) */
 
 static uint32_t (*s_next_gate)(void);
 static uint32_t (*s_next_motion_get)(void);
@@ -168,11 +167,6 @@ static int camera_idle(void) {
 
 static int handheld_on(void) {
     return s_hooked && __atomic_load_n(&s_handheld, __ATOMIC_ACQUIRE) != 0 && rd8(VA_HH_MIRROR_U8) == 0u;
-}
-
-static int exp16_active(void) {
-    return s_hooked && __atomic_load_n(&s_exp16, __ATOMIC_ACQUIRE) != 0 && in_hrs() &&
-           rd8(VA_HH_MIRROR_U8) == 1u;
 }
 
 /* RAM mirror only: 1 while the experiment is on inside HRS, else back to the stock store value */
@@ -229,22 +223,24 @@ static void hk_frame_cmd(void *args, uint32_t cmd, uint32_t val) {
     s_next_frame_cmd(args, cmd, val);
     if (handheld_on() && in_hrs()) {
         ((uint16_t *)args)[2] = 1u;
-        if (s_frame_cnt < 255u) s_frame_cnt++;
-    } else if (exp16_active()) {
-        if (s_frame_cnt < 255u) s_frame_cnt++;    /* stock 0x502 frames, untouched */
     }
+}
+
+/* Frame count of the capture being fused, from the stock plan {mode, route, ., ., ., frames}.
+ * (Counting frame commands over-counted: they also fire during HRS live view -> stuck at 255.) */
+static uint8_t planned_frames(void) {
+    uint32_t n = ((const volatile uint32_t *)(uintptr_t)VA_CAPTURE_PLAN)[5];
+    return (uint8_t)(n > 255u ? 255u : n);
 }
 
 static int hk_fusion(uint32_t task, uintptr_t worker, HrFusionArgs *a) {
     if (worker == FUSION_WORKER && a && a->descriptor && *a->descriptor == PLAN_EIGHT_FRAME) {
         if (handheld_on()) a->motion_processing = 1u;
         s_last_fusion = a->motion_processing;
-        s_last_frames = s_frame_cnt;
-        s_frame_cnt = 0u;
+        s_last_frames = planned_frames();
     } else if (worker == FUSION_WORKER && a && a->descriptor && *a->descriptor == PLAN_HANDHELD16) {
         s_last_fusion = 2u;                       /* stock handheld fusion reached */
-        s_last_frames = s_frame_cnt;
-        s_frame_cnt = 0u;
+        s_last_frames = planned_frames();
     }
     return s_next_fusion(task, worker, a);
 }
@@ -361,7 +357,6 @@ static void set_exp16(void *ctx, int32_t v) {
         if (s_api->ui_toast) s_api->ui_toast("拍摄结束后再切换", 2000u);
         return;
     }
-    if (nv) s_frame_cnt = 0u;
     __atomic_store_n(&s_exp16, nv, __ATOMIC_RELEASE);
     exp16_sync();
     if (in_hrs() && s_api->ui_toast)
@@ -396,10 +391,6 @@ static void fmt_status(void *ctx, char *buf, uint32_t cap) {
     s5_str_append(buf, &p, cap, in_hrs() ? "高分辨率:开" : "高分辨率:关");
     if (s_exp16) {
         s5_str_append(buf, &p, cap, " 16帧实验");
-        if (exp16_active() && s_frame_cnt) {
-            s5_str_append(buf, &p, cap, " 已拍");
-            s5_str_append_u32(buf, &p, cap, s_frame_cnt);
-        }
     }
     if (s_last_gate != 0xFFu)
         s5_str_append(buf, &p, cap, s_last_gate == 1u ? " 防抖:关" : " 防抖:开");
