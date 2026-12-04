@@ -4820,6 +4820,15 @@ static int lut17_has_active_picker(void) {
     return (s_picker_key != PICKER_KEY_OFF) ? 1 : 0;
 }
 
+/* Stock DISP info level (LCD and EVF share it; DevLink-verified on the DC-S5D):
+ * 0x01 / 0x11 = info shown, 0x00 = no info, 0x0D = monitor control panel. */
+#define VA_DISP_INFO_LEVEL_U8  0x08CC54C1u
+
+static int lut17_stock_info_shown(void) {
+    uint8_t v = *(const volatile uint8_t *)(uintptr_t)VA_DISP_INFO_LEVEL_U8;
+    return ((v & 0x01u) != 0u && (v & 0x0Cu) == 0u) ? 1 : 0;
+}
+
 static void lut17_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     (void)ctx;
     if (s_unloading || !s_api || !s_api->gfx_fill_rrect || !s_api->gfx_draw_text || !s_api->gfx_measure_text)
@@ -4830,8 +4839,8 @@ static void lut17_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
     }
     if (s_picker_open)
         lut17_hud_render_picker(surf_w, surf_h);
-    else
-        lut17_hud_render_badge(surf_w, surf_h);
+    else if (lut17_stock_info_shown())
+        lut17_hud_render_badge(surf_w, surf_h); /* follows the stock info OSD (DISP) */
 }
 
 /* Picker entry snapshot: Back/return restores it (stock Photo Style picker semantics) */

@@ -1884,6 +1884,7 @@ def main() -> None:
             orig_before = c["orig_phys"]
             assert phys_tick(b0=0x00000100) == 0, "Half-Shutter S1 was blocked instead of passing through!"
             assert c["orig_phys"] == orig_before + 1, "Half-Shutter S1 did not reach native firmware gate!"
+            g.wmem(0x08CC54C1, b"\x01")  # stock DISP: info shown
             bg_ref = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_pre, "OpenVG state leak in HUD badge!"
@@ -1893,6 +1894,19 @@ def main() -> None:
                 "Collapsed LUT picker left stale pixels!"
             badge_diff = np.abs(canvas.fb[55:100, 150:600, :3] - bg_ref[55:100, 150:600, :3]).max()
             assert badge_diff > 0.05, "Collapsed 1-line LUT OSD line was not rendered!"
+            # 14D-2. Badge follows the stock DISP info level: no-info (0x00) and monitor panel (0x0D) hide it
+            for lvl in (b"\x00", b"\x0D"):
+                g.wmem(0x08CC54C1, lvl)
+                bg_hide = seed_liveview_bg()
+                vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+                assert np.allclose(canvas.fb[:, :, :3], bg_hide[:, :, :3], atol=1e-5), \
+                    f"LUT badge drawn while stock info OSD is hidden (DISP level {lvl[0]:#x})!"
+            g.wmem(0x08CC54C1, b"\x11")  # info shown (alt level)
+            bg_ref = seed_liveview_bg()
+            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert np.abs(canvas.fb[55:100, 150:600, :3] - bg_ref[55:100, 150:600, :3]).max() > 0.05, \
+                "LUT badge missing at DISP level 0x11!"
+            g.wmem(0x08CC54C1, b"\x01")
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_badge.png")
             vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
             seed_liveview_bg()
