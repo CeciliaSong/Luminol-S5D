@@ -4789,9 +4789,7 @@ static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
     if (ft != LUT_STYLE_NONE)
         lut17_picker_tile(306, "格调", (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--", S5_UI_COL_WHITE);
 
-    /* 3. Bottom: stock return tab only (front/rear dial + SET need no on-screen hint) */
-    if (native)
-        s_api->gfx_draw_native(S5_GFX_NATIVE_RETURN, 0, 0, 0, 0, 0u);
+    /* 3. No bottom soft keys: the picker is dial/button driven and touches pass through to AF. */
 }
 
 static int lut17_is_live_shooting(void) {
