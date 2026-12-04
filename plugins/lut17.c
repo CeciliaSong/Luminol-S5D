@@ -4639,177 +4639,149 @@ static void lut17_draw_text_trunc(int32_t x, int32_t y, uint8_t style, uint8_t c
     }
 }
 
+static int lut17_has_native_gfx(void) {
+    return (s_api &&
+            s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, gfx_draw_native) + sizeof(s_api->gfx_draw_native)) &&
+            s_api->gfx_draw_native) ? 1 : 0;
+}
+
+/* Live-view OSD text in the stock look: #DCDCDC glyphs with a black outline, no box */
+static void lut17_osd_text(int32_t x, int32_t y, uint8_t style, uint8_t col, const char *s) {
+    if (lut17_has_native_gfx())
+        s_api->gfx_draw_native(S5_GFX_NATIVE_OSD_TEXT, x, y, (int32_t)style, (int32_t)col, (uint32_t)(uintptr_t)s);
+    else
+        s_api->gfx_draw_text(x, y, style, col, s);
+}
+
+/* Closed state: one OSD line under the stock Photo Style icon (top-left status row),
+ * e.g. "LUT Kodak Portra 400 80%". Same glyph style as the stock icons, no pill. */
 static void lut17_hud_render_badge(int32_t surf_w, int32_t surf_h) {
+    (void)surf_h;
     if (!s_enabled || !s_lut_ready || s_mode <= 0)
         return;
 
     char badge[48];
     uint32_t pos = 0u;
-    str_append(badge, &pos, sizeof(badge), "LUT | ");
-    str_append(badge, &pos, sizeof(badge),
-               s_active_title[0] ? s_active_title : "Custom");
+    str_append(badge, &pos, sizeof(badge), "LUT ");
+    str_append(badge, &pos, sizeof(badge), s_active_title[0] ? s_active_title : "Custom");
     int paused = !lut17_style_allows(s5_photo_style_read());
     if (paused) {
-        str_append(badge, &pos, sizeof(badge), "  格调不符");
+        str_append(badge, &pos, sizeof(badge), " (格调不符)");
     } else if (s_strength < 100) {
-        str_append(badge, &pos, sizeof(badge), "  ");
+        str_append(badge, &pos, sizeof(badge), " ");
         str_append_u32(badge, &pos, sizeof(badge), (uint32_t)s_strength);
         str_append(badge, &pos, sizeof(badge), "%");
     }
-
-    int32_t max_tw = surf_w - 96;
-    if (max_tw > 380) max_tw = 380;
-    if (max_tw < 120) max_tw = 120;
-    int32_t tw = s_api->gfx_measure_text(1u, badge);
-    if (tw > max_tw) tw = max_tw;
-
-    int32_t pill_h = 34;
-    int32_t pill_w = 28 + tw + 12;
-    int32_t px = 24;
-    int32_t py = (surf_h >= 240) ? (surf_h - 114) : 12;
-    if (py < 12) py = 12;
-
-    s_api->gfx_fill_rrect(px - 1, py - 1, pill_w + 2, pill_h + 2, 18, 0xFFFFFF30u);
-    s_api->gfx_fill_rrect(px, py, pill_w, pill_h, 17, 0x0B0D12BAu);
-    s_api->gfx_fill_rrect(px + 12, py + 13, 8, 8, 4, paused ? 0xA2A8B2FFu : 0xF0AD14FFu);
-    lut17_draw_text_trunc(px + 28, py + 7, 1u, paused ? S5_UI_COL_MUTED : S5_UI_COL_WHITE,
-                          max_tw, 0, badge);
+    int32_t max_w = surf_w - 160 - 240;
+    if (max_w < 200) max_w = 200;
+    /* Truncate to the free span between the Photo Style icon column and the right-hand icons */
+    char line[48];
+    uint32_t n = 0u;
+    while (badge[n] && n + 1u < sizeof(line)) { line[n] = badge[n]; n++; }
+    line[n] = '\0';
+    while (n > 0u && s_api->gfx_measure_text(1u, line) > max_w) {
+        n--;
+        while (n > 0u && (((uint8_t)line[n] & 0xC0u) == 0x80u)) n--;
+        line[n] = '\0';
+    }
+    lut17_osd_text(160, 58, 1u, paused ? S5_UI_COL_MUTED : S5_UI_COL_WHITE, line);
 }
 
+/* One right-column parameter tile of the stock Photo Style picker (228 x 57, grey, light border) */
+static void lut17_picker_tile(int32_t y, const char *label, const char *val, uint8_t val_col) {
+    const int32_t x = 723, w = 228, h = 57;
+    s_api->gfx_fill_rrect(x, y, w, h, 0, 0xB4B4B4FFu);
+    s_api->gfx_fill_rrect(x + 2, y + 2, w - 4, h - 4, 0, 0x7F7F7FFFu);
+    /* Stock tile: small label (icon column) left, outlined OSD value centred on x=860 */
+    lut17_osd_text(x + 12, y + 12, 1u, S5_UI_COL_WHITE, label);
+    int32_t vw = s_api->gfx_measure_text(2u, val);
+    int32_t vx = 860 - vw / 2;
+    if (vx + vw > x + w - 8) vx = x + w - 8 - vw;
+    if (vx < x + 96) vx = x + 96;
+    lut17_osd_text(vx, y + 8, 2u, val_col, val);
+}
+
+/* Stock bottom soft-button look ([DISP.保存] / [设置]): grey rounded, light rim, outlined text */
+static void lut17_picker_button(int32_t x, int32_t w, const char *txt) {
+    const int32_t y = 566, h = 68;
+    s_api->gfx_fill_rrect(x, y, w, h + 8, 8, 0xB4B4B4FFu);
+    s_api->gfx_fill_rrect(x + 2, y + 2, w - 4, h + 4, 7, 0x7F7F7FFFu);
+    int32_t tw = s_api->gfx_measure_text(1u, txt);
+    lut17_osd_text(x + (w - tw) / 2, y + 18, 1u, S5_UI_COL_WHITE, txt);
+}
+
+/* Open state: the stock Photo Style picker layout (pixel-matched to the S5D 照片格调 screen):
+ * grey top bar with '<' [ name ] '>', right-hand parameter tiles, bottom-left return tab.
+ * Front dial / left-right = LUT, rear dial / up-down = strength, SET = keep, return = cancel. */
 static void lut17_hud_render_picker(int32_t surf_w, int32_t surf_h) {
-    int32_t cw = (surf_w >= 440) ? 376 : (surf_w - 32);
-    int32_t ch = 476;
-    int32_t cx = 24;
-    int32_t cy = (surf_h >= 570) ? 76 : ((surf_h - ch) / 2);
-    if (cy < 8) cy = 8;
-
-    /* 1. Smoked dark-glass card + frosted 1px border (pure SRC_OVER blend) */
-    s_api->gfx_fill_rrect(cx - 1, cy - 1, cw + 2, ch + 2, 15, 0xFFFFFF32u);
-    s_api->gfx_fill_rrect(cx, cy, cw, ch, 14, 0x0B0D12D4u);
-
-    /* 2. Header bar with Lumix Amber accent + active slot counter */
+    (void)surf_w; (void)surf_h;
     uint32_t sel = lut17_active_picker_row();
-    lut17_sync_picker_scroll(sel);
     uint8_t ft = lut17_picker_filter();
     int sel_found = 0;
     uint32_t vsel = lut17_row_to_vis(sel, ft, &sel_found);
     uint32_t vtotal = lut17_vis_count(ft);
+    int native = lut17_has_native_gfx();
 
-    s_api->gfx_fill_rrect(cx + 18, cy + 18, 4, 24, 2, 0xF0AD14FFu);
-    char hdr[32];
-    uint32_t hpos = 0u;
-    hdr[0] = '\0';
-    str_append(hdr, &hpos, sizeof(hdr), "LUT 滤镜");
-    if (ft != LUT_STYLE_NONE) {
-        str_append(hdr, &hpos, sizeof(hdr), "  ");
-        str_append(hdr, &hpos, sizeof(hdr), (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--");
-    }
-    lut17_draw_text_trunc(cx + 32, cy + 16, 0u, S5_UI_COL_WHITE, cw - 156, 0, hdr);
-
-    char cnt[20];
-    uint32_t cpos = 0u;
-    uint8_t cnt_col = S5_UI_COL_MUTED;
-    if (s_sd_err != 0u) {
-        str_copy(cnt, "校验失败", sizeof(cnt));
-        cnt_col = S5_UI_COL_AMBER;
-    } else if (sel == 0u) {
-        str_copy(cnt, "直通", sizeof(cnt));
+    /* 1. Top bar + orange-framed name box */
+    s_api->gfx_fill_rrect(24, 0, 912, 82, 0, 0x7F7F7FFFu);
+    if (native) {
+        s_api->gfx_draw_native(S5_GFX_NATIVE_CHEVRON_L, 65, 41, 0, 0, 0u);
+        s_api->gfx_draw_native(S5_GFX_NATIVE_CHEVRON_R, 893, 41, 0, 0, 0u);
+        s_api->gfx_draw_native(S5_GFX_NATIVE_FRAME, 110, 5, 740, 72, 0xFFB316FFu);
+        s_api->gfx_draw_native(S5_GFX_NATIVE_TRI_DOWN, 480, 96, 0, 0, 0u);
     } else {
-        /* Position within the filtered list; "-" when the active LUT is filtered out */
-        if (sel_found)
-            str_append_u32(cnt, &cpos, sizeof(cnt), vsel);
+        s_api->gfx_fill_rrect(110, 5, 740, 3, 0, 0xFFB316FFu);
+        s_api->gfx_fill_rrect(110, 74, 740, 3, 0, 0xFFB316FFu);
+        s_api->gfx_fill_rrect(110, 5, 3, 72, 0, 0xFFB316FFu);
+        s_api->gfx_fill_rrect(847, 5, 3, 72, 0, 0xFFB316FFu);
+    }
+    const char *name;
+    if (s_sd_err != 0u)
+        name = "LUT 校验失败";
+    else if (sel == 0u || !s_catalog)
+        name = "关闭";
+    else
+        name = s_catalog[sel - 1u].title[0] ? s_catalog[sel - 1u].title : s_catalog[sel - 1u].fname;
+    {
+        int32_t tw = s_api->gfx_measure_text(0u, name);
+        int32_t bx = 120, bw = 720;
+        if (tw <= bw)
+            s_api->gfx_draw_text(bx + (bw - tw) / 2, 17, 0u, S5_UI_COL_WHITE, name);
         else
-            str_append(cnt, &cpos, sizeof(cnt), "-");
-        str_append(cnt, &cpos, sizeof(cnt), "/");
-        str_append_u32(cnt, &cpos, sizeof(cnt), vtotal - 1u);
-        cnt_col = S5_UI_COL_AMBER;
-    }
-    lut17_draw_text_trunc(cx + cw - 138, cy + 20, 1u, cnt_col, 118, 1, cnt);
-    s_api->gfx_fill_rrect(cx + 16, cy + 54, cw - 32, 1, 0, 0xFFFFFF24u);
-
-    /* 3. Scrollable LUT catalog rows (6 visible rows) */
-    uint32_t total_rows = vtotal;
-    int32_t list_y = cy + 62;
-    int32_t row_h  = 48;
-
-    for (uint32_t v = 0u; v < PICKER_VIS_ROWS; ++v) {
-        uint32_t vi = (uint32_t)s_picker_scroll + v;
-        if (vi >= total_rows)
-            break;
-        uint32_t row = lut17_vis_to_row(vi, ft);
-        int32_t ry = list_y + (int32_t)v * row_h;
-        int is_sel = (row == sel);
-
-        const char *rlabel = (row == 0u || !s_catalog)
-            ? "关闭 (直通)"
-            : (s_catalog[row - 1u].title[0] ? s_catalog[row - 1u].title : s_catalog[row - 1u].fname);
-        const char *rtag = (row == 0u || !s_catalog)
-            ? "OFF"
-            : ((s_catalog[row - 1u].grid == 33u) ? "33" : "17");
-
-        if (is_sel)
-            s_api->gfx_fill_rrect(cx + 14, ry + 3, cw - 34, row_h - 6, 8, 0xF0AD14F0u);
-
-        uint8_t lcol = is_sel ? S5_UI_COL_DARK : ((row == 0u) ? S5_UI_COL_MUTED : S5_UI_COL_WHITE);
-        lut17_draw_text_trunc(cx + 26, ry + 13, 1u, lcol, cw - 108, 0, rlabel);
-
-        int32_t tag_x = cx + cw - 70;
-        int32_t tag_y = ry + 11;
-        int32_t tag_w = 42;
-        int32_t tag_h = 26;
-        s_api->gfx_fill_rrect(tag_x, tag_y, tag_w, tag_h, 6,
-                              is_sel ? 0x14161A2Eu : 0xFFFFFF18u);
-        int32_t tgw = s_api->gfx_measure_text(1u, rtag);
-        int32_t tgx = tag_x + ((tgw < tag_w) ? ((tag_w - tgw) / 2) : 2);
-        s_api->gfx_draw_text(tgx, ry + 13, 1u,
-                             is_sel ? S5_UI_COL_DARK : S5_UI_COL_MUTED, rtag);
+            lut17_draw_text_trunc(bx, 17, 0u, S5_UI_COL_WHITE, bw, 0, name);
     }
 
-    if (total_rows > PICKER_VIS_ROWS) {
-        int32_t trk_x = cx + cw - 10;
-        int32_t trk_y = list_y + 4;
-        int32_t trk_h = (int32_t)PICKER_VIS_ROWS * row_h - 8;
-        s_api->gfx_fill_rrect(trk_x, trk_y, 3, trk_h, 1, 0xFFFFFF20u);
-        int32_t th = (trk_h * (int32_t)PICKER_VIS_ROWS) / (int32_t)total_rows;
-        if (th < 28) th = 28;
-        uint32_t max_sc = total_rows - PICKER_VIS_ROWS;
-        int32_t ty = trk_y + ((trk_h - th) * (int32_t)s_picker_scroll) / (int32_t)max_sc;
-        s_api->gfx_fill_rrect(trk_x, ty, 3, th, 1, 0xF0AD14CCu);
+    /* 2. Right-hand tiles: position, strength, grid */
+    char buf[20];
+    uint32_t p = 0u;
+    if (sel == 0u) {
+        str_copy(buf, "--", sizeof(buf));
+    } else {
+        if (sel_found) str_append_u32(buf, &p, sizeof(buf), vsel);
+        else           str_append(buf, &p, sizeof(buf), "-");
+        str_append(buf, &p, sizeof(buf), "/");
+        str_append_u32(buf, &p, sizeof(buf), (vtotal > 0u) ? (vtotal - 1u) : 0u);
     }
-
-    /* 4. Live Strength Bar (adjustable live via LEFT / RIGHT) */
-    s_api->gfx_fill_rrect(cx + 16, cy + 358, cw - 32, 1, 0, 0xFFFFFF24u);
-    lut17_draw_text_trunc(cx + 20, cy + 370, 1u, S5_UI_COL_MUTED, 100, 0, "强度");
+    lut17_picker_tile(123, "LUT", buf, S5_UI_COL_WHITE);
 
     int32_t pct = s_strength;
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
-    char pbuf[12];
-    uint32_t ppos = 0u;
-    str_append_u32(pbuf, &ppos, sizeof(pbuf), (uint32_t)pct);
-    str_append(pbuf, &ppos, sizeof(pbuf), "%");
-    lut17_draw_text_trunc(cx + cw - 100, cy + 370, 1u,
-                          (sel > 0u) ? S5_UI_COL_AMBER : S5_UI_COL_MUTED, 80, 1, pbuf);
+    p = 0u;
+    str_append_u32(buf, &p, sizeof(buf), (uint32_t)pct);
+    str_append(buf, &p, sizeof(buf), "%");
+    lut17_picker_tile(184, "强度", buf, (sel > 0u) ? S5_UI_COL_WHITE : S5_UI_COL_MUTED);
 
-    int32_t bar_x = cx + 20;
-    int32_t bar_y = cy + 402;
-    int32_t bar_w = cw - 40;
-    s_api->gfx_fill_rrect(bar_x, bar_y, bar_w, 6, 3, 0xFFFFFF28u);
-    int32_t fill_w = (bar_w * pct) / 100;
-    if (fill_w > 0) {
-        if (fill_w < 6) fill_w = 6;
-        s_api->gfx_fill_rrect(bar_x, bar_y, fill_w, 6, 3,
-                              (sel > 0u) ? 0xF0AD14FFu : 0xA2A8B299u);
-    }
-    int32_t knob_x = bar_x + fill_w - 6;
-    if (knob_x < bar_x - 2) knob_x = bar_x - 2;
-    if (knob_x > bar_x + bar_w - 10) knob_x = bar_x + bar_w - 10;
-    s_api->gfx_fill_rrect(knob_x, bar_y - 3, 12, 12, 6, 0xF4F6F9FFu);
+    const char *grid = (sel == 0u || !s_catalog) ? "--" : ((s_catalog[sel - 1u].grid == 33u) ? "33" : "17");
+    lut17_picker_tile(245, "格点", grid, S5_UI_COL_WHITE);
+    if (ft != LUT_STYLE_NONE)
+        lut17_picker_tile(306, "格调", (ft <= LUT_STYLE_MAX) ? LUT_STYLE_TAGS[ft] : "--", S5_UI_COL_WHITE);
 
-    /* 5. Compact Control Footer Hint */
-    s_api->gfx_fill_rrect(cx + 16, cy + 422, cw - 32, 1, 0, 0xFFFFFF1Au);
-    lut17_draw_text_trunc(cx + 20, cy + 436, 1u, S5_UI_COL_MUTED, cw - 40, 0,
-                          "上下/拨轮选  左右强度  快门收起");
+    /* 3. Bottom: stock return tab + key hint (stock [DISP.] button look) */
+    if (native)
+        s_api->gfx_draw_native(S5_GFX_NATIVE_RETURN, 0, 0, 0, 0, 0u);
+    lut17_picker_button(118, 380, "前拨轮 LUT  后拨轮 强度");
+    lut17_picker_button(822, 126, "确定");
 }
 
 static int lut17_is_live_shooting(void) {
@@ -4854,6 +4826,69 @@ static void lut17_hud_render(void *ctx, int32_t surf_w, int32_t surf_h) {
         lut17_hud_render_badge(surf_w, surf_h);
 }
 
+/* Picker entry snapshot: Back/return restores it (stock Photo Style picker semantics) */
+static int32_t s_pick_saved_mode = 0;
+static int32_t s_pick_saved_strength = 100;
+static int32_t s_pick_saved_enabled = 0;
+
+static void lut17_picker_commit_ui(void) {
+    if (s_api) {
+        if (s_api->ui_invalidate) s_api->ui_invalidate();
+        if (s_api->fw_commit_ui)  s_api->fw_commit_ui();
+    }
+}
+
+static void lut17_picker_open_now(void) {
+    s_pick_saved_mode = s_mode;
+    s_pick_saved_strength = s_strength;
+    s_pick_saved_enabled = s_enabled;
+    s_picker_open = 1u;
+    lut17_sync_picker_scroll(lut17_active_picker_row());
+}
+
+static void lut17_picker_cancel(void) {
+    s_picker_open = 0u;
+    if (s_unloading) return;
+    if (s_mode != s_pick_saved_mode || s_enabled != s_pick_saved_enabled) {
+        if (s_pick_saved_mode <= 0 || !s_pick_saved_enabled)
+            set_mode(0, 0);
+        else {
+            s_enabled = 1;
+            set_mode(0, s_pick_saved_mode);
+        }
+        s_enabled = s_pick_saved_enabled;
+    }
+    if (s_strength != s_pick_saved_strength)
+        set_strength(0, s_pick_saved_strength);
+    if (s_api && s_api->ui_mark_cfg_dirty)
+        s_api->ui_mark_cfg_dirty();
+    lut17_invalidate_hud();
+}
+
+/* Step the LUT through the filtered (visible) list with wrap; a filtered-out active LUT steps to the edges */
+static void lut17_picker_step_lut(int dir) {
+    uint8_t ft = lut17_picker_filter();
+    int cur_found = 0;
+    uint32_t cur = lut17_row_to_vis(lut17_active_picker_row(), ft, &cur_found);
+    uint32_t total = lut17_vis_count(ft);
+    if (total == 0u) return;
+    uint32_t next;
+    if (dir < 0)
+        next = (!cur_found || cur == 0u) ? (total - 1u) : (cur - 1u);
+    else
+        next = !cur_found ? ((total > 1u) ? 1u : 0u) : ((cur + 1u >= total) ? 0u : (cur + 1u));
+    lut17_picker_select_row(lut17_vis_to_row(next, ft));
+}
+
+static void lut17_picker_step_strength(int dir) {
+    set_strength(0, s_strength + (dir < 0 ? -5 : 5));
+    if (s_api && s_api->ui_mark_cfg_dirty)
+        s_api->ui_mark_cfg_dirty();
+    lut17_invalidate_hud();
+}
+
+/* Generic UI-key path (used when the key service is absent, and for keys without a dedicated phys id):
+ * LEFT/RIGHT/dial = LUT, UP/DOWN = strength, SET/[•] = keep, Back = cancel, anything else = keep + pass */
 static int lut17_hud_on_key(void *ctx, uint32_t key) {
     (void)ctx;
     if (s_unloading || !lut17_has_active_picker()) {
@@ -4867,55 +4902,40 @@ static int lut17_hud_on_key(void *ctx, uint32_t key) {
 
     if (!s_picker_open) {
         if (lut17_is_trigger_key(key)) {
-            s_picker_open = 1u;
-            lut17_sync_picker_scroll(lut17_active_picker_row());
+            lut17_picker_open_now();
             return 1;
         }
         return 0;
     }
 
-    /* Expanded picker state: handle navigation / live preview / strength / collapse */
-    /* Navigate in filtered (visible) index space; a filtered-out active LUT steps to the list edges */
-    uint8_t ft = lut17_picker_filter();
-    int cur_found = 0;
-    uint32_t cur = lut17_row_to_vis(lut17_active_picker_row(), ft, &cur_found);
-    uint32_t total = lut17_vis_count(ft);
-
-    if (key == S5_UI_KEY_UP || key == S5_UI_KEY_DIAL_L) {
-        uint32_t next = (!cur_found || cur == 0u) ? (total - 1u) : (cur - 1u);
-        lut17_picker_select_row(lut17_vis_to_row(next, ft));
+    if (key == S5_UI_KEY_LEFT || key == S5_UI_KEY_DIAL_L) {
+        lut17_picker_step_lut(-1);
         return 1;
     }
-    if (key == S5_UI_KEY_DOWN || key == S5_UI_KEY_DIAL_R) {
-        uint32_t next = !cur_found ? ((total > 1u) ? 1u : 0u)
-                                   : ((cur + 1u >= total) ? 0u : (cur + 1u));
-        lut17_picker_select_row(lut17_vis_to_row(next, ft));
+    if (key == S5_UI_KEY_RIGHT || key == S5_UI_KEY_DIAL_R) {
+        lut17_picker_step_lut(1);
         return 1;
     }
-    if (key == S5_UI_KEY_LEFT) {
-        set_strength(0, s_strength - 5);
-        if (s_api && s_api->ui_mark_cfg_dirty)
-            s_api->ui_mark_cfg_dirty();
+    if (key == S5_UI_KEY_UP) {
+        lut17_picker_step_strength(1);
         return 1;
     }
-    if (key == S5_UI_KEY_RIGHT) {
-        set_strength(0, s_strength + 5);
-        if (s_api && s_api->ui_mark_cfg_dirty)
-            s_api->ui_mark_cfg_dirty();
+    if (key == S5_UI_KEY_DOWN) {
+        lut17_picker_step_strength(-1);
         return 1;
     }
     if (key == S5_UI_KEY_CENTER || key == S5_UI_KEY_SET || lut17_is_trigger_key(key)) {
         s_picker_open = 0u;
         return 1;
     }
-
-    /* Any other camera action (Half-Shutter S1, Full-Shutter S2, Q.Menu, Play, Delete, Disp, etc.):
-     * collapse immediately to the 1-line LUT badge and pass the key straight through to firmware! */
-    s_picker_open = 0u;
-    if (s_api) {
-        if (s_api->ui_invalidate) s_api->ui_invalidate();
-        if (s_api->fw_commit_ui)  s_api->fw_commit_ui();
+    if (key == S5_UI_KEY_DELETE) {
+        lut17_picker_cancel();
+        return 1;
     }
+
+    /* Any other camera action (S1/S2, Q.Menu, Play, Disp, ...): keep the choice, close, pass through */
+    s_picker_open = 0u;
+    lut17_picker_commit_ui();
     return 0;
 }
 
@@ -4930,18 +4950,27 @@ static int lut17_on_picker_action(void *ctx, const S5KeyEvent *ev) {
         return S5_KEY_PASS;
     }
     if (ev->ev_flags & S5_KEY_EV_PRESS) {
-        s_picker_open = s_picker_open ? 0u : 1u;
         if (s_picker_open)
-            lut17_sync_picker_scroll(lut17_active_picker_row());
-        if (s_api) {
-            if (s_api->ui_invalidate) s_api->ui_invalidate();
-            if (s_api->fw_commit_ui)  s_api->fw_commit_ui();
-        }
+            s_picker_open = 0u;
+        else
+            lut17_picker_open_now();
+        lut17_picker_commit_ui();
         return S5_KEY_CONSUME;
     }
     if (ev->ev_flags & S5_KEY_EV_REPEAT)
         return S5_KEY_CONSUME;
     return S5_KEY_PASS;
+}
+
+/* Physical dial routing while the picker is open: 0 = not a dial, else +-1 LUT (front) or +-2 strength (rear) */
+static int lut17_dial_route(uint32_t key_id) {
+    switch (key_id) {
+    case S5_KEY_ID_FRONT_DIAL_L: case S5_KEY_ID_GRIP_FDIAL_L: return -1;
+    case S5_KEY_ID_FRONT_DIAL_R: case S5_KEY_ID_GRIP_FDIAL_R: return 1;
+    case S5_KEY_ID_REAR_DIAL_L:  case S5_KEY_ID_GRIP_RDIAL_L: case S5_KEY_ID_CTRL_DIAL_L: return -2;
+    case S5_KEY_ID_REAR_DIAL_R:  case S5_KEY_ID_GRIP_RDIAL_R: case S5_KEY_ID_CTRL_DIAL_R: return 2;
+    default: return 0;
+    }
 }
 
 static int lut17_on_phys_key(void *ctx, const S5KeyEvent *ev) {
@@ -4956,10 +4985,27 @@ static int lut17_on_phys_key(void *ctx, const S5KeyEvent *ev) {
         if (s_picker_key == PICKER_KEY_FN1_DEL && ev->key_id != S5_KEY_ID_DELETE)
             return S5_KEY_PASS;
     }
+
+    int route = s_picker_open ? lut17_dial_route(ev->key_id) : 0;
+    if (route != 0) {
+        /* Every dial edge is owned by the picker while it is open: never leak a step to shutter/aperture/EV */
+        if (ev->ev_flags & S5_KEY_EV_PRESS) {
+            if (!s_unloading && lut17_is_live_shooting()) {
+                if (route == -1 || route == 1) lut17_picker_step_lut(route);
+                else                          lut17_picker_step_strength(route < 0 ? -1 : 1);
+                if (s_api && s_api->fw_commit_ui) s_api->fw_commit_ui();
+            } else {
+                s_picker_open = 0u;
+                return S5_KEY_PASS;
+            }
+        }
+        return S5_KEY_CONSUME_ALL;
+    }
+
     if ((ev->ev_flags & S5_KEY_EV_PRESS) == 0u) {
         if (!s_picker_open)
             return S5_KEY_PASS;
-        if (lut17_is_trigger_key(ev->ui_key) ||
+        if (lut17_is_trigger_key(ev->ui_key) || ev->ui_key == S5_UI_KEY_DELETE ||
             ev->ui_key == S5_UI_KEY_CENTER || ev->ui_key == S5_UI_KEY_SET)
             return S5_KEY_CONSUME_ALL;
         if (ev->ui_key != S5_UI_KEY_UP && ev->ui_key != S5_UI_KEY_DOWN &&
@@ -4969,8 +5015,7 @@ static int lut17_on_phys_key(void *ctx, const S5KeyEvent *ev) {
     if (ev->ui_key == 0u) {
         if (s_picker_open) {
             s_picker_open = 0u;
-            if (s_api && s_api->ui_invalidate) s_api->ui_invalidate();
-            if (s_api && s_api->fw_commit_ui)  s_api->fw_commit_ui();
+            lut17_picker_commit_ui();
         }
         return S5_KEY_PASS;
     }

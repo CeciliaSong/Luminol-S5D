@@ -1822,40 +1822,51 @@ def main() -> None:
             assert phys_tick(b0=0, b0_rep=0x00200000) == 1, "AF Mode auto-repeat was not consumed!"
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_pre, "OpenVG state leak in HUD picker!"
-            # Right side of Live View (x >= 450) MUST remain 100% untouched (proves ZERO solid vgClear!)
-            assert np.allclose(canvas.fb[:, 450:, :3], bg_ref[:, 450:, :3], atol=1e-5), \
-                "HUD picker overwrote unobstructed right Live View area (possible vgClear leak)!"
-            # Inside card center (e.g. y=200, x=200) MUST differ from background AND stay translucent (not pure 0!)
-            diff_in_card = np.abs(canvas.fb[200:260, 120:320, :3] - bg_ref[200:260, 120:320, :3]).max()
-            assert diff_in_card > 0.05, "LUT selector card did not render (or bounce-closed on repeat)!"
+            # Stock Photo Style picker layout: the live view between the top bar, the right tiles and the
+            # bottom buttons MUST remain 100% untouched (proves ZERO solid vgClear!)
+            assert np.allclose(canvas.fb[130:540, 30:700, :3], bg_ref[130:540, 30:700, :3], atol=1e-5), \
+                "HUD picker overwrote the unobstructed Live View area (possible vgClear leak)!"
+            # Grey top bar ("< name >") and the right parameter tiles MUST render
+            diff_in_card = np.abs(canvas.fb[20:60, 200:700, :3] - bg_ref[20:60, 200:700, :3]).max()
+            assert diff_in_card > 0.05, "LUT picker top bar did not render (or bounce-closed on repeat)!"
+            diff_tiles = np.abs(canvas.fb[130:170, 730:940, :3] - bg_ref[130:170, 730:940, :3]).max()
+            assert diff_tiles > 0.05, "LUT picker parameter tiles did not render!"
             # Fresh second press of [•] (b0=0x00200000) closes picker cleanly
             assert phys_tick(b0=0x00200000) == 1, "Second AF Mode press did not close HUD picker!"
             bg_ref = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
-            assert np.allclose(canvas.fb[80:480, :, :3], bg_ref[80:480, :, :3], atol=1e-5), \
+            assert np.allclose(canvas.fb[110:480, :, :3], bg_ref[110:480, :, :3], atol=1e-5), \
                 "HUD picker did not close cleanly on second AF Mode press!"
             # AF-S/AF-C/MF lever edge (b0=0x00020000) is NOT the [•] button: must pass through, picker stays closed
             assert phys_tick(b0=0x00020000) == 0, "Focus-mode lever (b0=0x00020000) was hijacked as picker trigger!"
             phys_tick(b0=0)
             bg_ref = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
-            assert np.allclose(canvas.fb[80:480, :, :3], bg_ref[80:480, :, :3], atol=1e-5), \
+            assert np.allclose(canvas.fb[110:480, :, :3], bg_ref[110:480, :, :3], atol=1e-5), \
                 "Focus-mode lever opened the HUD picker!"
             assert phys_tick(b0=0x00200000) == 1, "[•] AF Mode did not re-open HUD picker for 14C!"
             bg_ref = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
-            assert np.abs(canvas.fb[200:260, 120:320, :3] - bg_ref[200:260, 120:320, :3]).max() > 0.05
+            assert np.abs(canvas.fb[20:60, 200:700, :3] - bg_ref[20:60, 200:700, :3]).max() > 0.05
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_open.png")
 
-            # 14C. Switch LUT via Dial CW (b1=0x02) -> verify ZERO dial leak into 0x0663E3A6, then LEFT x4 -> 80%
+            # 14C. Front dial CW (b1=0x02) = next LUT -> verify ZERO dial leak into 0x0663E3A6;
+            #      rear dial CCW (b1=0x04) x2 + DOWN x2 = strength 100 -> 80%
             orig_before = c["orig_phys"]
-            assert phys_tick(b1=0x02) == 1, "DIAL_R not consumed by expanded HUD picker!"
+            assert phys_tick(b1=0x02) == 1, "Front dial not consumed by expanded HUD picker!"
             # Same-tick dial dispatch (0x0663E3A6) MUST ALSO be blocked!
             vq.run_thumb(g, 0x0663E3A6, 0x0A002FF0, {RET_TRAP}, h, r0=0x0A002FF0 + 0x48, lr=RET_TRAP)
             assert c["orig_phys"] == orig_before, "Dial event leaked past HUD into native camera 0x0663E3A6!"
             phys_tick(b0=0)
-            for _ in range(4):
-                assert phys_tick(b0=0x01) == 1  # LEFT x4 -> 80%
+            for _ in range(2):
+                orig_before = c["orig_phys"]
+                assert phys_tick(b1=0x04) == 1, "Rear dial not consumed by expanded HUD picker!"
+                vq.run_thumb(g, 0x0663E3A6, 0x0A002FF0, {RET_TRAP}, h, r0=0x0A002FF0 + 0x48, lr=RET_TRAP)
+                assert c["orig_phys"] == orig_before, "Rear dial leaked to shutter/aperture while picker open!"
+                phys_tick(b0=0)
+            for _ in range(2):
+                assert phys_tick(b0=K_DOWN) == 1  # DOWN x2 -> 80%
+                phys_tick(b0=0)
             # Render updated expanded picker showing slot 2/8 (Cinema TealOrange) @ 80%
             seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
@@ -1870,11 +1881,12 @@ def main() -> None:
             bg_ref = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_pre, "OpenVG state leak in HUD badge!"
-            # Card upper area (y=80..480) MUST be completely clear now (only minimal bottom-left 1-line pill drawn!)
-            assert np.allclose(canvas.fb[80:480, :, :3], bg_ref[80:480, :, :3], atol=1e-5), \
-                "Collapsed LUT picker left stale pixels in upper area!"
-            badge_diff = np.abs(canvas.fb[520:565, 20:320, :3] - bg_ref[520:565, 20:320, :3]).max()
-            assert badge_diff > 0.05, "Collapsed 1-line LUT badge was not rendered!"
+            # Everything below the OSD line (y>=110) MUST be clear: only the stock-style LUT line under the
+            # Photo Style icon (x=160, y=58) is drawn, no pill
+            assert np.allclose(canvas.fb[110:, :, :3], bg_ref[110:, :, :3], atol=1e-5), \
+                "Collapsed LUT picker left stale pixels!"
+            badge_diff = np.abs(canvas.fb[55:100, 150:600, :3] - bg_ref[55:100, 150:600, :3]).max()
+            assert badge_diff > 0.05, "Collapsed 1-line LUT OSD line was not rendered!"
             canvas.save_png(DEVKIT_ROOT / "out" / "lut17_picker_badge.png")
 
             # Verify shooting with Cinema TealOrange @ 80% selected from HUD actually bakes pixels accurately!
@@ -2101,8 +2113,10 @@ def main() -> None:
 
         # --- Scenario 16: REC (b0 0x800) as the LUT picker trigger ---
         # Opens/closes the picker in photo mode, passes through in Creative Video and while recording.
-        qb, g, h, c, _, key = boot_lut17(dict(sd_pristine))
+        qb, g, h, c, _, key = boot_lut17()
         try:
+            g.wmem(0x08AA45B5, b"\x00")
+            g.wmem(0x08CC1864, b"\x00")
             key(b0=0)
             for _ in range(11): key(b0=K_DOWN)  # row 11 (快捷选择器)
             for _ in range(5): key(b1=0x02)     # 对焦点键 -> 录像键 (PICKER_KEY_REC = 5)
@@ -2114,13 +2128,36 @@ def main() -> None:
             phys_tick(b0=0)
             assert phys_tick(b0=0x00000800) == 1, "REC did not close the LUT picker!"
             phys_tick(b0=0)
+            # Stock Photo Style picker semantics: front dial = LUT, rear dial = strength, Back = cancel
+            title0 = flt_active_title()
+            assert phys_tick(b0=0x00000800) == 1; phys_tick(b0=0)
+            assert phys_tick(b1=0x02) == 1, "Front dial not consumed by the open picker"; phys_tick(b0=0)
+            for _ in range(2):  # rear dial CCW x2 = strength -10
+                assert phys_tick(b1=0x04) == 1, "Rear dial not consumed by the open picker"; phys_tick(b0=0)
+            assert phys_tick(b1=0x08) == 1, "Rear dial CW not consumed by the open picker"; phys_tick(b0=0)
+
+            def pct(t: str) -> int:
+                import re
+                m = re.search(r"\((\d+)%\)", t)
+                return int(m.group(1)) if m else 100
+
+            title1 = flt_active_title()
+            assert title1.split(" (")[0] != title0.split(" (")[0], f"Front dial did not change the LUT: {title0!r} -> {title1!r}"
+            assert pct(title1) == pct(title0) - 5, f"Rear dial did not step strength by 5: {title0!r} -> {title1!r}"
+            assert phys_tick(b0=0x00000080) == 1, "Back was not consumed by the open picker"; phys_tick(b0=0)
+            assert flt_active_title() == title0, f"Back did not restore the LUT: {flt_active_title()!r} != {title0!r}"
+            assert phys_tick(b0=0x00000800) == 1; phys_tick(b0=0)
+            assert phys_tick(b1=0x02) == 1; phys_tick(b0=0)
+            title2 = flt_active_title()
+            assert phys_tick(b0=0x00000800) == 1, "REC did not close (keep) the picker"; phys_tick(b0=0)
+            assert flt_active_title() == title2 != title0, "Closing with the trigger key must keep the new LUT"
             g.wmem(0x0B397588, b"\x04")  # Creative Video
             assert phys_tick(b0=0x00000800) == 0, "REC was stolen from Creative Video mode!"
             phys_tick(b0=0)
             g.wmem(0x0B397588, b"\x00"); g.wmem(0x0B3939D8, b"\x01")  # recording from photo mode
             assert phys_tick(b0=0x00000800) == 0, "REC was stolen while a movie is recording!"
             phys_tick(b0=0)
-            print("[PASS] QEMU Test 16 (REC picker trigger: photo open/close, Creative Video + recording pass-through): 100% PASS!")
+            print("[PASS] QEMU Test 16 (REC picker trigger + front dial LUT / rear dial strength / Back cancel, Creative Video + recording pass-through): 100% PASS!")
         finally:
             qb.__exit__(None, None, None)
 
