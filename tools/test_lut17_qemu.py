@@ -1913,6 +1913,12 @@ def main() -> None:
             def fb_alpha(pts, val):
                 for (y, x) in pts:
                     g.wmem(0x8DA0A800 + (y * 1024 + x) * 4, bytes([val]))
+            for dim in (0x80, 0xFF):  # USB-power notice dims at alpha 128, NR / HRS compose at 255
+                fb_alpha(fb_pts, dim)
+                bg_hide = seed_liveview_bg()
+                vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+                assert np.allclose(canvas.fb[:, :, :3], bg_hide[:, :, :3], atol=1e-5), \
+                    f"LUT badge drawn over a stock modal screen (OSD alpha {dim:#x})!"
             fb_alpha(fb_pts, 0xFF)
             bg_hide = seed_liveview_bg()
             vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
