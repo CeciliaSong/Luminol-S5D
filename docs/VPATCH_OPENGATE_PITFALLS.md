@@ -119,7 +119,7 @@
 
 ---
 
-## 五、6K Open Gate 超采小尺寸（`6K OG 输出尺寸`，实验，未上机）
+## 五、6K Open Gate 超采小尺寸（`6K OG 超采输出`，实验；3.84K 已上机录制正常）
 
 - **来源**：数据表改编自 [rileydeacon/s5-unlocker](https://github.com/rileydeacon/s5-unlocker) v2.1（MIT，© Riley Deacon），已逐项用 MC801 V2.90 的 03/05/07 分区核对。
 - **原理**：传感器始终按原厂 6K OG（QID `0x00ED`）全幅读出，只改缩放器输出与编码参数，卷帘与 6K OG 相同（约 31 ms）。

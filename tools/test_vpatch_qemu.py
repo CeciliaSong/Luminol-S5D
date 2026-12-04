@@ -798,7 +798,7 @@ def main() -> None:
 
             # Test 12: 6K OG oversampled output size + lower-only bitrate (rows 4/5)
             og_assert(g, 0, 0, "Default 6K")
-            key(K_DOWN); key(0x00)                      # Row 4: 6K OG 输出尺寸
+            key(K_DOWN); key(0x00)                      # Row 4: 6K OG 超采输出
             bad_va = OG_TILE[1] + 0x100
             good = g.rmem(bad_va, 4)
             g.wmem(bad_va, struct.pack("<I", 0x12345678))  # foreign value -> must abort with 0 writes

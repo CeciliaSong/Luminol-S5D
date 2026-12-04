@@ -45,7 +45,7 @@
  *        - 0x1058 (5.9K 24.00p, w[0]=91M) & 0x1059 (5.9K 23.98p, w[0]=91M): 100% untouched stock
  *          passthrough (w[17]=1, w[18]=192M, rc12=stock, VBV2=182,400) even under 250M/265M!
  *        - 0x00ED (6K OG 23.98p, w[0]=91M): never above stock 200M (strict OOM redline); the optional
- *          experimental "6K OG 输出尺寸/码率" items may only shrink its output size and LOWER its bitrate.
+ *          experimental "6K OG 超采输出/码率" items may only shrink its output size and LOWER its bitrate.
  *        - 4K/C4K/4K-A ALL-I (0x0090..B8): 100% untouched native stock 400M 4:2:2 10-bit H.264.
  *
  * ZERO FPU/VFP, ZERO libc/heap, ZERO SD I/O inside hooks or dram_sleep teardown, stack <= 256 B.
@@ -1077,7 +1077,7 @@ static const uint32_t VP_OG_BPS[VP_OG_BR_COUNT][3] = {
 };
 static const uint8_t VP_OG_BR_MBPS[VP_OG_BR_COUNT] = { 200u, 150u, 100u, 72u };
 static const char *const VP_OG_SIZE_LABELS[VP_OG_SIZE_COUNT] = {
-    "6K (原厂)", "4.6K 4608×3072", "4.2K 4224×2816", "3.84K 3840×2560", "2.88K 2880×1920",
+    "6K (原厂)", "4.6K", "4.2K", "3.84K", "2.88K",
 };
 static const char *const VP_OG_BR_LABELS[VP_OG_BR_COUNT] = {
     "200M (原厂)", "150M", "100M", "72M",
@@ -1635,9 +1635,9 @@ static void vp_og_toast(void) {
     else if (!s_enabled || !s_og_en)
         s_api->ui_toast("需先开启视频解锁与 OpenGate 解锁", 1500u);
     else if (s_og_cur_size == 0u && s_og_cur_br == 0u)
-        s_api->ui_toast("6K OG 已恢复原厂 5952×3968 200M", 1500u);
+        s_api->ui_toast("6K OG 已恢复原厂", 1500u);
     else
-        s_api->ui_toast("已设置：仅 59.94Hz 的 6K OG 23.98p，重新选一次录像画质后生效", 2200u);
+        s_api->ui_toast("已设置，重选一次录制质量后生效", 1800u);
 }
 
 static void vp_set_og_out(void *ctx, int32_t v, uint32_t n) {
@@ -1912,12 +1912,12 @@ int s5_plugin_init(const S5CoreApi *api) {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "6K OG 输出尺寸",
+            .label = "6K OG 超采输出",
             .enum_labels = VP_OG_SIZE_LABELS, .enum_count = VP_OG_SIZE_COUNT,
             .ctx = &s_og_size, .get_val = vp_get_i32, .set_val = vp_set_og_size,
-            .help = "传感器仍按 6K Open Gate 全幅读出，机内缩小输出（超采）\n"
-                    "仅系统频率 59.94Hz 下的 6K OG 23.98p；需开启 OpenGate 解锁\n"
-                    "只改内存，选 6K、关闭或卸载即恢复原厂（实验，未上机验证）",
+            .help = "6K Open Gate 全幅读出后机内缩小输出（超采）\n"
+                    "4.6K 4608×3072 / 4.2K 4224×2816 / 3.84K 3840×2560 / 2.88K 2880×1920\n"
+                    "仅 59.94Hz 下的 6K OG 23.98p，需开启 OpenGate 解锁；改完重选一次录制质量",
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 9u, .kind = S5_UI_ENUM,
