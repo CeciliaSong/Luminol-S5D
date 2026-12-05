@@ -58,7 +58,7 @@
 
      ```bash
      git clone --depth 1 https://github.com/andreavolpato/spektrafilm ../spektrafilm
-     python3 -m venv ../spkvenv && ../spkvenv/bin/pip install -e ../spektrafilm
+     python3 -m venv ../spkvenv && ../spkvenv/bin/pip install "numpy~=2.4" "scipy~=1.17" "colour-science~=0.4.6" "scikit-image~=0.26" "matplotlib~=3.10" "opt-einsum~=3.4.0" numba
      ```
 
   2. 烤一款（例：Portra 400）：
