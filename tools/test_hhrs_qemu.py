@@ -4,7 +4,7 @@ r"""Real Cortex-A7 QEMU E2E test for hhrs.s5p v3 (High Resolution: handheld + ex
 Runs the real S5_DK.BIN + hhrs.s5p against stock MC801 V2.90 03/05/07 and drives the real
 Luminol menu through the stock physical key gate 0x06642F5C:
 
-  1. Boot: fingerprints pass, 8 hooks installed, exposure limits extended (default ON), and a
+  1. Boot: fingerprints pass, 6 hooks installed (plan selectors 0x06819230/0x0681949A untouched), exposure limits extended (default ON), and a
      leftover hidden 16-frame handheld setting (store 0x062AFD48 / mirror 0x08CC57C8) is cleared.
   2. Handheld OFF: the hooked IBIS gate (call 0x066866F8 -> stock 0x066866D0) still blocks IBIS
      in High Resolution (stock behaviour).
@@ -13,10 +13,9 @@ Luminol menu through the stock physical key gate 0x06642F5C:
   4. MODE2: menu getter reports MODE2, setter ignored; frame command and fusion request get MODE2.
   5. Handheld OFF again: stock gate + stock menu getter.
   6. Exposure OFF/ON via menu restores/extends every limit site.
-  7. Hot unload restores all eight call sites, every limit site and the 16-frame mirror.
+  7. Hot unload restores all six hooked sites, every limit site and leaves the handheld mirror stock.
   8. Core heartbeat re-syncs the AF-ON zoom mirror 0x08CC57E1 from 0x062AFD61.
-  9. 16-frame experiment (RAM only): the plan selector sees mirror 0x08CC57C8 = 1 only inside High
-     Resolution, the persistent store 0x062AFD48 is never written, OFF / leaving HRS / unload restore.
+  (The 0x502 16-frame experiment was removed: that path hangs S5 hardware even at 8 frames.)
 """
 
 from __future__ import annotations
@@ -46,8 +45,8 @@ VA_IBIS_REQ = 0x08CC1831
 VA_PLAN = 0x08CD0940
 CS_GATE, CS_MOTION_GET, CS_MOTION_SET = 0x066866F8, 0x065DBF18, 0x068AB4FE
 CS_FRAME_CMD, CS_FUSION = 0x067C37EA, 0x0679E712
-CS_PLAN_A, CS_PLAN_B, STOCK_PLAN_SEL = 0x06819230, 0x0681949A, 0x0681901A
-CALL_SITES = [CS_GATE, CS_MOTION_GET, CS_MOTION_SET, CS_FRAME_CMD, CS_FUSION, CS_PLAN_A, CS_PLAN_B]
+CS_PLAN_A, CS_PLAN_B = 0x06819230, 0x0681949A   # stock plan selector calls (must stay unhooked)
+CALL_SITES = [CS_GATE, CS_MOTION_GET, CS_MOTION_SET, CS_FRAME_CMD, CS_FUSION]
 VA_SHUTTER_MIRROR = 0x06782F7E
 STOCK_MOTION_SET, STOCK_FRAME_CMD, STOCK_FUSION = 0x064666EE, 0x067C4E42, 0x06665684
 LIMIT_SITES = [0x064AE3BC, 0x06453076, 0x06453264, 0x06453268, 0x0645334E, 0x06453352,
@@ -105,14 +104,6 @@ def main() -> None:
             h[STOCK_MOTION_SET] = hle_count("motion_set")
             h[STOCK_FRAME_CMD] = hle_count("frame_cmd")
             h[STOCK_FUSION] = hle_count("fusion")
-            seen_mirror: list[int] = []
-
-            def hle_plan_sel(gg) -> None:
-                m = gg.rmem(VA_HANDHELD, 1)[0]
-                seen_mirror.append(m)
-                gg.wreg(0, 0x502 if m == 1 else 0x501)
-
-            h[STOCK_PLAN_SEL] = hle_plan_sel
             for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E, 0x06475E66]:
                 g.bp(a)
 
@@ -180,8 +171,10 @@ def main() -> None:
             for cs in CALL_SITES:
                 assert r32(cs) != stock32(cs), f"call site 0x{cs:08X} not hooked"
             assert r32(VA_SHUTTER_MIRROR) != stock32(VA_SHUTTER_MIRROR), "shutter mirror not hooked"
+            for cs in (CS_PLAN_A, CS_PLAN_B):
+                assert r32(cs) == stock32(cs), f"plan selector call 0x{cs:08X} must stay stock"
             assert limits_extended(), "exposure limits not extended at boot"
-            print("[PASS] Test 1 (boot: 8 hooks, limits extended, hidden 0x502 flag cleared)")
+            print("[PASS] Test 1 (boot: 6 hooks, plan selectors stock, limits extended, hidden 0x502 flag cleared)")
 
             # 2. handheld OFF: stock gate blocks IBIS in High Resolution
             g.wmem(VA_HRS_ACTIVE, b"\x01")
@@ -248,30 +241,7 @@ def main() -> None:
             assert limits_extended(), "exposure ON did not extend the limits"
             print("[PASS] Test 6 (exposure range OFF/ON restores/extends every site)")
 
-            # 9. 16-frame experiment (row 2, RAM only); cursor is on row 1 after test 6
-            g.wmem(VA_HRS_ACTIVE, b"\x01")
-            assert call(CS_PLAN_A) == 0x501 and r8(VA_HANDHELD) == 0, "experiment OFF must keep the 8-frame plan"
-            press(K_DOWN, K_SET, K_UP, K_SET)
-            assert call(CS_PLAN_A) == 0x502 and seen_mirror[-1] == 1, "selector A did not see the 16-frame mirror"
-            assert call(CS_PLAN_B) == 0x502, "selector B did not see the 16-frame mirror"
-            assert r8(VA_HH_STORE) == 0, "persistent store 0x062AFD48 must never be written"
-            g.wmem(SCRATCH + 0x200, struct.pack("<I", 0x502))
-            g.wmem(SCRATCH + 0x100, struct.pack("<IIIB3x", SCRATCH + 0x200, 0, 0, 0))
-            call(CS_FUSION, r0=1, r1=0x0679DFEB, r2=SCRATCH + 0x100)
-            assert r8(SCRATCH + 0x10C) == 0, "stock handheld fusion request must not be modified"
-            g.wmem(VA_HRS_ACTIVE, b"\x00")
-            assert call(CS_PLAN_A) == 0x501 and r8(VA_HANDHELD) == 0, "leaving HRS must restore the mirror"
-            g.wmem(VA_HRS_ACTIVE, b"\x01")
-            assert call(CS_PLAN_A) == 0x502, "re-entering HRS must select 16 frames again"
-            press(K_SET, K_DOWN, K_SET)
-            assert r8(VA_HANDHELD) == 0, "switching the experiment OFF must restore the mirror at once"
-            assert call(CS_PLAN_A) == 0x501, "experiment OFF must select the 8-frame plan"
-            press(K_SET, K_UP, K_SET)
-            assert call(CS_PLAN_B) == 0x502 and r8(VA_HANDHELD) == 1
-            assert r8(VA_HH_STORE) == 0, "persistent store 0x062AFD48 must never be written"
-            print("[PASS] Test 9 (16-frame experiment: RAM mirror only in HRS, store untouched, OFF restores)")
-
-            # 7. hot unload (experiment still ON: the mirror must go back to the store value)
+            # 7. hot unload
             press(K_LEFT, K_Q)
             g.wmem(SCRATCH + 0x400, b"hhrs.s5p\x00")
             _, rc = vq.run_thumb(g, unload_fn, 0x0A002FF0, {RET_TRAP}, h, r0=SCRATCH + 0x400, lr=RET_TRAP)
@@ -280,7 +250,7 @@ def main() -> None:
                 assert r32(cs) == stock32(cs), f"unload left 0x{cs:08X} patched"
             assert limits_stock(), "unload did not restore the limits"
             assert (r8(VA_HANDHELD), r8(VA_HH_STORE)) == (0, 0), "unload did not restore the handheld mirror"
-            print("[PASS] Test 7 (hot unload restores 8 call sites, all limits and the 16-frame mirror)")
+            print("[PASS] Test 7 (hot unload restores 6 hooked sites, all limits, handheld mirror stock)")
 
             # 8. Core: AF-ON zoom mirror 0x08CC57E1 is re-synced from its store 0x062AFD61 (stock setter
             #    semantics) by the uiTSK heartbeat, ~2.5 Hz.
