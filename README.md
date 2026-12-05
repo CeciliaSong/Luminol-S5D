@@ -44,12 +44,46 @@
 - **独立 SC FDL 字体引擎与双语精简**：复用上游独立简体中文 FDL 字体上下文，即使机身处于英文/日文等任意语言，Luminol 菜单与插件中文文字均清晰显示零缺字；Luminol 内置 UI 文案精简维护 **英文 + 简体中文** 两套（其余系统语言自动回退英文，品牌名 `Luminol` 保持不变）；在松下原厂 **「设置 → 语言」** 手动切换语言时自动优先听从原厂并解除插件覆盖。
 ### 3. 拍摄功能：Live ND、手持高分辨率与机内 LUT
 - **电子快门 RAW Live ND（`lvcnd.s5p`）**：把原厂「实时视图合成」的逐帧取亮换成无偏的逐帧平均，相当于不限帧数的电子快门 ND 长曝光，**JPEG 与 RW2 都是平均结果**。替换的是原厂三核并行的合成函数，合成速度跟得上原厂节奏；暗场仍由原厂机械快门拍一次。菜单可在「取较亮（原厂）/ 平均（Live ND）」之间切换，状态行实时显示已平均帧数和等效档数。单帧已过曝的高光（如手电直射）平均后会偏品红，降低单帧曝光即可避免。
+
+  ![Live ND 示意：原厂取较亮 vs Luminol 平均](docs/images/livend_diagram.png)
+
 - **手持高分辨率（`hhrs.s5p`）**：在原厂 8 帧高分辨率流程上打开类似 S5II 的手持模式，并扩展可用曝光范围（更长快门、更高 ISO）。原厂为 S5II 预留的 16 帧手持合成在 DC-S5D 上实测会卡死在合成阶段（硬件不支持），已移除。
 - **机内直出 LUT（`lut17.s5p`）**：
   - 取景时按快捷键（默认 AF 模式键，可改为 REC / Fn2 / DISP / Fn1）弹出**仿原厂「照片格调」样式的 LUT 选择条**：后拨轮切 LUT、前拨轮调强度，SET 或半按快门确认，返回键取消并恢复原值；选择会自动存盘，关机重开后保持。
   - 左上角原厂描边字显示当前 `LUT 名称`，只在原厂信息层显示时出现，遇到降噪倒计时等原厂全屏画面自动隐藏。
   - 支持 33³ 高精度直出（每张 JPEG 仅比 17³ 多约 25 ms），高分辨率模式的主图也会套用 LUT。
   - [`tools/hlg_gainmap.py`](tools/hlg_gainmap.py) 可把套了 LUT 的 JPEG 与机内 HLG `.HSP` 合成 Ultra HDR JPEG。
+- **自己烤胶片模拟 LUT（spektrafilm）**：仓库不附带 LUT 文件，但可以用开源胶片模拟器 [spektrafilm](https://github.com/andreavolpato/spektrafilm)（GPLv3，需自行下载）在电脑上烤出真实胶片光谱模拟的 33³ `.S5L`。[`tools/bake_spektra_s5l.py`](tools/bake_spektra_s5l.py) 的 `--neutral-tone` 会保留胶片颜色，只把明暗曲线换成适合叠在相机 JPEG 上的温和 S 曲线（不加的话负片会发暗发灰）。
+  1. 准备环境（只需一次）：
+
+     ```bash
+     git clone --depth 1 https://github.com/andreavolpato/spektrafilm ../spektrafilm
+     python3 -m venv ../spkvenv && ../spkvenv/bin/pip install -e ../spektrafilm
+     ```
+
+  2. 烤一款（例：Portra 400）：
+
+     ```bash
+     ../spkvenv/bin/python tools/bake_spektra_s5l.py --spektra-src ../spektrafilm --film kodak_portra_400 --input-cs srgb --sdr-stops=0 --size 33 --neutral-tone 0.2 --title "Kodak Portra 400" --out 016.S5L
+     ```
+
+  3. 换下表的 `--film` 和附加参数即可烤其他胶片；文件名按想要的顺序编号（`001.S5L`、`002.S5L`…），复制到 SD 卡 `LUT\` 后重启相机。
+
+     | 胶片 | `--film` | 附加参数 |
+     | :--- | :--- | :--- |
+     | Fuji Provia 100F | `fujifilm_provia_100f` | `--scan-film --neutral-tone 0.35 --sat 1.1` |
+     | Fuji Velvia 100 | `fujifilm_velvia_100` | `--scan-film --neutral-tone 0.45 --sat 1.4` |
+     | Kodak Kodachrome 64 | `kodak_kodachrome_64` | `--scan-film --neutral-tone 0.45 --sat 1.15` |
+     | Kodak Ektachrome E100 | `kodak_ektachrome_100` | `--scan-film --neutral-tone 0.35 --sat 1.1` |
+     | Fuji Superia X-TRA 400 / Pro 400H / C200 | `fujifilm_xtra_400` / `fujifilm_pro_400h` / `fujifilm_c200` | `--neutral-tone 0.2` |
+     | Kodak Portra 160 / 400 / 800 | `kodak_portra_160` / `kodak_portra_400` / `kodak_portra_800` | `--neutral-tone 0.2` |
+     | Kodak Gold 200 / UltraMax 400 | `kodak_gold_200` / `kodak_ultramax_400` | `--neutral-tone 0.2` |
+     | Kodak Ektar 100 | `kodak_ektar_100` | `--neutral-tone 0.2 --sat 1.1` |
+     | Kodak Vision3 50D / 250D / 500T（电影负片） | `kodak_vision3_50d` / `kodak_vision3_250d` / `kodak_vision3_500t` | `--print kodak_2383 --neutral-tone 0.2` |
+
+  4. 上面 16 款的效果预览（同一张 JPEG 依次套用）：
+
+     ![spektrafilm 胶片 LUT 预览](docs/images/film_pack_preview.jpg)
 - **延时曝光自动规则（`timelaps.s5p`）**：原厂延时拍摄下的 A 档 + 自动 ISO 曝光规则（移植自上游 #66），以原生 Luminol 菜单行呈现。
 - **AF-ON 冷启动放大修复（Core）**：修复不连 USB 冷开机后 AF-ON 键放大失效、需先切一次 AF-S/AF-C 的问题。
 
@@ -106,7 +140,7 @@
 - **快门直出 & 帮助**：任意界面**半按/全按快门或按录像键**立即保存设置并退回取景拍照；按 **`DISP.`** 开启常驻说明气泡，上下移动光标实时刷新说明。
 - **切换机身语言**：进入 `Language Unlock` → `Language Override` 选择语言。开启 `Extended Languages` 可浏览全部 27 种，`Apply Now` 可重新应用所选语言。
 - **切换 UI 风格与查看帮助**：在 `System Setup -> UI Style` 可切换 `S5 Sub-Page` / `Minimal`；在任意条目上按机身 **`DISP.`** 键即可查看说明气泡。
-- **导入自定义 LUT**：将 `.cube` / `.vlt` 滤镜放入 SD 卡 `LUT\` 目录（或用 [`tools/bake_s5l.py`](tools/bake_s5l.py) 预烘焙为短文件名 `.S5L`，如 `001.S5L`，推荐 `--size 33`）即可在机内选用。
+- **导入自定义 LUT**：将 `.cube` / `.vlt` 滤镜放入 SD 卡 `LUT\` 目录（或用 [`tools/bake_s5l.py`](tools/bake_s5l.py) 预烘焙为短文件名 `.S5L`，如 `001.S5L`，推荐 `--size 33`）即可在机内选用。想要真实胶片模拟，见上文「自己烤胶片模拟 LUT」。
 - **开关或排序插件**：编辑 SD 卡中的 `MODS\LIST.TXT`（默认启用 `lut17.s5p`、`v_patch.s5p`，其余插件取消 `#` 注释即可启用），每行一个插件文件名，加 `#` 注释即可停用，调换顺序即改变菜单顺序。
 - **一键热更新 SD 卡**：后续升级核心 UI 或插件无需重刷机身固件，同步 SD 卡后正常开关机即可热生效（保留照片、LUT 与 KV 配置）：
   ```bash
