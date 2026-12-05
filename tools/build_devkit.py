@@ -556,7 +556,6 @@ def main() -> None:
             "# dualiso.s5p\n"
             "# cn_lang.s5p\n"
             "# lvcnd.s5p  # Live View Composite running mean (opt-in)\n"
-            "# livend.s5p\n"
             "# hhrs.s5p\n"
             "# shutoff.s5p\n"
             "# timelaps.s5p  # Time Lapse Shot exposure rules (A mode + Auto ISO)\n"
@@ -686,7 +685,7 @@ def main() -> None:
     if args.all_tests:
         extra_suites.extend([
             "fdl_cjk", "neon", "vpatch", "lut17",
-            "cnlang", "shutoff", "wfm", "custom", "hhrs", "livend", "lvcnd", "devlink", "allplg", "pvc03v", "deploy",
+            "cnlang", "shutoff", "wfm", "custom", "hhrs", "lvcnd", "devlink", "allplg", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:
