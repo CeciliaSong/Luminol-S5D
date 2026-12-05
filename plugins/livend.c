@@ -38,7 +38,7 @@
 #define LVN_NEXT_WAIT_MS     1200u   /* "Next" -> live view ready for the next frame */
 #define LVN_SHOT_TIMEOUT_MS  180000u /* covers long manual exposures + processing */
 #define LVN_PRESS_POLLS      3u      /* ~60 ms */
-#define LVN_SHUTTER_POLLS    15u     /* ~300 ms */
+#define LVN_SHUTTER_POLLS    100u    /* ~2 s: half+full together; AF-S needs time to lock (300 ms never fired) */
 
 enum { PH_IDLE = 0, PH_POPUP, PH_NEXT, PH_SHOT, PH_DONE };
 

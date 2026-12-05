@@ -158,10 +158,10 @@ def main() -> None:
                 me(n); hb()
                 run_ms(1000)
                 assert not sent, f"pressed before the review popup wait (frame {n})"
-                run_ms(3000)
+                run_ms(5000)
                 assert presses() == [SET, SHUTTER], f"frame {n}: expected Next + shutter, got {[hex(x) for x in presses()]}"
                 sh = [w for w in sent if w[0] & SHUTTER == SHUTTER]
-                assert len(sh) >= 15, f"shutter held too briefly ({len(sh)} steps)"
+                assert len(sh) >= 90, f"shutter held too briefly ({len(sh)} steps)"
             sent.clear()
             me(3); hb(); run_ms(4000)
             assert presses() == [DOWN, DOWN, SET], f"finish (3 < 4): {[hex(x) for x in presses()]}"
@@ -174,7 +174,7 @@ def main() -> None:
             g.wmem(va_frames, struct.pack("<i", 2))
             me(0, 1); hb()
             for n in (1, 2, 3):
-                me(n); hb(); run_ms(4000)
+                me(n); hb(); run_ms(6000)
             sent.clear()
             me(4); hb(); run_ms(4000)
             assert presses() == [SET], f"finish at stock max: {[hex(x) for x in presses()]}"
@@ -182,13 +182,13 @@ def main() -> None:
             print("[PASS] Test 3 (4 frames: after frame 4 only SET on the focused Exit)")
 
             # 4. retake
-            me(0, 1); hb(); me(1); hb(); run_ms(4000)
+            me(0, 1); hb(); me(1); hb(); run_ms(6000)
             me(2); hb(); run_ms(300)
             sent.clear()
             me(1); hb()          # user picked Retake before the plugin reacted
             run_ms(4000)
             assert not sent, "pressed after Retake before the user's own frame"
-            me(2); hb(); run_ms(4000)
+            me(2); hb(); run_ms(6000)
             assert presses() == [SET, SHUTTER], f"after retake: {[hex(x) for x in presses()]}"
             print("[PASS] Test 4 (Retake: waits for the user's re-shot, then continues)")
 
