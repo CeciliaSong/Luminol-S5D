@@ -165,6 +165,9 @@ def bake_spektra_s5l(
     grid_size: int = 17,
     title: str | None = None,
     use_internal_lut: bool = False,
+    levels: tuple[float, float] | None = None,
+    neutral_tone: float | None = None,
+    sat: float = 1.0,
 ) -> tuple[bytes, dict]:
     """Vectorized exact spektrafilm bake -> S5L1 bytes."""
     if grid_size not in (17, 33):
@@ -185,12 +188,47 @@ def bake_spektra_s5l(
         gc_algo=gc_algo, use_internal_lut=use_internal_lut,
     )
 
+    def _run(rgb_enc: np.ndarray) -> np.ndarray:
+        lin, _ = _decode_input_rgb(colour, rgb_enc, input_cs, sdr_stops)
+        return np.clip(sim.process(lin), 0.0, 1.0)
+
+    post = lambda a: a
+    if levels is not None:
+        # "Scanner levels": per-channel monotone curve sending the stock's neutral black / mid / white
+        # output to (levels[0], luma-mid, levels[1]). Removes print paper dimness & tint, keeps mid exposure.
+        from scipy.interpolate import PchipInterpolator
+        ref = _run(np.array([[[0.0] * 3, [0.5] * 3, [1.0] * 3]]))[0]
+        mid_t = float(ref[1] @ np.array([0.299, 0.587, 0.114]))
+        curves = [PchipInterpolator([-1e-3, ref[0, c], ref[1, c], ref[2, c], 1.0 + 1e-3],
+                                    [0.0, levels[0], mid_t, levels[1], 1.0], extrapolate=True) for c in range(3)]
+        post = lambda a: np.clip(np.stack([curves[c](a[..., c]) for c in range(3)], -1), 0.0, 1.0)
+
+    if neutral_tone is not None:
+        # "Neutral tone match": keep spektrafilm's colour rendition but replace its (print) tone curve.
+        # Per channel P_c = T o f_c^-1, where f_c is the stock's response to a neutral ramp and T is a mild
+        # display S-curve (strength neutral_tone) between levels (default 0.02..0.97). A grey ramp then
+        # maps exactly through T, colours keep the stock's relative hue/saturation shifts.
+        lo, hi = levels if levels is not None else (0.02, 0.97)
+        xr = np.linspace(0.0, 1.0, 257)
+        fr = _run(np.repeat(xr[None, :, None], 3, axis=2))[0]
+        s_ = 0.5 - 0.5 * np.cos(np.pi * xr)
+        tr = lo + (hi - lo) * (xr + (s_ - xr) * neutral_tone)
+        fmono = [np.maximum.accumulate(fr[:, c]) + np.arange(257) * 1e-9 for c in range(3)]
+        post = lambda a: np.clip(np.stack([np.interp(a[..., c], fmono[c], tr) for c in range(3)], -1), 0.0, 1.0)
+
+    if sat != 1.0:
+        _p0 = post
+        def post(a, _p0=_p0):
+            o = _p0(a)
+            y = (o @ np.array([0.299, 0.587, 0.114]))[..., None]
+            return np.clip(y + (o - y) * sat, 0.0, 1.0)
+
     # 1. Evaluate 9^3 (729) RGB grid for LiveView 0xBEEF hardware LUT
     axis9 = np.linspace(0.0, 1.0, 9, dtype=np.float64)
     bb, gg, rr = np.meshgrid(axis9, axis9, axis9, indexing="ij")
     rgb9_enc = np.stack([rr, gg, bb], axis=-1).reshape(9, 81, 3)
     rgb9_lin, _ = _decode_input_rgb(colour, rgb9_enc, input_cs, sdr_stops)
-    rgb9_out = np.clip(sim.process(rgb9_lin), 0.0, 1.0).reshape(729, 3)
+    rgb9_out = post(np.clip(sim.process(rgb9_lin), 0.0, 1.0)).reshape(729, 3)
 
     beef_words = [0] * (S5L_BEEF9_SIZE // 2)
     beef_words[0] = 0xBEEF
@@ -214,7 +252,7 @@ def bake_spektra_s5l(
     b_in = np.clip((y_g + 1.772 * cb_g) / 255.0, 0.0, 1.0)
     rgb_ycbcr_enc = np.stack([r_in, g_in, b_in], axis=-1).reshape(grid_size, grid_size * grid_size, 3)
     rgb_ycbcr_lin, _ = _decode_input_rgb(colour, rgb_ycbcr_enc, input_cs, sdr_stops)
-    rgb_ycbcr_out = np.clip(sim.process(rgb_ycbcr_lin), 0.0, 1.0).reshape(grid_size ** 3, 3)
+    rgb_ycbcr_out = post(np.clip(sim.process(rgb_ycbcr_lin), 0.0, 1.0)).reshape(grid_size ** 3, 3)
 
     r255 = rgb_ycbcr_out[:, 0] * 255.0
     g255 = rgb_ycbcr_out[:, 1] * 255.0
@@ -271,6 +309,11 @@ def main() -> None:
     ap.add_argument("--preflash", type=float, default=0.0, help="Print preflash exposure")
     ap.add_argument("--dir-amount", type=float, default=None, help="Override DIR couplers amount")
     ap.add_argument("--gc", choices=("cam16ucs", "oklch", "aces_rgc", "off"), default="cam16ucs", help="Output gamut compression")
+    ap.add_argument("--levels", type=float, nargs=2, metavar=("BLACK", "WHITE"), default=None,
+                    help="Post 'scanner levels': map neutral black/white output to these (0..1), keep mid")
+    ap.add_argument("--neutral-tone", type=float, default=None, metavar="S",
+                    help="Keep stock colour, replace tone curve with display S-curve of strength S (0..1)")
+    ap.add_argument("--sat", type=float, default=1.0, help="Post saturation multiplier (after tone match)")
     ap.add_argument("--size", type=int, choices=(17, 33), default=17, help="Direct-YCbCr grid size (17 or 33)")
     ap.add_argument("--title", type=str, default=None, help="Display title (<=23 chars)")
     ap.add_argument("--out", type=Path, default=None, help="Output .S5L path (FAT32 8.3)")
@@ -307,7 +350,7 @@ def main() -> None:
         input_cs=args.input_cs, scan_film=args.scan_film, ev=args.ev,
         sdr_stops=args.sdr_stops, y_shift=args.y_shift, m_shift=args.m_shift,
         gamma=args.gamma, preflash=args.preflash, dir_amount=args.dir_amount,
-        gc_algo=args.gc, grid_size=args.size, title=args.title,
+        gc_algo=args.gc, grid_size=args.size, title=args.title, levels=tuple(args.levels) if args.levels else None, neutral_tone=args.neutral_tone, sat=args.sat,
     )
     args.out.write_bytes(blob)
     print(f"[BAKED] {args.out} ({info['bytes']} B, {args.size}^3, {info['dt_ms']} ms)")
