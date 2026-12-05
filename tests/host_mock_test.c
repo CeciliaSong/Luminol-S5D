@@ -513,6 +513,11 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* preview idx 1 in drawer */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* cancel -> m_enum MUST remain 0! */
     assert(s5_ui_is_drawer_open() == 0 && m_enum == 0);
+    /* The Back key (Fn1/DELETE) cancels the drawer too and stays on the page. */
+    assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1 && s5_ui_is_drawer_open() == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);
+    assert(s5_ui_handle_key(S5_UI_KEY_DELETE) == 1);
+    assert(s5_ui_is_drawer_open() == 0 && m_enum == 0 && g_ui_state.visible && g_ui_state.nav_depth == 1u);
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_R) == 1);
     assert(m_enum == 0 && g_ui_state.nav_depth == 1u);
     assert(s5_ui_handle_key(S5_UI_KEY_DIAL_L) == 1);
@@ -554,6 +559,9 @@ static void test_ui_framework(void) {
     assert(m_int == 25);
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* cancel restores orig=20! */
     assert(s5_ui_is_drawer_open() == 0 && m_int == 20);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1 && s5_ui_handle_key(S5_UI_KEY_UP) == 1 && m_int == 25);
+    assert(s5_ui_handle_key(S5_UI_KEY_DELETE) == 1);  /* Back also cancels and restores */
+    assert(s5_ui_is_drawer_open() == 0 && m_int == 20 && g_ui_state.nav_depth == 2u);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* open again, RIGHT fast_step 20 -> 40, SET confirms */
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1 && m_int == 40);
     assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1 && s5_ui_is_drawer_open() == 0 && m_int == 40);

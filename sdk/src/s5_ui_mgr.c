@@ -946,6 +946,9 @@ static int ui_open_drawer(S5UiHandle item) {
     return 0;
 }
 
+static int ui_is_back_key(uint32_t key);
+
+/* Back (Fn1/DELETE, its long press), Q.MENU and PLAY cancel the drawer like LEFT, as in the stock menu. */
 static void ui_handle_drawer_key(uint32_t key) {
     if (!s_drawer.active) return;
     if (s_drawer.item < 0 || (uint32_t)s_drawer.item >= S5_UI_MAX_ITEMS || !s_items[s_drawer.item].used) {
@@ -968,7 +971,7 @@ static void ui_handle_drawer_key(uint32_t key) {
             s_drawer.active = 0u;
             if (sp->set_val) sp->set_val(sp->ctx, nv);
             if (sp->flags & S5_UI_FLAG_PERSIST) g_ui_state.cfg_status = S5_UI_CFG_DIRTY;
-        } else if (key == S5_UI_KEY_LEFT || key == S5_UI_KEY_Q_MENU || key == S5_UI_KEY_PLAY) {
+        } else if (key == S5_UI_KEY_LEFT || ui_is_back_key(key)) {
             ui_cancel_drawer();
         }
         return;
@@ -997,7 +1000,7 @@ static void ui_handle_drawer_key(uint32_t key) {
             if (sp->set_val) sp->set_val(sp->ctx, s_drawer.cur_val);
             if (sp->flags & S5_UI_FLAG_PERSIST) g_ui_state.cfg_status = S5_UI_CFG_DIRTY;
             s_drawer.active = 0u;
-        } else if (key == S5_UI_KEY_LEFT || key == S5_UI_KEY_Q_MENU || key == S5_UI_KEY_PLAY) {
+        } else if (key == S5_UI_KEY_LEFT || ui_is_back_key(key)) {
             ui_cancel_drawer();
         }
     }
