@@ -237,6 +237,13 @@ static S5KeyHandle      s_key_h       = S5_KEY_INVALID_HANDLE;
 static S5KeyHandle      s_act_h       = S5_KEY_INVALID_HANDLE;
 static uint8_t          s_picker_open = 0u;
 static uint16_t         s_picker_scroll = 0u;
+/* Picker choices are persisted by lut17 itself: Core only saves on Luminol-menu close and does
+ * zero SD I/O at power-off, so a picker-only change was lost on the next boot. */
+static S5KvHandle       s_kv          = S5_KV_INVALID_HANDLE;
+static int              s_save_tick   = -1;
+static volatile uint8_t s_pick_dirty  = 0u;
+static uint8_t          s_save_armed  = 0u;
+static uint32_t         s_save_due_ms = 0u;
 
 /* Runtime telemetry & shared Photo Pipeline SDK state (LV / SMP) */
 static uint8_t          s_lut_ready    = 0u;
@@ -4020,6 +4027,9 @@ static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
  * drain any active UI reconfig/rebake -> shutdown SMP workers -> restore LV Slot 1 -> free heap if quiescent */
 static void lut17_on_deinit(void) {
     s_unloading         = 1u;
+    if (s_save_tick >= 0 && s_api && s_api->tick_remove)
+        (void)s_api->tick_remove(s_save_tick);
+    s_save_tick         = -1;
     s_enabled           = 0;
     s_lv_sync           = 0;
     s_picker_open       = 0u;
@@ -4596,6 +4606,7 @@ static void lut17_picker_select_row(uint32_t row) {
         set_mode(0, (int32_t)row);
     }
     lut17_sync_picker_scroll(row);
+    s_pick_dirty = 1u;
     if (s_api && s_api->ui_mark_cfg_dirty)
         s_api->ui_mark_cfg_dirty();
     lut17_invalidate_hud();
@@ -4893,9 +4904,43 @@ static void lut17_picker_cancel(void) {
     }
     if (s_strength != s_pick_saved_strength)
         set_strength(0, s_pick_saved_strength);
+    s_pick_dirty = 1u;
     if (s_api && s_api->ui_mark_cfg_dirty)
         s_api->ui_mark_cfg_dirty();
     lut17_invalidate_hud();
+}
+
+/* uiTSK heartbeat: once the picker has been closed for LUT17_SAVE_DELAY_MS, write the three picker
+ * items under the same keys Core's menu save uses (_ui.<item_id>) and flush. Waits while the picker is
+ * open or a movie is recording, so no SD write lands on a half-press or during REC. */
+#define LUT17_SAVE_DELAY_MS 1500u
+#define LUT17_SAVE_RETRY_MS 5000u
+static void lut17_save_tick(void *ctx, uint32_t now) {
+    (void)ctx;
+    if (!s_pick_dirty || s_unloading || s_kv == S5_KV_INVALID_HANDLE)
+        return;
+    if (s_picker_open || lut17_rec_owned_by_movie()) {
+        s_save_armed = 0u;
+        return;
+    }
+    if (!s_save_armed) {
+        s_save_armed  = 1u;
+        s_save_due_ms = now + LUT17_SAVE_DELAY_MS;
+        return;
+    }
+    if ((int32_t)(now - s_save_due_ms) < 0)
+        return;
+    s_pick_dirty = 0u;
+    s_save_armed = 0u;
+    int ok = s_api->kv_set_i32(s_kv, "_ui.1", s_enabled) == S5_KV_OK &&
+             s_api->kv_set_i32(s_kv, "_ui.2", s_mode) == S5_KV_OK &&
+             s_api->kv_set_i32(s_kv, "_ui.3", s_strength) == S5_KV_OK &&
+             s_api->kv_flush() == S5_KV_OK;
+    if (!ok) {                       /* no SD / write error: try again later */
+        s_pick_dirty  = 1u;
+        s_save_armed  = 1u;
+        s_save_due_ms = now + LUT17_SAVE_RETRY_MS;
+    }
 }
 
 /* Step the LUT through the filtered (visible) list with wrap; a filtered-out active LUT steps to the edges */
@@ -4915,6 +4960,7 @@ static void lut17_picker_step_lut(int dir) {
 
 static void lut17_picker_step_strength(int dir) {
     set_strength(0, s_strength + (dir < 0 ? -5 : 5));
+    s_pick_dirty = 1u;
     if (s_api && s_api->ui_mark_cfg_dirty)
         s_api->ui_mark_cfg_dirty();
     lut17_invalidate_hud();
@@ -5321,6 +5367,14 @@ int s5_plugin_init(const S5CoreApi *api) {
         s_hud_h = api->ui_register_hud(&hud_spec);
         if (s_hud_h >= 0)
             (void)api->ui_set_hud_visible(s_hud_h, (s_act_h != S5_KEY_INVALID_HANDLE || s_picker_key != PICKER_KEY_OFF) ? 1 : 0);
+    }
+
+    if (api->kv_open_self && api->kv_set_i32 && api->kv_flush &&
+        api->struct_size >= (uint32_t)(offsetof(S5CoreApi, tick_add) + sizeof(api->tick_add)) &&
+        api->tick_add && api->tick_remove) {
+        s_kv = api->kv_open_self();
+        if (s_kv != S5_KV_INVALID_HANDLE)
+            s_save_tick = api->tick_add(lut17_save_tick, 0);
     }
 
     api->log_str("[lut17] initialized (CDU A/B + NEON + 3-Core SMP + PMU Profiler)\n");
