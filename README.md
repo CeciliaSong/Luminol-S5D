@@ -81,7 +81,7 @@
      | Kodak Ektar 100 | `kodak_ektar_100` | `--neutral-tone 0.2 --sat 1.1` |
      | Kodak Vision3 50D / 250D / 500T（电影负片） | `kodak_vision3_50d` / `kodak_vision3_250d` / `kodak_vision3_500t` | `--print kodak_2383 --neutral-tone 0.2` |
 
-  4. 上面 16 款的效果预览（同一张 JPEG 依次套用）：
+  4. 上面 16 款的效果预览（同一张色卡依次套用，左上角是原图）。`--neutral-tone` 让所有胶片的灰阶一致，区别主要在颜色：正片（Velvia、Kodachrome）最明显，同一家族的负片（Portra 800 与 UltraMax、Vision3 50D 与 250D）在模拟数据里本身就很接近：
 
      ![spektrafilm 胶片 LUT 预览](docs/images/film_pack_preview.jpg)
 - **延时曝光自动规则（`timelaps.s5p`）**：原厂延时拍摄下的 A 档 + 自动 ISO 曝光规则（移植自上游 #66），以原生 Luminol 菜单行呈现。
