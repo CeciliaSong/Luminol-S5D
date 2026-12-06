@@ -67,6 +67,7 @@ SUITE_META = (
     ("timelapse", "L2", " ~4s", "Time Lapse Shot exposure rules (timelaps.s5p): native menu, stock release and record AE"),
     ("hhrs",   "L2", " ~2s", "9 High Resolution handheld (8-frame IBIS + MODE2, RAM-only 16-frame experiment) + exposure range (hhrs.s5p) hook/restore tests"),
     ("lvcnd",  "L2", " ~3s", "9 Live View Composite running mean tests"),
+    ("safefmt","L2", " ~3s", "9 safe card format (DCIM only, depth guard, stock fall-through) tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
     ("allplg", "L2", " ~8s", "All built-in plugins co-load from one LIST.TXT (UI page/item table capacity guard)"),
     ("pvc03v", "L3", "~15s", "Full loader1->program->287-task RTOS->960x640 GUI + live DRAM/NAND audit"),
@@ -75,7 +76,7 @@ SUITE_META = (
 ALL_SUITES = tuple(s[0] for s in SUITE_META)
 TIER_MAP = {
     "all": ALL_SUITES,
-    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "lvcnd", "devlink", "allplg"),
+    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "lvcnd", "safefmt", "devlink", "allplg"),
     "l3": ("pvc03v", "deploy"),
 }
 
@@ -183,6 +184,8 @@ def _build_suite_cmd(suite: str, args: argparse.Namespace, qemu_bin: Path) -> li
         return [sys.executable, str(TOOLS_DIR / "test_timelapse_qemu.py"), *common]
     if suite == "lvcnd":
         return [sys.executable, str(TOOLS_DIR / "test_lvcnd_qemu.py"), *common]
+    if suite == "safefmt":
+        return [sys.executable, str(TOOLS_DIR / "test_safefmt_qemu.py"), *common]
     if suite == "devlink":
         return [sys.executable, str(TOOLS_DIR / "test_devlink_qemu.py"), *common]
     if suite == "allplg":

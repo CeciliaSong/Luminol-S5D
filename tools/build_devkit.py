@@ -351,7 +351,7 @@ def main() -> None:
         action="store_true",
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
-    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "shutoff", "lvcnd", "timelapse", "wfm", "custom"]
+    plugin_test_suites = ["fdl_cjk", "neon", "vpatch", "lut17", "shutoff", "lvcnd", "safefmt", "timelapse", "wfm", "custom"]
     ap.add_argument(
         "--with-plugin-tests",
         action="store_true",
@@ -556,6 +556,7 @@ def main() -> None:
             "# dualiso.s5p\n"
             "# cn_lang.s5p\n"
             "# lvcnd.s5p  # Live View Composite running mean (opt-in)\n"
+            "# safefmt.s5p  # camera Format keeps Luminol files (DCIM only)\n"
             "# hhrs.s5p\n"
             "# shutoff.s5p\n"
             "# timelaps.s5p  # Time Lapse Shot exposure rules (A mode + Auto ISO)\n"
@@ -685,7 +686,7 @@ def main() -> None:
     if args.all_tests:
         extra_suites.extend([
             "fdl_cjk", "neon", "vpatch", "lut17",
-            "cnlang", "shutoff", "wfm", "custom", "hhrs", "lvcnd", "devlink", "allplg", "pvc03v", "deploy",
+            "cnlang", "shutoff", "wfm", "custom", "hhrs", "lvcnd", "safefmt", "devlink", "allplg", "pvc03v", "deploy",
         ])
     else:
         if args.with_plugin_tests:
