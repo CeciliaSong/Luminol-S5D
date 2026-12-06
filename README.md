@@ -113,6 +113,7 @@
 | **延时曝光规则 (`timelaps`)** | 延时拍摄下的 A 档 + 自动 ISO 曝光规则 | 可选开启 |
 | **关机关闭快门帘 (`shutoff`)** | 关机时一次性合上快门帘保护传感器，零 SD 读写 | 可选开启 |
 | **格式化时保留 Luminol 文件 (`safefmt`)** | 原厂「卡格式化」只删除 `DCIM`（照片、视频）和回放缩略图缓存，保留内核、插件、LUT 与设置；写保护、未格式化或损坏的卡仍走原厂完整格式化，菜单一项可切回原厂 | 可选开启 |
+| **设备状态 (`hwmon`)** | Luminol 菜单里一页实时显示：按电压和锂电池放电曲线估算的电量（平滑处理，原厂没有精确百分比）、电池电压、主板 / 机身 / 电池温度与开机时长；只在打开时读数，无 Hook | 可选开启 |
 | **视频规格与时长解锁 (`v_patch`)** | 原地内存补丁（机内实时开关，关机/卸载自动还原）：解除录制时长限制，开放 **6K Open Gate / 5.9K**、多档码率上限与 **4K/C4K 400M 4:2:2 10-bit ALL-I**；解锁的 MOV 规格并入原厂画质列表排序，另有实验性 6K Open Gate 超采输出尺寸 | 默认启用 |
 | **硬件波形图与矢量示波器 (`wfm`)** | 直驱 Venus Engine 硬件示波器（`AVIO_SetWfm`，零 CPU 像素开销），支持亮度波形图 / 矢量示波器、多尺寸、硬件透明度（100%/75%/50%）、四角停靠与 LCD/EVF 自适应 | 可选开启 |
 | **录制监控 HUD / 双原生 ISO (`cinhud` / `dualiso`)** | `cinhud` 提供录制红框、多画幅辅助线与温控/电量/计时状态栏；`dualiso` 基于 32-bit 原子 CAS 手动锁定低/高双原生 ISO 档位 | 可选开启 |
@@ -190,6 +191,7 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater v2.1 防变砖硬�
 - **`lut17` / `v_patch` / `spktr` / `neontst`**：Liiii 编写，MIDE酱、pandacat、choedak94、iamydp 参与改进；本仓库在此基础上继续修改。
 - **`wfm` / `cinhud` / `dualiso` / `shutoff`**：iamydp（上游 [PR #13](https://github.com/LumiMod/Luminol/pull/13)）。
 - **`safefmt`（格式化时保留 Luminol 文件）**：思路与原厂格式化流程的固件分析来自 iamydp 在上游 [PR #13](https://github.com/LumiMod/Luminol/pull/13) 中提交、后来撤回的安全格式化插件；本仓库按精简版风格重写并在 DC-S5D 上实测。
+- **`hwmon`（设备状态）**：温度传感器地址、电池电压位置与 NTC 换算表的定位来自 iamydp 在 `cinhud` 状态栏里的分析，本仓库在 DC-S5D 上逐项核对后使用。
 - **胶片模拟**：[spektrafilm](https://github.com/andreavolpato/spektrafilm)（andreavolpato，GPLv3，仓库不附带，需自行下载）。
 
 > **致谢与免责声明**：本仓库基于 [`LumiMod/Luminol`](https://github.com/LumiMod/Luminol)（MIT 协议）进行定制开发。本项目仅供个人学习、硬件研究与合法设备定制。尽管内置多层静态审计、机内硬门禁与离线救砖通道，刷写固件仍存在固有风险，请务必使用满电原厂电池并在操作前完成 EEPROM 备份。
