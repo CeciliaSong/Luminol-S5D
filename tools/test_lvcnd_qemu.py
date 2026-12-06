@@ -17,6 +17,8 @@ call sites 0x06794982 / 0x067C3D5A.
   5. Unbiased over 400 frames: frames alternating 1000 / 1001 average to 1000.5 +- 1.2 (floor
      rounding would sink ~200 LSB below it).
   6. A frame cut short (only 2 of 3 cores finished) is counted and logged once when the composite ends.
+  6c. 17-bit mode (side buffer of 3-bit residuals): dst and residuals bit exact vs model, buffer freed at the end;
+      without timing headroom (QEMU tick does not run) it stays 14-bit.
   7. Hot unload restores all four call sites (stock lighten again).
 """
 
@@ -108,6 +110,42 @@ def model_mean(new: bytes, acc: bytes, dst_old: bytes, d_addr: int, k: int) -> b
             top2 = dst_old[o + 15] >> 6
             out += pack16(px, top2)
     return bytes(out)
+
+
+def model_mean_hi(new: bytes, acc: bytes, dst_old: bytes, frac: list[int], d_addr: int, k: int,
+                  fresh: bool) -> tuple[bytes, list[int]]:
+    """Bit-exact model of the 17-bit leaf: acc = px << 3 + signed 3-bit residual, dst = nearest 14-bit."""
+    m = k + 2
+    sh = 16 + min(m.bit_length() - 1, 14)
+    w = ((1 << sh) + (m >> 1)) // m
+    rt = 32 - sh
+    seed = ((k + 1) * 0x9E3779B9) & M32
+    out, fout = bytearray(), []
+    for step in range(BUF // 128):
+        d = d_addr + step * 128
+        x = ((d * 2654435761) & M32) ^ seed
+        if x == 0:
+            x = 0x6C8E9CF5
+        for lane in range(8):
+            o = step * 128 + lane * 16
+            a, n = unpack16(acc[o:o + 16]), unpack16(new[o:o + 16])
+            f = 0 if fresh else frac[step * 8 + lane]
+            px, fo = [], 0
+            for i in range(9):
+                if i % 2 == 0:
+                    x = xs(x)
+                    r = ((x << 16) & M32) >> rt
+                else:
+                    r = (x & 0xFFFF0000) >> rt
+                f3 = (f >> (3 * i)) & 7
+                ah = a[i] * 8 + (f3 - 8 if f3 & 4 else f3)
+                v = ah + (((n[i] * 8 - ah) * w + r) >> sh)
+                q = min((v + 4) >> 3, 0x3FFF)
+                fo |= ((v - q * 8) & 7) << (3 * i)
+                px.append(q)
+            out += pack16(px, dst_old[o + 15] >> 6)
+            fout.append(fo)
+    return bytes(out), fout
 
 
 def model_max(new: bytes, acc: bytes, dst_old: bytes) -> bytes:
@@ -288,7 +326,7 @@ def main() -> None:
                 acc_addr, dst_addr = dst_addr, acc_addr
             px = [p for o in range(0, BUF, 16) for p in unpack16(g.rmem(acc_addr, BUF)[o:o + 16])]
             avg = sum(px) / len(px)
-            # stochastic rounding: per-pixel noise ~sqrt(N/18) LSB, no drift (round-down would sit ~N/2 lower)
+            # stochastic rounding: unbiased, bounded per-pixel noise, no drift (round-down would sit ~N/2 lower)
             assert abs(avg - 1000.5) <= 1.2 and max(px) - min(px) <= 48, f"biased mean {avg:.2f} ({min(px)}..{max(px)})"
             print(f"[PASS] Test 5 (unbiased: {n_frames} frames of 1000/1001 -> {avg:.2f})")
 
@@ -319,6 +357,41 @@ def main() -> None:
                 assert got != dold and got != ab, f"k={kk}: frame not composited"
             print("[PASS] Test 6b (long composites: k = 40,000 / 1,000,000 bit-exact, new frames still counted)")
 
+            # 6c. 17-bit mode: forced on (QEMU has no running tick, so the timing policy never enables it)
+            va_force, va_frac = sym("s_hi_force"), sym("s_frac")
+            start_composite()
+            for kk in range(3):                     # QEMU: no tick -> no headroom -> stays 14-bit
+                g.wmem(NEW, rand_buf(rng)); frame(NEW, ACC0, ACC1)
+            end_composite()
+            assert "17-bit 0," in ring_log().splitlines()[-1], f"17-bit enabled without headroom: {ring_log().splitlines()[-1]}"
+            g.wmem(va_force, struct.pack("<I", 1))
+            start_composite()
+            acc_b, nfr = rand_buf(rng), None
+            g.wmem(ACC0, acc_b)
+            bufs = [ACC0, ACC1]
+            for kk in range(4):
+                src, dst = bufs[kk % 2], bufs[(kk + 1) % 2]
+                nb, dold = rand_buf(rng), g.rmem(dst, BUF)
+                accb = g.rmem(src, BUF)
+                g.wmem(NEW, nb)
+                frame(NEW, src, dst)
+                fp = r32(va_frac)
+                assert fp != 0, "17-bit side buffer not allocated"
+                got = g.rmem(dst, BUF)
+                if kk == 0:                         # frame 0 is always 14-bit (timing not known yet)
+                    want = model_mean(nb, accb, dold, dst, kk)
+                    nfr = [0] * (BUF // 16)
+                else:
+                    want, nfr = model_mean_hi(nb, accb, dold, nfr, dst, kk, kk == 1)
+                    gotf = list(struct.unpack(f"<{BUF // 16}I", g.rmem(fp, BUF // 4)))
+                    assert gotf == nfr, f"k={kk}: residual mismatch at word {next(i for i in range(len(nfr)) if gotf[i] != nfr[i])}"
+                assert got == want, f"k={kk}: 17-bit dst mismatch at byte {next(i for i in range(BUF) if got[i] != want[i])}"
+            end_composite()
+            assert r32(va_frac) == 0, "17-bit side buffer not freed when the composite ended"
+            assert "4 frames (ND4), 0 cut short, 17-bit 3," in ring_log(), "17-bit frame count not logged"
+            g.wmem(va_force, struct.pack("<I", 0))
+            print("[PASS] Test 6c (17-bit side buffer: dst + residuals bit-exact, freed at the end, off without headroom)")
+
             # 7. hot unload
             g.wmem(SCRATCH + 0x400, b"lvcnd.s5p\x00")
             _, rc = vq.run_thumb(g, unload_fn, 0x0A002FF0, {RET_TRAP}, h, r0=SCRATCH + 0x400, lr=RET_TRAP)
@@ -334,7 +407,7 @@ def main() -> None:
             assert g.rmem(ACC1, BUF) == model_max(nb, ab, db), "stock lighten after unload"
             print("[PASS] Test 7 (hot unload restores all four call sites)")
 
-    print(f"[DONE] ALL 8/8 lvcnd.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
+    print(f"[DONE] ALL 9/9 lvcnd.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
 
 
 if __name__ == "__main__":

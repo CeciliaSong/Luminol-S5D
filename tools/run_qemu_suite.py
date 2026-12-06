@@ -66,7 +66,7 @@ SUITE_META = (
     ("shutoff","L2", " ~6s", "6 Power-Off Shutter Curtain Close (Off/Once one-shot, real stock MSHUT, guards, teardown) tests"),
     ("timelapse", "L2", " ~4s", "Time Lapse Shot exposure rules (timelaps.s5p): native menu, stock release and record AE"),
     ("hhrs",   "L2", " ~2s", "9 High Resolution handheld (8-frame IBIS + MODE2, RAM-only 16-frame experiment) + exposure range (hhrs.s5p) hook/restore tests"),
-    ("lvcnd",  "L2", " ~3s", "8 Live View Composite running mean tests"),
+    ("lvcnd",  "L2", " ~3s", "9 Live View Composite running mean tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
     ("allplg", "L2", " ~8s", "All built-in plugins co-load from one LIST.TXT (UI page/item table capacity guard)"),
     ("pvc03v", "L3", "~15s", "Full loader1->program->287-task RTOS->960x640 GUI + live DRAM/NAND audit"),

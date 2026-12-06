@@ -20,10 +20,21 @@
  * 100,000 frames and 0.05 % at 1,000,000 (a fixed Q16 weight drifted -24/+14 % by 17,000 frames and
  * stopped counting new frames after 65,535). |new - acc| < 2^14 and w <= 2^16, so the product fits in
  * int32. Stochastic rounding (xorshift) keeps the 14-bit mean unbiased over many frames (round-down
- * would sink ~k/2 LSB; the price is a little rounding noise, about sqrt(N/18) LSB after N).
+ * would sink ~k/2 LSB). The rounding error does not grow with N: it settles at about 0.6 * sqrt(sigma)
+ * LSB, sigma = single-frame noise (~1 LSB in shadows at base ISO), so past ~10 frames (shadows) to
+ * ~150 frames (highlights) the 14-bit accumulator, not the frame count, sets the noise floor.
+ * 17-bit mode: a 14-bit accumulator puts a floor under the noise. When the frame interval leaves room
+ * (on a DC-S5D: 1 s and slower), a heap side buffer keeps 3 more bits per pixel (one u32 of 9 x 3-bit
+ * signed residuals per 16 B lane, ~10.5 MB for a full frame). dst still gets the nearest 14-bit value,
+ * so the RAW is always a complete image and dropping the side buffer mid-composite just continues in
+ * 14 bits. Simulated rounding error after 100 / 1000 frames: 14-bit 1.1-2.4 / 1.1-4.6 LSB, 17-bit
+ * 0.4 / 0.5-1.0 LSB (plus a fixed +1/16 LSB from round-half-up on output). The leaf phase is memory
+ * bound (an empty leaf takes 92 ms of the 640), and the side buffer adds ~1/6 more traffic, so the
+ * mode is switched on from the second frame by the measured leaf time and dropped if a frame leaves < 1/8 free.
  * The mode is latched at the dark frame, so changing it during a composite takes effect next time.
  * N averaged frames = ND N (the stock "x N" counter already shows it), so there is no status row; when a
- * composite ends the frame count and frames cut short go to the Core RAM log ring (`s5_dev.py log`).
+ * composite ends the frame count, frames cut short, 17-bit frames and the longest leaf phase / shortest
+ * frame interval go to the Core RAM log ring (`s5_dev.py log`).
  * Off (default) = stock lighten, untouched. Nothing is written to firmware state.
  */
 #include <stddef.h>
@@ -43,6 +54,8 @@
 #define VA_JOB_FLAGS      0x06794976u
 #define SHOT_LVC_DARK     0x0801u
 #define SHOT_LVC_RUN      0x0800u
+#define VA_TICK_MS        0x08AB6394u /* 1 ms RTOS tick (s5_prof.h) */
+#define TICK_MS()         (*(const volatile uint32_t *)(uintptr_t)VA_TICK_MS)
 
 #define COUNT_OF(a)       (sizeof(a) / sizeof((a)[0]))
 
@@ -79,6 +92,21 @@ static volatile uint32_t s_expect;          /* steps a complete frame needs */
 static volatile uint32_t s_frames;          /* mean frames of the current / last composite */
 static volatile uint32_t s_short;           /* frames cut short in the current / last composite */
 static volatile uint32_t s_logged = 1u;     /* current composite already logged */
+static volatile uint32_t s_t0, s_t1;        /* first / last leaf tick of the frame in flight */
+static volatile uint32_t s_tdisp;           /* tick of the last dispatch */
+static volatile uint32_t s_busy_max;        /* longest leaf phase of a frame, ms */
+static volatile uint32_t s_gap_min;         /* shortest dispatch-to-dispatch interval, ms */
+static volatile uint32_t s_busy_prev;       /* leaf phase of the previous frame, ms */
+/* 17-bit mode: 3 extra bits per px in a side buffer, one u32 per 16 B lane (9 x 3-bit residual) */
+static uint32_t         *s_frac;            /* heap, s_fwords words */
+static uint8_t           s_heap_ok;         /* Core exports heap_alloc / heap_free */
+static uint32_t          s_fwords;
+static volatile uint32_t s_dbase;           /* dst of the frame in flight */
+static volatile uint32_t s_hi;              /* this frame uses the side buffer */
+static volatile uint32_t s_hi_fresh;        /* first 17-bit frame: residuals start at 0 */
+static volatile uint32_t s_hi_off;          /* 17-bit mode dropped for this composite */
+static volatile uint32_t s_hi_frames;       /* frames composited in 17-bit mode */
+static volatile uint32_t s_hi_force;        /* test hook: 1 = enable regardless of timing */
 
 /* ========================= mean leaf ========================= */
 
@@ -118,11 +146,55 @@ static inline __attribute__((always_inline)) uint32_t lane(const uint32_t *A, co
     return x;
 }
 
+/* 17-bit lane: acc = (14-bit px << 3) + 3-bit signed residual from F; dst gets the nearest 14-bit value
+ * and F the new residual, so dst is always a valid image and dropping F falls back to the 14-bit path. */
+static inline __attribute__((always_inline)) uint32_t hpx(uint32_t a14, uint32_t n14, uint32_t f3, int32_t w,
+                                                          uint32_t sh, uint32_t r, uint32_t *res) {
+    int32_t ah = (int32_t)(a14 << 3) + ((int32_t)(f3 << 29) >> 29);
+    int32_t dd = (int32_t)(n14 << 3) - ah;
+    int64_t p = (int64_t)dd * w + (int64_t)r;
+    int32_t v = ah + ((int32_t)(p >> 16) >> (sh - 16u));   /* floor(p / 2^sh) */
+    uint32_t o = ((uint32_t)v + 4u) >> 3;
+    if (o > 0x3FFFu) o = 0x3FFFu;
+    *res = ((uint32_t)v - (o << 3)) & 7u;
+    return o;
+}
+#define HP(i, ac, nw, rr) hpx((ac), (nw), (f >> (3u * (i))) & 7u, w, sh, (rr), &q); fo |= q << (3u * (i))
+
+static inline __attribute__((always_inline)) uint32_t lane_hi(const uint32_t *A, const uint32_t *N, uint32_t *D,
+                                                              uint32_t *F, uint32_t fresh, int32_t w, uint32_t sh,
+                                                              uint32_t rt, uint32_t x) {
+    uint32_t a0 = A[0], a1 = A[1], a2 = A[2], a3 = A[3];
+    uint32_t n0 = N[0], n1 = N[1], n2 = N[2], n3 = N[3];
+    uint32_t f = fresh ? 0u : *F, fo = 0u, q;
+    x = xs(x);
+    uint32_t p0 = HP(0, a0 & 0x3FFFu, n0 & 0x3FFFu, RLO(x));
+    uint32_t p1 = HP(1, (a0 >> 14) & 0x3FFFu, (n0 >> 14) & 0x3FFFu, RHI(x));
+    x = xs(x);
+    uint32_t p2 = HP(2, (a0 >> 28) | ((a1 & 0x3FFu) << 4), (n0 >> 28) | ((n1 & 0x3FFu) << 4), RLO(x));
+    uint32_t p3 = HP(3, (a1 >> 10) & 0x3FFFu, (n1 >> 10) & 0x3FFFu, RHI(x));
+    x = xs(x);
+    uint32_t p4 = HP(4, (a1 >> 24) | ((a2 & 0x3Fu) << 8), (n1 >> 24) | ((n2 & 0x3Fu) << 8), RLO(x));
+    uint32_t p5 = HP(5, (a2 >> 6) & 0x3FFFu, (n2 >> 6) & 0x3FFFu, RHI(x));
+    x = xs(x);
+    uint32_t p6 = HP(6, (a2 >> 20) | ((a3 & 0x3u) << 12), (n2 >> 20) | ((n3 & 0x3u) << 12), RLO(x));
+    uint32_t p7 = HP(7, (a3 >> 2) & 0x3FFFu, (n3 >> 2) & 0x3FFFu, RHI(x));
+    x = xs(x);
+    uint32_t p8 = HP(8, (a3 >> 16) & 0x3FFFu, (n3 >> 16) & 0x3FFFu, RLO(x));
+    D[0] = p0 | (p1 << 14) | (p2 << 28);
+    D[1] = (p2 >> 4) | (p3 << 10) | (p4 << 24);
+    D[2] = (p4 >> 8) | (p5 << 6) | (p6 << 20);
+    D[3] = (p6 >> 12) | (p7 << 2) | (p8 << 16) | (D[3] & 0xC0000000u);
+    *F = fo;
+    return x;
+}
+
 /* Runs on the three RTOS cores at once: reads only per-frame values, writes only its own dst step. */
 static uint32_t hk_leaf(uint32_t a, uint32_t b, uint32_t d, uint32_t x4) {
     if (!s_session_mean)
         return s_next_leaf(a, b, d, x4);
     __atomic_fetch_add(&s_steps, 1u, __ATOMIC_RELAXED);
+    { uint32_t t = TICK_MS(); if (s_t0 == 0u) s_t0 = t; s_t1 = t; }
     uint32_t accb = s_acc_is_b;
     const uint32_t *pa = (const uint32_t *)(uintptr_t)(accb ? b : a);
     const uint32_t *pn = (const uint32_t *)(uintptr_t)(accb ? a : b);
@@ -131,9 +203,30 @@ static uint32_t hk_leaf(uint32_t a, uint32_t b, uint32_t d, uint32_t x4) {
     uint32_t sh = s_sh, rt = 32u - sh;
     uint32_t x = (d * 2654435761u) ^ s_seed;
     if (x == 0u) x = 0x6C8E9CF5u;
+    if (s_hi) {
+        uint32_t off = (d - s_dbase) >> 4;              /* lane index in the frame */
+        if (d >= s_dbase && off + 8u <= s_fwords) {
+            uint32_t *pf = s_frac + off, fresh = s_hi_fresh;
+            for (uint32_t l = 0u; l < 8u; ++l)
+                x = lane_hi(pa + l * 4u, pn + l * 4u, pd + l * 4u, pf + l, fresh, w, sh, rt, x);
+            return 0u;
+        }
+    }
     for (uint32_t l = 0u; l < 8u; ++l)
         x = lane(pa + l * 4u, pn + l * 4u, pd + l * 4u, w, sh, rt, x);
     return 0u;
+}
+
+static void frac_free(void) {
+    if (s_frac && s_heap_ok) s_api->heap_free(s_frac);
+    s_frac = 0; s_fwords = 0u; s_hi = 0u;
+}
+static void frac_alloc(uint32_t words) {
+    if (s_frac && s_fwords == words) return;
+    frac_free();
+    if (!s_heap_ok || words == 0u) return;
+    s_frac = (uint32_t *)s_api->heap_alloc(words * 4u, 64u);
+    if (s_frac) s_fwords = words;
 }
 
 /* Frame start (job 0x06794970 on its own task, before the cores get the frame). */
@@ -142,9 +235,19 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
         const volatile uint32_t *st = (const volatile uint32_t *)(uintptr_t)s;
         uint32_t A = st[0], B = st[1], D = st[2], h = st[4], stride = st[5];
         uint32_t k = s_k;
+        uint32_t now = TICK_MS();
         if (k != 0u) {                                  /* previous frame finished? */
             if (s_steps + (s_expect >> 8) < s_expect) s_short++;   /* 0.4 % slack */
+            uint32_t busy = (s_t0 != 0u) ? s_t1 - s_t0 + 1u : 0u, gap = now - s_tdisp;
+            if (busy > s_busy_max) s_busy_max = busy;
+            if (gap < s_gap_min) s_gap_min = gap;
+            s_busy_prev = busy;
+            if (s_hi) {                                 /* keep >= 1/8 of the frame interval free, else drop */
+                if (busy > gap - (gap >> 3) && !s_hi_force) { s_hi = 0u; s_hi_off = 1u; }
+            }
         }
+        s_tdisp = now;
+        s_t0 = 0u;
         /* acc = the input that was last frame's dst (seen on camera: always b) */
         s_acc_is_b = (k != 0u && A == s_prev_dst && B != s_prev_dst) ? 0u : 1u;
         uint32_t m = k + 2u, e = 31u - (uint32_t)__builtin_clz(m);
@@ -156,6 +259,23 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
         uint32_t hp = ((h + 2u) / 3u) * 3u;
         uint32_t steps = (hp * stride + 127u) >> 7;
         s_expect = (steps / 3u) * 3u;
+        s_hi_fresh = 0u;
+        if (k == 0u) {
+            s_hi = 0u; s_hi_off = 0u; s_hi_frames = 0u;
+            frac_alloc(steps * 8u);                     /* one word per 16 B lane */
+        } else if (!s_hi && !s_hi_off && s_frac) {
+            /* 14-bit frame k-1 took s_busy_prev; enable only if 1.25x that still leaves 1/8 of the frame
+             * interval free. Measured on a DC-S5D: 14-bit 639-644 ms, 17-bit 748-926 ms per frame, interval
+             * 746 / 913 / 1113 ms at 1/1.6 / 1/1.3 / 1 s, so 17-bit runs from 1 s; the drop rule above
+             * is the safety net. */
+            uint32_t gap = s_gap_min;
+            if (s_hi_force || (s_busy_prev != 0u && gap != 0xFFFFFFFFu &&
+                               s_busy_prev + (s_busy_prev >> 2) <= gap - (gap >> 3))) {
+                s_hi = 1u; s_hi_fresh = 1u;
+            }
+        }
+        if (s_hi) s_hi_frames++;
+        s_dbase = D;
         s_steps = 0u;
         s_k = k + 1u;
         s_frames = k + 1u;
@@ -166,7 +286,7 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
 
 /* "[lvcnd] mean composite: 96 frames (ND96), 0 cut short" */
 static void log_composite(void) {
-    char buf[72];
+    char buf[112];
     uint32_t p = 0u;
     buf[0] = '\0';
     s5_str_append(buf, &p, sizeof(buf), "[lvcnd] mean composite: ");
@@ -175,7 +295,14 @@ static void log_composite(void) {
     s5_str_append_u32(buf, &p, sizeof(buf), s_frames);
     s5_str_append(buf, &p, sizeof(buf), "), ");
     s5_str_append_u32(buf, &p, sizeof(buf), s_short);
-    s5_str_append(buf, &p, sizeof(buf), " cut short\n");
+    s5_str_append(buf, &p, sizeof(buf), " cut short, 17-bit ");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_hi_frames);
+    s5_str_append(buf, &p, sizeof(buf), s_frac ? "" : " (no mem)");
+    s5_str_append(buf, &p, sizeof(buf), ", busy ");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_busy_max);
+    s5_str_append(buf, &p, sizeof(buf), "/");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_gap_min);
+    s5_str_append(buf, &p, sizeof(buf), " ms\n");
     s_api->log_str(buf);
 }
 
@@ -184,11 +311,15 @@ static uint32_t on_shot_mode(uint32_t r) {
     if (!s_logged && mode != SHOT_LVC_DARK && mode != SHOT_LVC_RUN) {   /* composite ended */
         s_logged = 1u;
         if (s_session_mean && s_frames != 0u) log_composite();
+        s_hi = 0u;
+        __asm__ volatile("dmb ish" ::: "memory");
+        frac_free();
     }
     if (mode == SHOT_LVC_DARK) {                          /* new composite: latch mode, reset */
         if (!s_logged && s_session_mean && s_frames != 0u) log_composite();
         s_logged = 0u;
         s_k = 0u; s_prev_dst = 0u; s_frames = 0u; s_short = 0u; s_steps = 0u;
+        s_busy_max = 0u; s_gap_min = 0xFFFFFFFFu; s_t0 = 0u;
         s_session_mean = (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != 0) ? 1u : 0u;
         __asm__ volatile("dmb ish" ::: "memory");
     }
@@ -216,6 +347,7 @@ static void lv_on_deinit(void) {
     for (uint32_t i = s_nids; i-- > 0u; )
         (void)s_api->hook_remove(s_ids[i]);
     s_nids = 0u;
+    frac_free();
 }
 
 static int hook_all(const S5CoreApi *api) {
@@ -248,6 +380,9 @@ int s5_plugin_init(const S5CoreApi *api) {
         !api->register_deinit || !api->hook_bl || !api->hook_remove)
         return -1;
     s_api = api;
+    s_heap_ok = (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, heap_free) + sizeof(api->heap_free)) &&
+                 api->heap_alloc && api->heap_free) ? 1u : 0u;
+    s_frac = 0; s_fwords = 0u; s_hi = 0u; s_hi_force = 0u;
     s_mode = 0;
     s_session_mean = 0u;
     s_k = 0u; s_frames = 0u; s_short = 0u; s_nids = 0u;
