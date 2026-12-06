@@ -1,3 +1,4 @@
+/* S5_ALLOW_NEON */
 /* Live View Composite ND: lvcnd.s5p (strict FAT32 8.3)
  *
  * Stock Live View Composite (LVC, 其他(照片)2 -> 实时视图合成) keeps the brighter pixel of every frame.
@@ -42,6 +43,7 @@
 #include "s5_plugin_abi.h"
 #include "generated/s5_redlines.h"
 #include "common/s5_common.h"
+#include <arm_neon.h>
 
 #define FOURCC_LVCN       0x4E43564Cu /* "LVCN" */
 
@@ -87,12 +89,10 @@ static volatile uint32_t s_sh = 16u;        /* weight shift, 17..30 */
 static volatile uint32_t s_seed = 1u;
 static volatile uint32_t s_acc_is_b = 1u;
 static volatile uint32_t s_prev_dst;
-static volatile uint32_t s_steps;           /* leaf steps of the frame in flight (all cores) */
 static volatile uint32_t s_expect;          /* steps a complete frame needs */
 static volatile uint32_t s_frames;          /* mean frames of the current / last composite */
 static volatile uint32_t s_short;           /* frames cut short in the current / last composite */
 static volatile uint32_t s_logged = 1u;     /* current composite already logged */
-static volatile uint32_t s_t0, s_t1;        /* first / last leaf tick of the frame in flight */
 static volatile uint32_t s_tdisp;           /* tick of the last dispatch */
 static volatile uint32_t s_busy_max;        /* longest leaf phase of a frame, ms */
 static volatile uint32_t s_gap_min;         /* shortest dispatch-to-dispatch interval, ms */
@@ -109,42 +109,87 @@ static volatile uint32_t s_hi_frames;       /* frames composited in 17-bit mode 
 static volatile uint32_t s_hi_force;        /* test hook: 1 = enable regardless of timing */
 
 /* ========================= mean leaf ========================= */
+/* 14-bit path in NEON, 2 lanes at a time: vld4 puts word j of 2 consecutive 16 B lanes in one d register, so
+ * pixel i of both lanes sits at the same bit position (d ops: the A7 NEON datapath is 64-bit anyway).
+ * Stochastic rounding: one xorshift32 stream per 16 B lane, seeded from the lane address and the frame,
+ * stepped once per 2 px. Leaf phase on a DC-S5D (1 s, 16 frames): scalar 645 ms, NEON 632, + read prefetch
+ * 506, + dst write prefetch 454 (stock lighten 606); 17-bit scalar 926 -> 718 with prefetch (NEON 17-bit
+ * was slower, 1004). The RAW buffer is write-back cacheable; the gain comes from prefetching. */
+#define K_HASH 2654435761u
 
+static inline __attribute__((always_inline)) uint32x2_t vxs(uint32x2_t x) {
+    x = veor_u32(x, vshl_n_u32(x, 13));
+    x = veor_u32(x, vshr_n_u32(x, 17));
+    return veor_u32(x, vshl_n_u32(x, 5));
+}
+
+/* 9 x 14-bit px of 2 lanes from the de-interleaved words w0..w3 */
+#define PX0(w) vand_u32((w).val[0], m14)
+#define PX1(w) vand_u32(vshr_n_u32((w).val[0], 14), m14)
+#define PX2(w) vand_u32(vsri_n_u32(vshl_n_u32((w).val[1], 4), (w).val[0], 28), m14)
+#define PX3(w) vand_u32(vshr_n_u32((w).val[1], 10), m14)
+#define PX4(w) vand_u32(vsri_n_u32(vshl_n_u32((w).val[2], 8), (w).val[1], 24), m14)
+#define PX5(w) vand_u32(vshr_n_u32((w).val[2], 6), m14)
+#define PX6(w) vand_u32(vsri_n_u32(vshl_n_u32((w).val[3], 12), (w).val[2], 20), m14)
+#define PX7(w) vand_u32(vshr_n_u32((w).val[3], 2), m14)
+#define PX8(w) vshr_n_u32(vshl_n_u32((w).val[3], 2), 18)
+
+/* rounding offsets in Q(sh): low / high 16 bits of x, i.e. (x << 16) >> rt and (x & 0xFFFF0000) >> rt */
+#define RLO(x) vshl_u32(vshl_n_u32((x), 16), nrt)
+#define RHI(x) vshl_u32(vand_u32((x), vdup_n_u32(0xFFFF0000u)), nrt)
+
+/* 14-bit: acc + floor(((new - acc) * w + r) / 2^sh); |new - acc| < 2^14, w <= 2^16, r < 2^sh <= 2^30 */
+#define BL(a, n, r) vand_u32(vadd_u32((a), vreinterpret_u32_s32(vshl_s32(vmla_s32(vreinterpret_s32_u32(r), \
+    vreinterpret_s32_u32(vsub_u32((n), (a))), w), nsh))), m14)
+
+/* dst bits 126..127 of 2 lanes (kept, as the stock leaf does) */
+static inline __attribute__((always_inline)) uint32x2_t top2(const uint32_t *D) {
+    uint32x2_t t = vdup_n_u32(0u);
+    t = vld1_lane_u32(D + 3, t, 0);
+    t = vld1_lane_u32(D + 7, t, 1);
+    return vand_u32(t, vdup_n_u32(0xC0000000u));
+}
+
+/* Output words are packed as soon as each px is done, so few registers stay live:
+ * w0 = p0 | p1 << 14 | p2 << 28, w1 = p2 >> 4 | p3 << 10 | p4 << 24, w2 = p4 >> 8 | p5 << 6 | p6 << 20,
+ * w3 = p6 >> 12 | p7 << 2 | p8 << 16 | dst bits 30..31 */
+#define PACK_ALL(PX) do { \
+    uint32x2_t q; \
+    q = PX(0, PX0(a), PX0(n), RLO(x)); o.val[0] = q; \
+    q = PX(1, PX1(a), PX1(n), RHI(x)); o.val[0] = vorr_u32(o.val[0], vshl_n_u32(q, 14)); \
+    x = vxs(x); \
+    q = PX(2, PX2(a), PX2(n), RLO(x)); o.val[0] = vsli_n_u32(o.val[0], q, 28); o.val[1] = vshr_n_u32(q, 4); \
+    q = PX(3, PX3(a), PX3(n), RHI(x)); o.val[1] = vorr_u32(o.val[1], vshl_n_u32(q, 10)); \
+    x = vxs(x); \
+    q = PX(4, PX4(a), PX4(n), RLO(x)); o.val[1] = vsli_n_u32(o.val[1], q, 24); o.val[2] = vshr_n_u32(q, 8); \
+    q = PX(5, PX5(a), PX5(n), RHI(x)); o.val[2] = vorr_u32(o.val[2], vshl_n_u32(q, 6)); \
+    x = vxs(x); \
+    q = PX(6, PX6(a), PX6(n), RLO(x)); o.val[2] = vsli_n_u32(o.val[2], q, 20); \
+    o.val[3] = vorr_u32(vshr_n_u32(q, 12), top2(D)); \
+    q = PX(7, PX7(a), PX7(n), RHI(x)); o.val[3] = vorr_u32(o.val[3], vshl_n_u32(q, 2)); \
+    x = vxs(x); \
+    q = PX(8, PX8(a), PX8(n), RLO(x)); o.val[3] = vorr_u32(o.val[3], vshl_n_u32(q, 16)); \
+} while (0)
+
+#define PX_LO(I, A_, N_, R_) BL((A_), (N_), (R_))
+
+__attribute__((noinline))
+static void pair(const uint32_t *A, const uint32_t *N, uint32_t *D, int32x2_t w, int32x2_t nsh, int32x2_t nrt,
+                 uint32x2_t x) {
+    const uint32x2_t m14 = vdup_n_u32(0x3FFFu);
+    uint32x2x4_t a = vld4_u32(A), n = vld4_u32(N), o;
+    x = vxs(x);
+    PACK_ALL(PX_LO);
+    vst4_u32(D, o);
+}
+
+/* 17-bit stays scalar (measured faster than NEON: the 64-bit multiply and 3-bit residual unpack cost more
+ * as vector ops than they save). */
 static inline __attribute__((always_inline)) uint32_t xs(uint32_t x) {
     x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x;
 }
-
-#define BL(ac, nw, r) ((uint32_t)((int32_t)(ac) + \
-    ((((int32_t)(nw) - (int32_t)(ac)) * w + (int32_t)(r)) >> sh)) & 0x3FFFu)
-/* s-bit rounding offsets from the two 16-bit halves of x (rt = 32 - s) */
-#define RLO(x) (((x) << 16) >> rt)
-#define RHI(x) (((x) & 0xFFFF0000u) >> rt)
-
-/* One 16 B lane: 9 x 14-bit px at fixed bit positions; stochastic rounding from one xorshift per 2 px. */
-static inline __attribute__((always_inline)) uint32_t lane(const uint32_t *A, const uint32_t *N, uint32_t *D,
-                                                           int32_t w, uint32_t sh, uint32_t rt, uint32_t x) {
-    uint32_t a0 = A[0], a1 = A[1], a2 = A[2], a3 = A[3];
-    uint32_t n0 = N[0], n1 = N[1], n2 = N[2], n3 = N[3];
-    x = xs(x);
-    uint32_t p0 = BL(a0 & 0x3FFFu, n0 & 0x3FFFu, RLO(x));
-    uint32_t p1 = BL((a0 >> 14) & 0x3FFFu, (n0 >> 14) & 0x3FFFu, RHI(x));
-    x = xs(x);
-    uint32_t p2 = BL((a0 >> 28) | ((a1 & 0x3FFu) << 4), (n0 >> 28) | ((n1 & 0x3FFu) << 4), RLO(x));
-    uint32_t p3 = BL((a1 >> 10) & 0x3FFFu, (n1 >> 10) & 0x3FFFu, RHI(x));
-    x = xs(x);
-    uint32_t p4 = BL((a1 >> 24) | ((a2 & 0x3Fu) << 8), (n1 >> 24) | ((n2 & 0x3Fu) << 8), RLO(x));
-    uint32_t p5 = BL((a2 >> 6) & 0x3FFFu, (n2 >> 6) & 0x3FFFu, RHI(x));
-    x = xs(x);
-    uint32_t p6 = BL((a2 >> 20) | ((a3 & 0x3u) << 12), (n2 >> 20) | ((n3 & 0x3u) << 12), RLO(x));
-    uint32_t p7 = BL((a3 >> 2) & 0x3FFFu, (n3 >> 2) & 0x3FFFu, RHI(x));
-    x = xs(x);
-    uint32_t p8 = BL((a3 >> 16) & 0x3FFFu, (n3 >> 16) & 0x3FFFu, RLO(x));
-    D[0] = p0 | (p1 << 14) | (p2 << 28);
-    D[1] = (p2 >> 4) | (p3 << 10) | (p4 << 24);
-    D[2] = (p4 >> 8) | (p5 << 6) | (p6 << 20);
-    D[3] = (p6 >> 12) | (p7 << 2) | (p8 << 16) | (D[3] & 0xC0000000u);
-    return x;
-}
+#define SRLO(x) (((x) << 16) >> rt)
+#define SRHI(x) (((x) & 0xFFFF0000u) >> rt)
 
 /* 17-bit lane: acc = (14-bit px << 3) + 3-bit signed residual from F; dst gets the nearest 14-bit value
  * and F the new residual, so dst is always a valid image and dropping F falls back to the 14-bit path. */
@@ -168,19 +213,19 @@ static inline __attribute__((always_inline)) uint32_t lane_hi(const uint32_t *A,
     uint32_t n0 = N[0], n1 = N[1], n2 = N[2], n3 = N[3];
     uint32_t f = fresh ? 0u : *F, fo = 0u, q;
     x = xs(x);
-    uint32_t p0 = HP(0, a0 & 0x3FFFu, n0 & 0x3FFFu, RLO(x));
-    uint32_t p1 = HP(1, (a0 >> 14) & 0x3FFFu, (n0 >> 14) & 0x3FFFu, RHI(x));
+    uint32_t p0 = HP(0, a0 & 0x3FFFu, n0 & 0x3FFFu, SRLO(x));
+    uint32_t p1 = HP(1, (a0 >> 14) & 0x3FFFu, (n0 >> 14) & 0x3FFFu, SRHI(x));
     x = xs(x);
-    uint32_t p2 = HP(2, (a0 >> 28) | ((a1 & 0x3FFu) << 4), (n0 >> 28) | ((n1 & 0x3FFu) << 4), RLO(x));
-    uint32_t p3 = HP(3, (a1 >> 10) & 0x3FFFu, (n1 >> 10) & 0x3FFFu, RHI(x));
+    uint32_t p2 = HP(2, (a0 >> 28) | ((a1 & 0x3FFu) << 4), (n0 >> 28) | ((n1 & 0x3FFu) << 4), SRLO(x));
+    uint32_t p3 = HP(3, (a1 >> 10) & 0x3FFFu, (n1 >> 10) & 0x3FFFu, SRHI(x));
     x = xs(x);
-    uint32_t p4 = HP(4, (a1 >> 24) | ((a2 & 0x3Fu) << 8), (n1 >> 24) | ((n2 & 0x3Fu) << 8), RLO(x));
-    uint32_t p5 = HP(5, (a2 >> 6) & 0x3FFFu, (n2 >> 6) & 0x3FFFu, RHI(x));
+    uint32_t p4 = HP(4, (a1 >> 24) | ((a2 & 0x3Fu) << 8), (n1 >> 24) | ((n2 & 0x3Fu) << 8), SRLO(x));
+    uint32_t p5 = HP(5, (a2 >> 6) & 0x3FFFu, (n2 >> 6) & 0x3FFFu, SRHI(x));
     x = xs(x);
-    uint32_t p6 = HP(6, (a2 >> 20) | ((a3 & 0x3u) << 12), (n2 >> 20) | ((n3 & 0x3u) << 12), RLO(x));
-    uint32_t p7 = HP(7, (a3 >> 2) & 0x3FFFu, (n3 >> 2) & 0x3FFFu, RHI(x));
+    uint32_t p6 = HP(6, (a2 >> 20) | ((a3 & 0x3u) << 12), (n2 >> 20) | ((n3 & 0x3u) << 12), SRLO(x));
+    uint32_t p7 = HP(7, (a3 >> 2) & 0x3FFFu, (n3 >> 2) & 0x3FFFu, SRHI(x));
     x = xs(x);
-    uint32_t p8 = HP(8, (a3 >> 16) & 0x3FFFu, (n3 >> 16) & 0x3FFFu, RLO(x));
+    uint32_t p8 = HP(8, (a3 >> 16) & 0x3FFFu, (n3 >> 16) & 0x3FFFu, SRLO(x));
     D[0] = p0 | (p1 << 14) | (p2 << 28);
     D[1] = (p2 >> 4) | (p3 << 10) | (p4 << 24);
     D[2] = (p4 >> 8) | (p5 << 6) | (p6 << 20);
@@ -189,32 +234,61 @@ static inline __attribute__((always_inline)) uint32_t lane_hi(const uint32_t *A,
     return x;
 }
 
-/* Runs on the three RTOS cores at once: reads only per-frame values, writes only its own dst step. */
+/* Per-core step count and leaf-phase ticks, one 64 B line per core: the three cores never write the
+ * same cache line, and the per-frame values the leaf reads are not on a line that is written per step. */
+typedef struct { uint32_t steps, t0, t1, pad[13]; } LvCore;
+static volatile LvCore s_pc[4] __attribute__((aligned(64)));
+
+static inline __attribute__((always_inline)) uint32_t core_id(void) {
+    uint32_t v;
+    __asm__ volatile("mrc p15, 0, %0, c0, c0, 5" : "=r"(v));
+    return v & 3u;
+}
+
+/* Runs on the three RTOS cores at once: reads only per-frame values, writes only its own dst step
+ * and its own s_pc line. */
 static uint32_t hk_leaf(uint32_t a, uint32_t b, uint32_t d, uint32_t x4) {
     if (!s_session_mean)
         return s_next_leaf(a, b, d, x4);
-    __atomic_fetch_add(&s_steps, 1u, __ATOMIC_RELAXED);
-    { uint32_t t = TICK_MS(); if (s_t0 == 0u) s_t0 = t; s_t1 = t; }
+    volatile LvCore *pc = &s_pc[core_id()];
+    { uint32_t t = TICK_MS(); pc->steps = pc->steps + 1u; if (pc->t0 == 0u) pc->t0 = t; pc->t1 = t; }
     uint32_t accb = s_acc_is_b;
     const uint32_t *pa = (const uint32_t *)(uintptr_t)(accb ? b : a);
     const uint32_t *pn = (const uint32_t *)(uintptr_t)(accb ? a : b);
     uint32_t *pd = (uint32_t *)(uintptr_t)d;
-    int32_t  w = (int32_t)s_w;
-    uint32_t sh = s_sh, rt = 32u - sh;
-    uint32_t x = (d * 2654435761u) ^ s_seed;
-    if (x == 0u) x = 0x6C8E9CF5u;
+    uint32_t sh = s_sh;
+    int32x2_t w = vdup_n_s32((int32_t)s_w);
+    int32x2_t nrt = vdup_n_s32(-(int32_t)(32u - sh));
+    /* prefetch the next step: 2 lines of each input, 2 lines of dst for writing */
+    __builtin_prefetch(pa + 64); __builtin_prefetch(pa + 80);
+    __builtin_prefetch(pn + 64); __builtin_prefetch(pn + 80);
+    __builtin_prefetch(pd + 64, 1); __builtin_prefetch(pd + 80, 1);
     if (s_hi) {
         uint32_t off = (d - s_dbase) >> 4;              /* lane index in the frame */
         if (d >= s_dbase && off + 8u <= s_fwords) {
-            uint32_t *pf = s_frac + off, fresh = s_hi_fresh;
+            uint32_t *pf = s_frac + off, fresh = s_hi_fresh, rt = 32u - sh;
+            __builtin_prefetch(pf + 16, 1);
+            uint32_t x = (d * K_HASH) ^ s_seed;         /* one stream per 128 B step */
+            if (x == 0u) x = 0x6C8E9CF5u;
             for (uint32_t l = 0u; l < 8u; ++l)
-                x = lane_hi(pa + l * 4u, pn + l * 4u, pd + l * 4u, pf + l, fresh, w, sh, rt, x);
+                x = lane_hi(pa + l * 4u, pn + l * 4u, pd + l * 4u, pf + l, fresh, (int32_t)s_w, sh, rt, x);
             return 0u;
         }
     }
-    for (uint32_t l = 0u; l < 8u; ++l)
-        x = lane(pa + l * 4u, pn + l * 4u, pd + l * 4u, w, sh, rt, x);
+    /* x = (lane address * K) ^ seed, never 0 */
+    static const uint32_t LOFF[2] = { 0u, 16u * K_HASH };
+    const uint32x2_t loff = vld1_u32(LOFF), sd = vdup_n_u32(s_seed), xz = vdup_n_u32(0x6C8E9CF5u);
+    int32x2_t nsh = vdup_n_s32(-(int32_t)sh);
+    for (uint32_t l = 0u; l < 8u; l += 2u) {
+        uint32x2_t x = veor_u32(vadd_u32(vdup_n_u32((d + l * 16u) * K_HASH), loff), sd);
+        x = vbsl_u32(vceq_u32(x, vdup_n_u32(0u)), xz, x);
+        pair(pa + l * 4u, pn + l * 4u, pd + l * 4u, w, nsh, nrt, x);
+    }
     return 0u;
+}
+
+static void pc_clear(void) {
+    for (uint32_t c = 0u; c < 4u; ++c) { s_pc[c].steps = 0u; s_pc[c].t0 = 0u; s_pc[c].t1 = 0u; }
 }
 
 static void frac_free(void) {
@@ -237,8 +311,17 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
         uint32_t k = s_k;
         uint32_t now = TICK_MS();
         if (k != 0u) {                                  /* previous frame finished? */
-            if (s_steps + (s_expect >> 8) < s_expect) s_short++;   /* 0.4 % slack */
-            uint32_t busy = (s_t0 != 0u) ? s_t1 - s_t0 + 1u : 0u, gap = now - s_tdisp;
+            uint32_t steps = 0u, t0 = 0u, t1 = 0u;
+            for (uint32_t c = 0u; c < 4u; ++c) {
+                uint32_t c0 = s_pc[c].t0, c1 = s_pc[c].t1;
+                steps += s_pc[c].steps;
+                if (c0 != 0u) {
+                    if (t0 == 0u || (int32_t)(c0 - t0) < 0) t0 = c0;
+                    if (t1 == 0u || (int32_t)(c1 - t1) > 0) t1 = c1;
+                }
+            }
+            if (steps + (s_expect >> 8) < s_expect) s_short++;   /* 0.4 % slack */
+            uint32_t busy = (t0 != 0u) ? t1 - t0 + 1u : 0u, gap = now - s_tdisp;
             if (busy > s_busy_max) s_busy_max = busy;
             if (gap < s_gap_min) s_gap_min = gap;
             s_busy_prev = busy;
@@ -247,7 +330,7 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
             }
         }
         s_tdisp = now;
-        s_t0 = 0u;
+        pc_clear();
         /* acc = the input that was last frame's dst (seen on camera: always b) */
         s_acc_is_b = (k != 0u && A == s_prev_dst && B != s_prev_dst) ? 0u : 1u;
         uint32_t m = k + 2u, e = 31u - (uint32_t)__builtin_clz(m);
@@ -264,19 +347,18 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
             s_hi = 0u; s_hi_off = 0u; s_hi_frames = 0u;
             frac_alloc(steps * 8u);                     /* one word per 16 B lane */
         } else if (!s_hi && !s_hi_off && s_frac) {
-            /* 14-bit frame k-1 took s_busy_prev; enable only if 1.25x that still leaves 1/8 of the frame
-             * interval free. Measured on a DC-S5D: 14-bit 639-644 ms, 17-bit 748-926 ms per frame, interval
-             * 746 / 913 / 1113 ms at 1/1.6 / 1/1.3 / 1 s, so 17-bit runs from 1 s; the drop rule above
-             * is the safety net. */
+            /* 14-bit frame k-1 took s_busy_prev; enable only if 1.75x that still leaves 1/8 of the frame
+             * interval free. Measured on a DC-S5D: 14-bit 454 ms, 17-bit 749 ms per frame (ratio 1.65),
+             * interval 746 / 913 / 1096 ms at 1/1.6 / 1/1.3 / 1 s, so 1/1.6 s stays 14-bit; the drop rule
+             * above is the safety net. */
             uint32_t gap = s_gap_min;
             if (s_hi_force || (s_busy_prev != 0u && gap != 0xFFFFFFFFu &&
-                               s_busy_prev + (s_busy_prev >> 2) <= gap - (gap >> 3))) {
+                               s_busy_prev + (s_busy_prev >> 1) + (s_busy_prev >> 2) <= gap - (gap >> 3))) {
                 s_hi = 1u; s_hi_fresh = 1u;
             }
         }
         if (s_hi) s_hi_frames++;
         s_dbase = D;
-        s_steps = 0u;
         s_k = k + 1u;
         s_frames = k + 1u;
         __asm__ volatile("dmb ish" ::: "memory");
@@ -318,8 +400,8 @@ static uint32_t on_shot_mode(uint32_t r) {
     if (mode == SHOT_LVC_DARK) {                          /* new composite: latch mode, reset */
         if (!s_logged && s_session_mean && s_frames != 0u) log_composite();
         s_logged = 0u;
-        s_k = 0u; s_prev_dst = 0u; s_frames = 0u; s_short = 0u; s_steps = 0u;
-        s_busy_max = 0u; s_gap_min = 0xFFFFFFFFu; s_t0 = 0u;
+        s_k = 0u; s_prev_dst = 0u; s_frames = 0u; s_short = 0u;
+        s_busy_max = 0u; s_gap_min = 0xFFFFFFFFu; pc_clear();
         s_session_mean = (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != 0) ? 1u : 0u;
         __asm__ volatile("dmb ish" ::: "memory");
     }

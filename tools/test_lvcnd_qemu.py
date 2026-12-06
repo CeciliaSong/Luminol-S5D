@@ -92,12 +92,11 @@ def model_mean(new: bytes, acc: bytes, dst_old: bytes, d_addr: int, k: int) -> b
     seed = ((k + 1) * 0x9E3779B9) & M32
     out = bytearray()
     for step in range(BUF // 128):
-        d = d_addr + step * 128
-        x = ((d * 2654435761) & M32) ^ seed
-        if x == 0:
-            x = 0x6C8E9CF5
         for lane in range(8):
             o = step * 128 + lane * 16
+            x = (((d_addr + o) * 2654435761) & M32) ^ seed   # one xorshift stream per 16 B lane
+            if x == 0:
+                x = 0x6C8E9CF5
             a, n = unpack16(acc[o:o + 16]), unpack16(new[o:o + 16])
             px = []
             for i in range(9):
@@ -123,7 +122,7 @@ def model_mean_hi(new: bytes, acc: bytes, dst_old: bytes, frac: list[int], d_add
     out, fout = bytearray(), []
     for step in range(BUF // 128):
         d = d_addr + step * 128
-        x = ((d * 2654435761) & M32) ^ seed
+        x = ((d * 2654435761) & M32) ^ seed      # one xorshift stream per 128 B step
         if x == 0:
             x = 0x6C8E9CF5
         for lane in range(8):
