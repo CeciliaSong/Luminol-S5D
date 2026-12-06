@@ -182,4 +182,14 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater v2.1 防变砖硬�
 
 ---
 
+## 致谢
+
+本仓库用到了以下作者的工作，感谢他们（名字取自 git 提交记录）：
+
+- **底座、Core 运行时与工具链**：上游 [`LumiMod/Luminol`](https://github.com/LumiMod/Luminol)（MIT 协议）的各位贡献者。
+- **`lut17` / `v_patch` / `spktr` / `neontst`**：Liiii 编写，MIDE酱、pandacat、choedak94、iamydp 参与改进；本仓库在此基础上继续修改。
+- **`wfm` / `cinhud` / `dualiso` / `shutoff`**：iamydp（上游 [PR #13](https://github.com/LumiMod/Luminol/pull/13)）。
+- **`safefmt`（格式化时保留 Luminol 文件）**：思路与原厂格式化流程的固件分析来自 iamydp 在上游 [PR #13](https://github.com/LumiMod/Luminol/pull/13) 中提交、后来撤回的安全格式化插件；本仓库按精简版风格重写并在 DC-S5D 上实测。
+- **胶片模拟**：[spektrafilm](https://github.com/andreavolpato/spektrafilm)（andreavolpato，GPLv3，仓库不附带，需自行下载）。
+
 > **致谢与免责声明**：本仓库基于 [`LumiMod/Luminol`](https://github.com/LumiMod/Luminol)（MIT 协议）进行定制开发。本项目仅供个人学习、硬件研究与合法设备定制。尽管内置多层静态审计、机内硬门禁与离线救砖通道，刷写固件仍存在固有风险，请务必使用满电原厂电池并在操作前完成 EEPROM 备份。

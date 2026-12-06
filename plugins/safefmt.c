@@ -24,6 +24,11 @@
  * All firmware entry points are fingerprint-checked at init; on mismatch no
  * hook is installed and the menu item shows "未启用(固件不匹配)".
  * No FPU, no heap, stack well under 256 B (scan state lives in BSS).
+ *
+ * Credit: the idea and the analysis of the stock format worker, FS helpers
+ * and the 0x063E9BE8 depth limit come from iamydp's safe-format plugin in
+ * LumiMod/Luminol PR #13 (later withdrawn from that PR). Rewritten here in
+ * the lean style.
  */
 #include <stddef.h>
 #include <stdint.h>
