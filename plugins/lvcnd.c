@@ -2,8 +2,8 @@
  *
  * Stock Live View Composite (LVC, 其他(照片)2 -> 实时视图合成) keeps the brighter pixel of every frame.
  * With this plugin it can average the frames instead: a running mean over N electronic-shutter frames
- * is an N-times longer exposure at the same brightness, i.e. a log2(N)-stop ND filter, within the stock capture limits,
- * with RAW output (the composite is done on the RAW buffer, so JPEG and RW2 both get it).
+ * is an N-times longer exposure at the same brightness, i.e. a log2(N)-stop ND filter, with no frame
+ * limit and RAW output (the composite is done on the RAW buffer, so JPEG and RW2 both get it).
  *
  * Stock path (MC801 V2.90, traced on a DC-S5D 2026-12-05 over DevLink):
  *   shot-mode selector 0x0681901A returns 0x0801 for the dark frame (one mechanical-shutter actuation)
@@ -15,9 +15,15 @@
  *   is cut short by the abort flag 0x08AA021C, so the replacement leaf must stay fast.
  *
  * Mean mode replaces only that leaf call: dst = acc + (new - acc) / (k + 2), k = frames composited since
- * the dark frame. Stochastic rounding (xorshift) keeps the 14-bit mean unbiased over hundreds of frames
- * (round-down would sink ~k/2 LSB; the price is a little rounding noise, about sqrt(N/18) LSB after N).
+ * the dark frame. The weight 1/(k+2) is fixed point with a per-frame shift s = 16 + floor(log2(k+2))
+ * (capped at 30), so it always has ~16 significant bits: frame weights stay equal within 0.01 % up to
+ * 100,000 frames and 0.05 % at 1,000,000 (a fixed Q16 weight drifted -24/+14 % by 17,000 frames and
+ * stopped counting new frames after 65,535). |new - acc| < 2^14 and w <= 2^16, so the product fits in
+ * int32. Stochastic rounding (xorshift) keeps the 14-bit mean unbiased over many frames (round-down
+ * would sink ~k/2 LSB; the price is a little rounding noise, about sqrt(N/18) LSB after N).
  * The mode is latched at the dark frame, so changing it during a composite takes effect next time.
+ * N averaged frames = ND N (the stock "x N" counter already shows it), so there is no status row; when a
+ * composite ends the frame count and frames cut short go to the Core RAM log ring (`s5_dev.py log`).
  * Off (default) = stock lighten, untouched. Nothing is written to firmware state.
  */
 #include <stddef.h>
@@ -36,6 +42,7 @@
 #define VA_LEAF_LOOP      0x06794B08u
 #define VA_JOB_FLAGS      0x06794976u
 #define SHOT_LVC_DARK     0x0801u
+#define SHOT_LVC_RUN      0x0800u
 
 #define COUNT_OF(a)       (sizeof(a) / sizeof((a)[0]))
 
@@ -62,7 +69,8 @@ static fn4_t    s_next_leaf, s_next_disp, s_next_sel_a, s_next_sel_b;
 static int32_t  s_mode = 0;                 /* menu: 0 = stock lighten, 1 = mean */
 static volatile uint32_t s_session_mean;    /* mode latched at the dark frame */
 static volatile uint32_t s_k;               /* frames dispatched since the dark frame */
-static volatile uint32_t s_w = 0x8000u;     /* new-frame weight, Q16 */
+static volatile uint32_t s_w = 0x8000u;     /* new-frame weight, Q(s_sh) */
+static volatile uint32_t s_sh = 16u;        /* weight shift, 17..30 */
 static volatile uint32_t s_seed = 1u;
 static volatile uint32_t s_acc_is_b = 1u;
 static volatile uint32_t s_prev_dst;
@@ -70,6 +78,7 @@ static volatile uint32_t s_steps;           /* leaf steps of the frame in flight
 static volatile uint32_t s_expect;          /* steps a complete frame needs */
 static volatile uint32_t s_frames;          /* mean frames of the current / last composite */
 static volatile uint32_t s_short;           /* frames cut short in the current / last composite */
+static volatile uint32_t s_logged = 1u;     /* current composite already logged */
 
 /* ========================= mean leaf ========================= */
 
@@ -78,27 +87,30 @@ static inline __attribute__((always_inline)) uint32_t xs(uint32_t x) {
 }
 
 #define BL(ac, nw, r) ((uint32_t)((int32_t)(ac) + \
-    ((((int32_t)(nw) - (int32_t)(ac)) * w + (int32_t)(r)) >> 16)) & 0x3FFFu)
+    ((((int32_t)(nw) - (int32_t)(ac)) * w + (int32_t)(r)) >> sh)) & 0x3FFFu)
+/* s-bit rounding offsets from the two 16-bit halves of x (rt = 32 - s) */
+#define RLO(x) (((x) << 16) >> rt)
+#define RHI(x) (((x) & 0xFFFF0000u) >> rt)
 
 /* One 16 B lane: 9 x 14-bit px at fixed bit positions; stochastic rounding from one xorshift per 2 px. */
 static inline __attribute__((always_inline)) uint32_t lane(const uint32_t *A, const uint32_t *N, uint32_t *D,
-                                                           int32_t w, uint32_t x) {
+                                                           int32_t w, uint32_t sh, uint32_t rt, uint32_t x) {
     uint32_t a0 = A[0], a1 = A[1], a2 = A[2], a3 = A[3];
     uint32_t n0 = N[0], n1 = N[1], n2 = N[2], n3 = N[3];
     x = xs(x);
-    uint32_t p0 = BL(a0 & 0x3FFFu, n0 & 0x3FFFu, x & 0xFFFFu);
-    uint32_t p1 = BL((a0 >> 14) & 0x3FFFu, (n0 >> 14) & 0x3FFFu, x >> 16);
+    uint32_t p0 = BL(a0 & 0x3FFFu, n0 & 0x3FFFu, RLO(x));
+    uint32_t p1 = BL((a0 >> 14) & 0x3FFFu, (n0 >> 14) & 0x3FFFu, RHI(x));
     x = xs(x);
-    uint32_t p2 = BL((a0 >> 28) | ((a1 & 0x3FFu) << 4), (n0 >> 28) | ((n1 & 0x3FFu) << 4), x & 0xFFFFu);
-    uint32_t p3 = BL((a1 >> 10) & 0x3FFFu, (n1 >> 10) & 0x3FFFu, x >> 16);
+    uint32_t p2 = BL((a0 >> 28) | ((a1 & 0x3FFu) << 4), (n0 >> 28) | ((n1 & 0x3FFu) << 4), RLO(x));
+    uint32_t p3 = BL((a1 >> 10) & 0x3FFFu, (n1 >> 10) & 0x3FFFu, RHI(x));
     x = xs(x);
-    uint32_t p4 = BL((a1 >> 24) | ((a2 & 0x3Fu) << 8), (n1 >> 24) | ((n2 & 0x3Fu) << 8), x & 0xFFFFu);
-    uint32_t p5 = BL((a2 >> 6) & 0x3FFFu, (n2 >> 6) & 0x3FFFu, x >> 16);
+    uint32_t p4 = BL((a1 >> 24) | ((a2 & 0x3Fu) << 8), (n1 >> 24) | ((n2 & 0x3Fu) << 8), RLO(x));
+    uint32_t p5 = BL((a2 >> 6) & 0x3FFFu, (n2 >> 6) & 0x3FFFu, RHI(x));
     x = xs(x);
-    uint32_t p6 = BL((a2 >> 20) | ((a3 & 0x3u) << 12), (n2 >> 20) | ((n3 & 0x3u) << 12), x & 0xFFFFu);
-    uint32_t p7 = BL((a3 >> 2) & 0x3FFFu, (n3 >> 2) & 0x3FFFu, x >> 16);
+    uint32_t p6 = BL((a2 >> 20) | ((a3 & 0x3u) << 12), (n2 >> 20) | ((n3 & 0x3u) << 12), RLO(x));
+    uint32_t p7 = BL((a3 >> 2) & 0x3FFFu, (n3 >> 2) & 0x3FFFu, RHI(x));
     x = xs(x);
-    uint32_t p8 = BL((a3 >> 16) & 0x3FFFu, (n3 >> 16) & 0x3FFFu, x & 0xFFFFu);
+    uint32_t p8 = BL((a3 >> 16) & 0x3FFFu, (n3 >> 16) & 0x3FFFu, RLO(x));
     D[0] = p0 | (p1 << 14) | (p2 << 28);
     D[1] = (p2 >> 4) | (p3 << 10) | (p4 << 24);
     D[2] = (p4 >> 8) | (p5 << 6) | (p6 << 20);
@@ -116,10 +128,11 @@ static uint32_t hk_leaf(uint32_t a, uint32_t b, uint32_t d, uint32_t x4) {
     const uint32_t *pn = (const uint32_t *)(uintptr_t)(accb ? a : b);
     uint32_t *pd = (uint32_t *)(uintptr_t)d;
     int32_t  w = (int32_t)s_w;
+    uint32_t sh = s_sh, rt = 32u - sh;
     uint32_t x = (d * 2654435761u) ^ s_seed;
     if (x == 0u) x = 0x6C8E9CF5u;
     for (uint32_t l = 0u; l < 8u; ++l)
-        x = lane(pa + l * 4u, pn + l * 4u, pd + l * 4u, w, x);
+        x = lane(pa + l * 4u, pn + l * 4u, pd + l * 4u, w, sh, rt, x);
     return 0u;
 }
 
@@ -134,7 +147,10 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
         }
         /* acc = the input that was last frame's dst (seen on camera: always b) */
         s_acc_is_b = (k != 0u && A == s_prev_dst && B != s_prev_dst) ? 0u : 1u;
-        s_w = 65536u / (k + 2u);
+        uint32_t m = k + 2u, e = 31u - (uint32_t)__builtin_clz(m);
+        if (e > 14u) e = 14u;
+        s_sh = 16u + e;
+        s_w = ((1u << (16u + e)) + (m >> 1)) / m;   /* round(2^s / m) <= 2^16; 2^s <= 2^30 fits */
         s_seed = (k + 1u) * 0x9E3779B9u;
         s_prev_dst = D;
         uint32_t hp = ((h + 2u) / 3u) * 3u;
@@ -148,8 +164,30 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
     return s_next_disp(s, r1, r2, r3);
 }
 
+/* "[lvcnd] mean composite: 96 frames (ND96), 0 cut short" */
+static void log_composite(void) {
+    char buf[72];
+    uint32_t p = 0u;
+    buf[0] = '\0';
+    s5_str_append(buf, &p, sizeof(buf), "[lvcnd] mean composite: ");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_frames);
+    s5_str_append(buf, &p, sizeof(buf), " frames (ND");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_frames);
+    s5_str_append(buf, &p, sizeof(buf), "), ");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_short);
+    s5_str_append(buf, &p, sizeof(buf), " cut short\n");
+    s_api->log_str(buf);
+}
+
 static uint32_t on_shot_mode(uint32_t r) {
-    if ((r & 0xFFFFu) == SHOT_LVC_DARK) {                 /* new composite: latch mode, reset */
+    uint32_t mode = r & 0xFFFFu;
+    if (!s_logged && mode != SHOT_LVC_DARK && mode != SHOT_LVC_RUN) {   /* composite ended */
+        s_logged = 1u;
+        if (s_session_mean && s_frames != 0u) log_composite();
+    }
+    if (mode == SHOT_LVC_DARK) {                          /* new composite: latch mode, reset */
+        if (!s_logged && s_session_mean && s_frames != 0u) log_composite();
+        s_logged = 0u;
         s_k = 0u; s_prev_dst = 0u; s_frames = 0u; s_short = 0u; s_steps = 0u;
         s_session_mean = (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != 0) ? 1u : 0u;
         __asm__ volatile("dmb ish" ::: "memory");
@@ -194,37 +232,13 @@ static int hook_all(const S5CoreApi *api) {
 /* ========================= UI ========================= */
 
 static const char *const MODE_LABELS[] = { "取较亮(原厂)", "平均(Live ND)" };
+static const char *const NA_LABELS[]   = { "未启用(固件不匹配)" };
 
-static int32_t get_mode(void *ctx) { (void)ctx; return s_mode; }
+static int32_t get_mode(void *ctx) { (void)ctx; return s_fw_ok ? s_mode : 0; }
 static void set_mode(void *ctx, int32_t v) {
     (void)ctx;
+    if (!s_fw_ok) return;
     __atomic_store_n(&s_mode, v ? 1 : 0, __ATOMIC_RELEASE);
-}
-
-/* "平均 23 帧 ≈ 4.5 档" / "上次: 取较亮" / "固件不匹配,未启用" */
-static void fmt_status(void *ctx, char *buf, uint32_t cap) {
-    (void)ctx;
-    uint32_t p = 0u;
-    if (!buf || cap < 8u) return;
-    buf[0] = '\0';
-    if (!s_fw_ok) { s5_str_append(buf, &p, cap, "固件不匹配,未启用"); return; }
-    uint32_t n = s_frames;
-    if (!s_session_mean || n == 0u) {
-        s5_str_append(buf, &p, cap, s_mode ? "平均:下次合成生效" : "取较亮(原厂)");
-        return;
-    }
-    s5_str_append(buf, &p, cap, "平均 ");
-    s5_str_append_u32(buf, &p, cap, n);
-    s5_str_append(buf, &p, cap, " 帧 ≈ ");
-    uint32_t stops = 0u;                            /* ND stops = log2(n), in half stops */
-    while ((n >> (stops + 1u)) != 0u) stops++;
-    s5_str_append_u32(buf, &p, cap, stops);
-    if ((uint64_t)n * n >= (2ull << (2u * stops))) s5_str_append(buf, &p, cap, ".5");
-    s5_str_append(buf, &p, cap, " 档");
-    if (s_short) {
-        s5_str_append(buf, &p, cap, " 跟不上:");
-        s5_str_append_u32(buf, &p, cap, s_short);
-    }
 }
 
 __attribute__((section(".text.s5_plugin_init")))
@@ -246,28 +260,22 @@ int s5_plugin_init(const S5CoreApi *api) {
         s_fw_ok = 0u;
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("实时合成", FOURCC_LVCN);
+    S5UiHandle l1 = api->ui_add_l1_tab("实时视图合成", FOURCC_LVCN);
     if (l1 < 0) return -10;
 
-    static const S5UiItemSpec items[2] = {
-        {
+    static S5UiItemSpec item = {
             .plugin_fourcc = FOURCC_LVCN, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "合成方式",
             .enum_labels = MODE_LABELS, .enum_count = 2u,
             .ctx = 0, .get_val = get_mode, .set_val = set_mode,
-        },
-        {
-            .plugin_fourcc = FOURCC_LVCN, .item_id = 2u, .kind = S5_UI_INFO,
-            .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
-            .refresh_ms = 500u,
-            .label = "状态",
-            .format_val = fmt_status,
-        },
     };
-    for (uint32_t i = 0u; i < 2u; ++i)
-        if (api->ui_register_item(l1, &items[i]) < 0)
-            return -11;
+    if (!s_fw_ok) {
+        item.enum_labels = NA_LABELS;
+        item.enum_count = 1u;
+    }
+    if (api->ui_register_item(l1, &item) < 0)
+        return -11;
 
     api->trace_push('C');
     api->log_str(s_fw_ok ? "[lvcnd] LVC lighten/mean ready\n" : "[lvcnd] fingerprint mismatch: inactive\n");

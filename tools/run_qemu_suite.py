@@ -11,7 +11,7 @@ Suites:
     - sfx      : tools/test_sfx_qemu.py          (6 28-slot WAV SFX + streaming tests)
     - flash    : tools/test_flash_qemu.py        (4 4-in-1 flash optimizer tests)
     - shutoff  : tools/test_shutoff_qemu.py      (6 power-off shutter curtain close tests)
-    - lvcnd    : tools/test_lvcnd_qemu.py        (7 Live View Composite lighten -> running mean / Live ND tests)
+    - lvcnd    : tools/test_lvcnd_qemu.py        (8 Live View Composite lighten -> running mean / Live ND tests)
     - menubg   : tools/test_menubg_qemu.py       (5 OpenVG menu wallpaper tests)
     - wfm      : tools/test_wfm_qemu.py          (8 Hardware WFM/VSC PB1 self-heal + opacity pulse tests)
     - custom   : tools/test_custom_suite_qemu.py (6 5-plugin custom suite + CAS/cinhud/wfm tests)
@@ -68,7 +68,7 @@ SUITE_META = (
     ("sfx",    "L2", " ~5s", "6 28-slot custom WAV SFX + 3.50 MiB PB3 cave + 48kHz streaming + warm-reboot tests"),
     ("flash",  "L2", " ~4s", "4 4-in-1 flash optimizer (TTL + FLASH120 + MBURST + Fn2) UI + hot-unload + warm-reboot tests"),
     ("shutoff","L2", " ~6s", "6 Power-Off Shutter Curtain Close (Off/Once one-shot, real stock MSHUT, guards, teardown) tests"),
-    ("lvcnd",  "L2", " ~3s", "7 Live View Composite lighten -> running mean (lvcnd.s5p) real worker loop, latch, short-frame & unload tests"),
+    ("lvcnd",  "L2", " ~3s", "8 Live View Composite lighten -> running mean (lvcnd.s5p) real worker loop, latch, precision, log & unload tests"),
     ("menubg", "L2", " ~4s", "5 1.42 MiB PB3 cave zero-copy OpenVG menu wallpaper + make_bg.py + hot-unload tests"),
     ("wfm",    "L2", " ~4s", "8 Hardware Waveform & Vectorscope (wfm.s5p) PB1 self-heal, opacity pulse & HDMI rect tests"),
     ("custom", "L2", " ~6s", "6 5-plugin custom suite (lut17 + v_patch + wfm + cinhud + dualiso) tests"),

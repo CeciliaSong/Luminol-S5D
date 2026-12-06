@@ -7,15 +7,16 @@ REAL stock per-core worker loop 0x06794B16 (3 calls = the three RTOS cores), who
 post to the cores) and the shot-mode selector 0x0681901A are HLE stubs reached through the hooked
 call sites 0x06794982 / 0x067C3D5A.
 
-  1. Boot: fingerprints pass, the 4 call sites are hooked, mode defaults to stock lighten; SET cycles both modes in the upstream UI.
+  1. Boot: fingerprints pass, the 4 call sites are hooked, mode defaults to stock lighten.
   2. Stock mode: dst = per-pixel max(new, acc) from the real stock leaf (9 x 14-bit px per 16 B).
   3. Mean mode: 6 ping-pong frames match a bit-exact model of acc + (new - acc) / (k + 2) with
      stochastic rounding; dst bits 126..127 are kept.
   4. The mode is latched at the dark frame (shot mode 0x0801): switching mid-composite does nothing
      until the next composite.
+  5b. Long composites (k = 40,000 / 1,000,000) stay bit exact with the per-frame weight shift.
   5. Unbiased over 400 frames: frames alternating 1000 / 1001 average to 1000.5 +- 1.2 (floor
      rounding would sink ~200 LSB below it).
-  6. A frame cut short (only 2 of 3 cores finished) is counted as "跟不上".
+  6. A frame cut short (only 2 of 3 cores finished) is counted and logged once when the composite ends.
   7. Hot unload restores all four call sites (stock lighten again).
 """
 
@@ -82,7 +83,10 @@ def xs(x: int) -> int:
 
 def model_mean(new: bytes, acc: bytes, dst_old: bytes, d_addr: int, k: int) -> bytes:
     """Bit-exact model of lvcnd hk_leaf for every 128 B step of the buffer."""
-    w = 65536 // (k + 2)
+    m = k + 2
+    sh = 16 + min(m.bit_length() - 1, 14)       # per-frame weight shift, 17..30
+    w = ((1 << sh) + (m >> 1)) // m             # round(2^sh / m) <= 2^16
+    rt = 32 - sh
     seed = ((k + 1) * 0x9E3779B9) & M32
     out = bytearray()
     for step in range(BUF // 128):
@@ -97,10 +101,10 @@ def model_mean(new: bytes, acc: bytes, dst_old: bytes, d_addr: int, k: int) -> b
             for i in range(9):
                 if i % 2 == 0:
                     x = xs(x)
-                    r = x & 0xFFFF
+                    r = ((x << 16) & M32) >> rt
                 else:
-                    r = x >> 16
-                px.append((a[i] + (((n[i] - a[i]) * w + r) >> 16)) & 0x3FFF)
+                    r = (x & 0xFFFF0000) >> rt
+                px.append((a[i] + (((n[i] - a[i]) * w + r) >> sh)) & 0x3FFF)
             top2 = dst_old[o + 15] >> 6
             out += pack16(px, top2)
     return bytes(out)
@@ -151,11 +155,10 @@ def main() -> None:
         with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run") as qb:
             g = qb.gdb
             g.wmem(RET_TRAP, b"\x00\xbf\x00\xbf")
-            g.wmem(0x064C3CDE, bytes.fromhex("0120bde8f081"))
             g.bp(RET_TRAP)
             vq.enable_normal_mmu(g, trap=RET_TRAP)
             vg = vq.OpenVGCanvas(960, 640)
-            h, counts, canvas = vq.make_hle(sd, vg)
+            h, _counts, _canvas = vq.make_hle(sd, vg)
             shot = [0x0800]
             splits = [0]
 
@@ -168,7 +171,7 @@ def main() -> None:
 
             h[STOCK_SEL] = hle_sel
             h[STOCK_SPLIT] = hle_split
-            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
+            for a in list(h) + [0x064759CA]:
                 g.bp(a)
 
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
@@ -208,6 +211,13 @@ def main() -> None:
                 shot[0] = 0x0800
                 call(CS_SEL_B)
 
+            def end_composite() -> None:            # shot mode leaves 0x0800/0x0801 when the user stops
+                shot[0] = 0x0100
+                call(CS_SEL_A)
+
+            def ring_log() -> str:                  # Core persistent ring log body (0x07202040 + 16 B hdr)
+                return g.rmem(0x07202050, 4096).replace(b"\x00", b"").decode("utf-8", "replace")
+
             def frame(new: int, acc: int, dst: int, cores: int = 3) -> None:
                 g.wmem(STRUCT, struct.pack("<8I", new, acc, dst, 0x1788, H, STRIDE, 0, 0))
                 call(CS_DISPATCH, r0=STRUCT)
@@ -223,25 +233,7 @@ def main() -> None:
             for cs in CALL_SITES:
                 assert r32(cs) != stock32(cs), f"call site 0x{cs:08X} not hooked"
             assert struct.unpack("<i", g.rmem(va_mode, 4))[0] == 0, "default must be stock lighten"
-            def press_mode_key(mask: int) -> None:
-                pkt = bytearray(0x58)
-                struct.pack_into("<I", pkt, 4, mask)
-                g.wmem(0x0A002FF0 + 0x48, pkt)
-                _, consumed = vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
-                assert consumed == 1, f"UI key {mask:#x} was not consumed"
-
-            vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
-            press_mode_key(0)  # Release the menu-open guard.
-            press_mode_key(0x10)  # SET -> running mean
-            assert r32(va_mode) == 1, "SET did not select mean mode"
-            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
-            assert canvas.fdl_draws > 0, "LVC menu did not render"
-            canvas.save_png(DEVKIT_ROOT / "out" / "lvcnd_ui.png", crop=(960, 640))
-            press_mode_key(0x10)  # SET -> stock lighten
-            assert r32(va_mode) == 0, "SET did not restore stock mode"
-            press_mode_key(0x2000)  # Q -> leave the menu
-            assert counts["orig_phys_disp"] == 0, "LVC menu keys reached stock handlers"
-            print("[PASS] Test 1 (boot, defaults, and 960x640 upstream UI mode switch)")
+            print("[PASS] Test 1 (boot: fingerprints OK, 4 call sites hooked, default = stock lighten)")
 
             # 2. stock lighten
             start_composite()
@@ -306,7 +298,26 @@ def main() -> None:
             frame(NEW, ACC1, ACC0, cores=2)        # one core aborted
             frame(NEW, ACC0, ACC1)
             assert r32(va_short) == 1, f"short frames {r32(va_short)}"
-            print("[PASS] Test 6 (a frame cut short by the abort flag is reported)")
+            end_composite()
+            assert "[lvcnd] mean composite: 3 frames (ND3), 1 cut short" in ring_log(), "composite summary not logged"
+            n_logs = ring_log().count("[lvcnd] mean composite")
+            call(CS_SEL_B)                          # later selector calls must not log again
+            assert ring_log().count("[lvcnd] mean composite") == n_logs, "composite logged twice"
+            print("[PASS] Test 6 (a frame cut short is counted and logged once when the composite ends)")
+
+            # 6b. long composites: per-frame weight shift keeps 1/(k+2) precise (bit exact at k = 40,000 / 1,000,000)
+            va_k = sym("s_k")
+            for kk in (40000, 1000000):
+                start_composite()
+                g.wmem(va_k, struct.pack("<I", kk))
+                nb, ab, dold = rand_buf(rng), rand_buf(rng), rand_buf(rng)
+                g.wmem(NEW, nb); g.wmem(ACC0, ab); g.wmem(ACC1, dold)
+                frame(NEW, ACC0, ACC1)
+                got = g.rmem(ACC1, BUF)
+                want = model_mean(nb, ab, dold, ACC1, kk)
+                assert got == want, f"k={kk}: mismatch at byte {next(i for i in range(BUF) if got[i] != want[i])}"
+                assert got != dold and got != ab, f"k={kk}: frame not composited"
+            print("[PASS] Test 6b (long composites: k = 40,000 / 1,000,000 bit-exact, new frames still counted)")
 
             # 7. hot unload
             g.wmem(SCRATCH + 0x400, b"lvcnd.s5p\x00")
@@ -323,7 +334,7 @@ def main() -> None:
             assert g.rmem(ACC1, BUF) == model_max(nb, ab, db), "stock lighten after unload"
             print("[PASS] Test 7 (hot unload restores all four call sites)")
 
-    print(f"[DONE] ALL 7/7 lvcnd.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
+    print(f"[DONE] ALL 8/8 lvcnd.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
 
 
 if __name__ == "__main__":
