@@ -25,12 +25,12 @@
  * LSB, sigma = single-frame noise (~1 LSB in shadows at base ISO), so past ~10 frames (shadows) to
  * ~150 frames (highlights) the 14-bit accumulator, not the frame count, sets the noise floor.
  * 17-bit mode: a 14-bit accumulator puts a floor under the noise. When the frame interval leaves room
- * (on a DC-S5D: 1 s and slower), a heap side buffer keeps 3 more bits per pixel (one u32 of 9 x 3-bit
+ * (on a DC-S5D: 1/1.3 s and slower), a heap side buffer keeps 3 more bits per pixel (one u32 of 9 x 3-bit
  * signed residuals per 16 B lane, ~10.5 MB for a full frame). dst still gets the nearest 14-bit value,
  * so the RAW is always a complete image and dropping the side buffer mid-composite just continues in
  * 14 bits. Simulated rounding error after 100 / 1000 frames: 14-bit 1.1-2.4 / 1.1-4.6 LSB, 17-bit
- * 0.4 / 0.5-1.0 LSB (plus a fixed +1/16 LSB from round-half-up on output). The leaf phase is memory
- * bound (an empty leaf takes 92 ms of the 640), and the side buffer adds ~1/6 more traffic, so the
+ * 0.4 / 0.5-1.0 LSB (plus a fixed +1/16 LSB from round-half-up on output). 17-bit costs ~1.65x the
+ * 14-bit leaf time (718-749 vs 454 ms), so the
  * mode is switched on from the second frame by the measured leaf time and dropped if a frame leaves < 1/8 free.
  * The mode is latched at the dark frame, so changing it during a composite takes effect next time.
  * N averaged frames = ND N (the stock "x N" counter already shows it), so there is no status row; when a
