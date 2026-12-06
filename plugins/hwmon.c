@@ -5,7 +5,7 @@
  *
  *   电量（估算）  约 95 %      电池电压  8.30 V
  *   主板温度      44 °C        机身温度  36 °C
- *   电池温度      32 °C        开机时长  15 分 49 秒
+ *   电池温度      32 °C        充电后拍摄  128 张
  *
  * Battery voltage: u16 pack voltage in 10 mV at 0x062A9200, written by the
  * stock battery task (0x064495BE: ldr r4,=0x062A9200; ldrh r1,[r4]); read
@@ -28,7 +28,16 @@
  *         NTC table at 0x06F48D84 (read from firmware, not copied);
  *   机身  higher of the two body NTC channels 0x08C9A42A / 0x08C9A42C, same table;
  *   电池  battery temperature in kelvin, u16 at 0x062A9226.
- * 开机时长 is the RTOS 1 ms tick at 0x08AB6394.
+ * 充电后拍摄 (photos since the last charge): the stock still counter at
+ * 0x062BF004 (incremented by 0x0657A57A, saturating; counts photos only, not
+ * movies; kept across power cycles) minus a baseline saved with Core KV.
+ * A charge cannot be seen directly (the camera is off while charging), so:
+ *   - a heartbeat tick samples the battery every 10 s (1/8 smoothing) and
+ *     keeps the lowest level seen ("vmin", saved when it falls by 0.10 V,
+ *     never while recording or right after a shot);
+ *   - 5 s after power-on, a resting voltage at least 0.30 V above vmin counts
+ *     as a charge (or a fuller battery): the baseline becomes the current
+ *     count. Small top-ups below 0.30 V are not detected.
  *
  * Code, literals and the NTC table are fingerprint-checked at init; on a
  * mismatch every row shows "未启用(固件不匹配)". No FPU, no heap.
@@ -52,6 +61,13 @@
 #define VA_NTC_BODY2    0x08C9A42Au
 #define VA_BATT_K       0x062A9226u
 #define VA_NTC_TABLE    0x06F48D84u /* 8 x { s16 lo, hi, slope, off } */
+#define VA_SHOT_COUNT   0x062BF004u /* u32 stock still counter */
+#define VA_MOVIE_REC    0x0B3939D8u /* u8: 1 while recording */
+
+#define BOOT_CHECK_MS   5000u
+#define TRACK_MS        10000u
+#define CHARGE_RISE     30u         /* 0.30 V */
+#define VMIN_STEP       10u         /* save vmin every 0.10 V drop */
 
 #define SAMPLE_MS       1000u
 #define RESTART_MS      30000u
@@ -67,6 +83,9 @@ static const BtPrint s_prints[] = {
     { 0x06715C6Cu, 2u, { 0x9222u, 0x062Au } }, /* literal 0x062A9222 (temperature block) */
     { 0x06F48D84u, 4u, { 0x0000u, 0x0068u, 0xFDA8u, 0x01ABu } }, /* NTC table seg 0 */
     { 0x06F48DBCu, 4u, { 0x0358u, 0x03FFu, 0xFF09u, 0x01DBu } }, /* NTC table seg 7 */
+    { 0x0657A57Au, 4u, { 0x499Bu, 0x6848u, 0x1C43u, 0xD001u } }, /* ldr r1,=lit; ldr r0,[r1,#4]; adds; beq */
+    { 0x0657A582u, 2u, { 0x1C40u, 0x6048u } },                   /* adds r0,#1; str r0,[r1,#4] */
+    { 0x0657A7E8u, 2u, { 0xF000u, 0x062Bu } },                   /* literal 0x062BF000 */
 };
 
 /* Pack voltage (10 mV) -> percent, descending. Per-cell open-circuit curve x2. */
@@ -80,6 +99,19 @@ static uint8_t  s_have;
 static uint32_t s_last_ms;
 static uint32_t s_ema16;    /* smoothed voltage, 10 mV << 4 */
 static int32_t  s_shown = -1;
+
+static const S5CoreApi *s_api;
+static S5KvHandle s_kv = S5_KV_INVALID_HANDLE;
+static uint8_t  s_started;
+static uint32_t s_next_ms;     /* next heartbeat work */
+static uint8_t  s_cnt_ready;   /* baseline known */
+static uint8_t  s_dirty;
+static uint32_t s_base;        /* still count at the last charge */
+static uint32_t s_vmin;        /* lowest smoothed voltage since then, 10 mV */
+static uint32_t s_vmin_saved;
+static uint32_t s_trk16;       /* 10 s smoothed voltage, 10 mV << 4 */
+static uint32_t s_last_cnt;
+static uint32_t s_cnt_ms;      /* when the count last changed */
 
 static uint32_t now_ms(void) { return *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS; }
 
@@ -191,18 +223,64 @@ static void fmt_batt_t(void *ctx, char *buf, uint32_t cap) {
     put_c(buf, cap, ok, (int32_t)k - 273);
 }
 
-static void fmt_uptime(void *ctx, char *buf, uint32_t cap) {
+static uint32_t shot_count(void) { return *(const volatile uint32_t *)(uintptr_t)VA_SHOT_COUNT; }
+
+static void fmt_shots(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
-    uint32_t pos = 0u, s = now_ms() / 1000u;
+    uint32_t pos = 0u;
     buf[0] = '\0';
-    if (s >= 3600u) {
-        s5_str_append_u32(buf, &pos, cap, s / 3600u);
-        s5_str_append(buf, &pos, cap, " 小时 ");
+    if (!s_fw_ok || !s_cnt_ready) { s5_str_append(buf, &pos, cap, "--"); return; }
+    uint32_t c = shot_count();
+    s5_str_append_u32(buf, &pos, cap, c >= s_base ? c - s_base : c);
+    s5_str_append(buf, &pos, cap, " 张");
+}
+
+static void save_state(uint32_t now) {
+    if (s_kv == S5_KV_INVALID_HANDLE || !s_dirty) return;
+    if (*(const volatile uint8_t *)(uintptr_t)VA_MOVIE_REC != 0u) return;
+    if ((now - s_cnt_ms) < TRACK_MS) return;          /* a shot was just taken */
+    if (s_api->kv_set_u32(s_kv, "base", s_base) == S5_KV_OK &&
+        s_api->kv_set_u32(s_kv, "vmin", s_vmin) == S5_KV_OK &&
+        s_api->kv_flush() == S5_KV_OK) {
+        s_dirty = 0u;
+        s_vmin_saved = s_vmin;
     }
-    s5_str_append_u32(buf, &pos, cap, (s / 60u) % 60u);
-    s5_str_append(buf, &pos, cap, " 分 ");
-    s5_str_append_u32(buf, &pos, cap, s % 60u);
-    s5_str_append(buf, &pos, cap, " 秒");
+}
+
+/* Heartbeat (~20 ms on uiTSK): real work only every 10 s. */
+static void hw_tick(void *ctx, uint32_t now) {
+    (void)ctx;
+    if (!s_started) { s_started = 1u; s_next_ms = now + BOOT_CHECK_MS; s_cnt_ms = now; return; }
+    if ((int32_t)(now - s_next_ms) < 0) return;
+    s_next_ms = now + TRACK_MS;
+    uint32_t c = shot_count();
+    if (c != s_last_cnt) { s_last_cnt = c; s_cnt_ms = now; }
+    uint32_t v = raw_10mv();
+    if (!v) return;
+    if (!s_cnt_ready) {                                /* first run, >= 5 s after init */
+        uint32_t base = 0u, vmin = 0u;
+        int have = s_kv != S5_KV_INVALID_HANDLE &&
+                   s_api->kv_get_u32(s_kv, "base", &base) == S5_KV_OK &&
+                   s_api->kv_get_u32(s_kv, "vmin", &vmin) == S5_KV_OK;
+        if (!have || v >= vmin + CHARGE_RISE || c < base) {
+            s_base = c; s_vmin = v; s_dirty = 1u;
+            if (s_api->log_str) s_api->log_str(have ? "[hwmon] charge detected: shot count restarts\n"
+                                                    : "[hwmon] first run: shot count starts\n");
+        } else {
+            s_base = base; s_vmin = vmin; s_vmin_saved = vmin;
+        }
+        s_trk16 = v << 4;
+        s_cnt_ready = 1u;
+        s_cnt_ms = now - TRACK_MS;
+    } else {
+        int32_t d = (int32_t)(v << 4) - (int32_t)s_trk16;
+        s_trk16 = (uint32_t)((int32_t)s_trk16 + (d >= 0 ? (d + 7) / 8 : (d - 7) / 8));
+        uint32_t t = s_trk16 >> 4;
+        if (t < s_vmin) s_vmin = t;
+        if (s_vmin + VMIN_STEP <= s_vmin_saved) s_dirty = 1u;
+        if (c < s_base) { s_base = c; s_dirty = 1u; }
+    }
+    save_state(now);
 }
 
 static int fw_verify(void) {
@@ -218,9 +296,18 @@ __attribute__((section(".text.s5_plugin_init")))
 int s5_plugin_init(const S5CoreApi *api) {
     if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR || !api->ui_add_l1_tab || !api->ui_register_item)
         return -1;
+    s_api = api;
     s_fw_ok = fw_verify() ? 1u : 0u;
     s_have = 0u;
     s_shown = -1;
+    s_cnt_ready = 0u;
+    s_dirty = 0u;
+    s_started = 0u;
+    s_last_cnt = s_fw_ok ? shot_count() : 0u;
+    s_kv = (api->kv_open_self) ? api->kv_open_self() : S5_KV_INVALID_HANDLE;
+    if (s_fw_ok && api->struct_size >= (uint32_t)(offsetof(S5CoreApi, tick_add) + sizeof(api->tick_add)) &&
+        api->tick_add && s_kv != S5_KV_INVALID_HANDLE)
+        (void)api->tick_add(hw_tick, 0);
 
     S5UiHandle l1 = api->ui_add_l1_tab("设备状态", FOURCC_HWMN);
     if (l1 < 0) return -10;
@@ -233,7 +320,8 @@ int s5_plugin_init(const S5CoreApi *api) {
         ROW(3u, "主板温度", fmt_main, "原厂过热保护监测的主板温度传感器"),
         ROW(4u, "机身温度", fmt_body, "机身内两个温度传感器中较高的一个"),
         ROW(5u, "电池温度", fmt_batt_t, "电池温度"),
-        ROW(6u, "开机时长", fmt_uptime, "这次开机以来的时间"),
+        ROW(6u, "充电后拍摄", fmt_shots,
+            "上次充电后拍的照片张数，录像不算。开机时电压比之前最低时高出 0.3 V 以上就算充过电（或换了更满的电池），只充一点电不会重新计数"),
     };
 #undef ROW
     for (uint32_t i = 0u; i < COUNT_OF(items); ++i)

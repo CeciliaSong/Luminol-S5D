@@ -16,7 +16,11 @@ RTOS tick 0x08AB6394, NTC ADC 0x08C9A3FC / 0x08C9A42A / 0x08C9A42C, battery kelv
   6. A gap over 30 s restarts from the raw voltage.
   7. Temperatures use the stock NTC table at 0x06F48D84 (main board, higher of the two body
      channels, battery kelvin), out-of-range readings show "--".
-  8. Uptime row from the RTOS tick.
+  8. Photos since the last charge: stock still counter 0x062BF004 minus a KV baseline. First run
+     starts at 0; the 10 s heartbeat keeps the lowest smoothed voltage and saves it (Core KV flush)
+     after a 0.10 V drop, never while recording or right after a shot; at power-on a resting
+     voltage >= 0.30 V above it (or a counter below the baseline) restarts the count, a smaller
+     rise keeps the saved baseline.
 """
 
 from __future__ import annotations
@@ -43,11 +47,11 @@ BUF = 0x0A120000
 VA_V, VA_TICK = 0x062A9200, 0x08AB6394
 
 
-def elf_sym_offset(elf_path: Path, sym_name: str) -> int:
+def elf_sym_offset(elf_path: Path, sym_name: str, thumb: bool = True) -> int:
     with elf_path.open("rb") as f:
         for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols():
             if s.name == sym_name:
-                return s["st_value"] & ~1
+                return s["st_value"] & ~1 if thumb else s["st_value"]
     raise KeyError(sym_name)
 
 
@@ -211,7 +215,7 @@ def main() -> None:
                         return c if -30 <= c <= 125 else None
                 return None
 
-            fn = {n: (base + elf_sym_offset(elf, n)) | 1 for n in ("fmt_main", "fmt_body", "fmt_batt_t", "fmt_uptime")}
+            fn = {n: (base + elf_sym_offset(elf, n)) | 1 for n in ("fmt_main", "fmt_body", "fmt_batt_t", "fmt_shots", "hw_tick")}
 
             def w16(a: int, v: int) -> None:
                 g.wmem(a, struct.pack("<H", v))
@@ -232,12 +236,68 @@ def main() -> None:
             n_pass += 1
             print("[PASS] Test 7 (temperatures via stock NTC table: main, body max, battery K; out of range \"--\")")
 
-            # 8. uptime
-            for ms, want in ((1_296_000, "21 分 36 秒"), (59_000, "0 分 59 秒"), (3_725_000, "1 小时 2 分 5 秒")):
-                g.wmem(VA_TICK, struct.pack("<I", ms))
-                assert call(fn["fmt_uptime"]) == want, (ms, call(fn["fmt_uptime"]))
+            # 8. photos since the last charge
+            sym = lambda n: base + elf_sym_offset(elf, n, thumb=False)  # noqa: E731  (data symbols)
+
+            def r32(a: int) -> int:
+                return struct.unpack("<I", g.rmem(a, 4))[0]
+
+            def setcnt(n: int) -> None:
+                g.wmem(0x062BF004, struct.pack("<I", n))
+
+            def tick(now: int) -> None:
+                vq.run_thumb(g, fn["hw_tick"], 0x0A002FF0, {RET_TRAP}, h, r0=0, r1=now, lr=RET_TRAP)
+
+            def power_on() -> None:          # what a fresh init leaves behind
+                g.wmem(sym("s_cnt_ready"), b"\x00"); g.wmem(sym("s_started"), b"\x00")
+                g.wmem(sym("s_dirty"), b"\x00")
+
+            def shots() -> str:
+                return call(fn["fmt_shots"])
+
+            g.wmem(0x0B3939D8, b"\x00")
+            setcnt(500); setv(800)
+            power_on()
+            assert shots() == "--"
+            tick(100_000)                     # first heartbeat only arms the 5 s check
+            assert shots() == "--"
+            tick(105_000)
+            assert shots() == "0 张" and r32(sym("s_base")) == 500 and r32(sym("s_vmin")) == 800
+            assert g.rmem(sym("s_dirty"), 1) == b"\x00", "first-run baseline must be saved"
+            log = g.rmem(0x07202050, 4096).replace(b"\x00", b"").decode("utf-8", "replace")
+            assert "[hwmon] first run: shot count starts" in log
+            setcnt(512)
+            assert shots() == "12 张"
+            # a shot just now blocks saving; recording blocks saving
+            t = 115_000
+            setv(780)
+            g.wmem(0x0B3939D8, b"\x01")
+            for _ in range(30):
+                tick(t); t += 10_000
+            assert r32(sym("s_vmin")) <= 790 and g.rmem(sym("s_dirty"), 1) == b"\x01", "no save while recording"
+            g.wmem(0x0B3939D8, b"\x00")
+            setcnt(513); tick(t); t += 10_000
+            assert g.rmem(sym("s_dirty"), 1) == b"\x01", "no save right after a shot"
+            tick(t); t += 10_000
+            assert g.rmem(sym("s_dirty"), 1) == b"\x00", "saved once idle"
+            assert r32(sym("s_vmin_saved")) == r32(sym("s_vmin")) == 780
+            # power on with a small rise (0.20 V): baseline kept from KV
+            g.wmem(sym("s_base"), struct.pack("<I", 0)); g.wmem(sym("s_vmin"), struct.pack("<I", 0))
+            setv(800); power_on()
+            tick(t); tick(t + 5_000); t += 20_000
+            assert r32(sym("s_base")) == 500 and r32(sym("s_vmin")) == 780 and shots() == "13 张", shots()
+            # power on after a charge (+0.40 V): count restarts
+            setv(820); power_on()
+            tick(t); tick(t + 5_000); t += 20_000
+            assert r32(sym("s_base")) == 513 and shots() == "0 张"
+            log = g.rmem(0x07202050, 4096).replace(b"\x00", b"").decode("utf-8", "replace")
+            assert "[hwmon] charge detected: shot count restarts" in log
+            # counter below the baseline (counter reset) restarts too
+            setcnt(3); setv(820); power_on()
+            tick(t); tick(t + 5_000)
+            assert r32(sym("s_base")) == 3 and shots() == "0 张"
             n_pass += 1
-            print("[PASS] Test 8 (uptime from the RTOS tick)")
+            print("[PASS] Test 8 (photos since charge: KV baseline, vmin tracking/saving, charge detection at power-on)")
 
     print(f"[DONE] ALL {n_pass}/8 hwmon.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
 

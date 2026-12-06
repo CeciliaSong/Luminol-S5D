@@ -557,7 +557,7 @@ def main() -> None:
             "# cn_lang.s5p\n"
             "# lvcnd.s5p  # Live View Composite running mean (opt-in)\n"
             "# safefmt.s5p  # camera Format keeps Luminol files (DCIM only)\n"
-            "# hwmon.s5p  # device monitor: battery estimate, temperatures, uptime\n"
+            "# hwmon.s5p  # device monitor: battery estimate, temperatures, photos since charge\n"
             "# hhrs.s5p\n"
             "# shutoff.s5p\n"
             "# timelaps.s5p  # Time Lapse Shot exposure rules (A mode + Auto ISO)\n"
