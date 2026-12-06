@@ -16,7 +16,7 @@ call sites 0x06794982 / 0x067C3D5A.
   5b. Long composites (k = 40,000 / 1,000,000) stay bit exact with the per-frame weight shift.
   5. Unbiased over 400 frames: frames alternating 1000 / 1001 average to 1000.5 +- 1.2 (floor
      rounding would sink ~200 LSB below it).
-  6. A frame cut short (only 2 of 3 cores finished) is counted as "跟不上".
+  6. A frame cut short (only 2 of 3 cores finished) is counted and logged once when the composite ends.
   7. Hot unload restores all four call sites (stock lighten again).
 """
 
@@ -211,6 +211,13 @@ def main() -> None:
                 shot[0] = 0x0800
                 call(CS_SEL_B)
 
+            def end_composite() -> None:            # shot mode leaves 0x0800/0x0801 when the user stops
+                shot[0] = 0x0100
+                call(CS_SEL_A)
+
+            def ring_log() -> str:                  # Core persistent ring log body (0x07202040 + 16 B hdr)
+                return g.rmem(0x07202050, 4096).replace(b"\x00", b"").decode("utf-8", "replace")
+
             def frame(new: int, acc: int, dst: int, cores: int = 3) -> None:
                 g.wmem(STRUCT, struct.pack("<8I", new, acc, dst, 0x1788, H, STRIDE, 0, 0))
                 call(CS_DISPATCH, r0=STRUCT)
@@ -291,7 +298,12 @@ def main() -> None:
             frame(NEW, ACC1, ACC0, cores=2)        # one core aborted
             frame(NEW, ACC0, ACC1)
             assert r32(va_short) == 1, f"short frames {r32(va_short)}"
-            print("[PASS] Test 6 (a frame cut short by the abort flag is reported)")
+            end_composite()
+            assert "[lvcnd] mean composite: 3 frames (ND3), 1 cut short" in ring_log(), "composite summary not logged"
+            n_logs = ring_log().count("[lvcnd] mean composite")
+            call(CS_SEL_B)                          # later selector calls must not log again
+            assert ring_log().count("[lvcnd] mean composite") == n_logs, "composite logged twice"
+            print("[PASS] Test 6 (a frame cut short is counted and logged once when the composite ends)")
 
             # 6b. long composites: per-frame weight shift keeps 1/(k+2) precise (bit exact at k = 40,000 / 1,000,000)
             va_k = sym("s_k")

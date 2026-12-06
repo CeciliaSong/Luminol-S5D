@@ -22,6 +22,8 @@
  * int32. Stochastic rounding (xorshift) keeps the 14-bit mean unbiased over many frames (round-down
  * would sink ~k/2 LSB; the price is a little rounding noise, about sqrt(N/18) LSB after N).
  * The mode is latched at the dark frame, so changing it during a composite takes effect next time.
+ * N averaged frames = ND N (the stock "x N" counter already shows it), so there is no status row; when a
+ * composite ends the frame count and frames cut short go to the log (S5_DK.LOG).
  * Off (default) = stock lighten, untouched. Nothing is written to firmware state.
  */
 #include <stddef.h>
@@ -40,6 +42,7 @@
 #define VA_LEAF_LOOP      0x06794B08u
 #define VA_JOB_FLAGS      0x06794976u
 #define SHOT_LVC_DARK     0x0801u
+#define SHOT_LVC_RUN      0x0800u
 
 #define COUNT_OF(a)       (sizeof(a) / sizeof((a)[0]))
 
@@ -75,6 +78,7 @@ static volatile uint32_t s_steps;           /* leaf steps of the frame in flight
 static volatile uint32_t s_expect;          /* steps a complete frame needs */
 static volatile uint32_t s_frames;          /* mean frames of the current / last composite */
 static volatile uint32_t s_short;           /* frames cut short in the current / last composite */
+static volatile uint32_t s_logged = 1u;     /* current composite already logged */
 
 /* ========================= mean leaf ========================= */
 
@@ -160,8 +164,30 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
     return s_next_disp(s, r1, r2, r3);
 }
 
+/* "[lvcnd] mean composite: 96 frames (ND96), 0 cut short" */
+static void log_composite(void) {
+    char buf[72];
+    uint32_t p = 0u;
+    buf[0] = '\0';
+    s5_str_append(buf, &p, sizeof(buf), "[lvcnd] mean composite: ");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_frames);
+    s5_str_append(buf, &p, sizeof(buf), " frames (ND");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_frames);
+    s5_str_append(buf, &p, sizeof(buf), "), ");
+    s5_str_append_u32(buf, &p, sizeof(buf), s_short);
+    s5_str_append(buf, &p, sizeof(buf), " cut short\n");
+    s_api->log_str(buf);
+}
+
 static uint32_t on_shot_mode(uint32_t r) {
-    if ((r & 0xFFFFu) == SHOT_LVC_DARK) {                 /* new composite: latch mode, reset */
+    uint32_t mode = r & 0xFFFFu;
+    if (!s_logged && mode != SHOT_LVC_DARK && mode != SHOT_LVC_RUN) {   /* composite ended */
+        s_logged = 1u;
+        if (s_session_mean && s_frames != 0u) log_composite();
+    }
+    if (mode == SHOT_LVC_DARK) {                          /* new composite: latch mode, reset */
+        if (!s_logged && s_session_mean && s_frames != 0u) log_composite();
+        s_logged = 0u;
         s_k = 0u; s_prev_dst = 0u; s_frames = 0u; s_short = 0u; s_steps = 0u;
         s_session_mean = (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != 0) ? 1u : 0u;
         __asm__ volatile("dmb ish" ::: "memory");
@@ -206,37 +232,13 @@ static int hook_all(const S5CoreApi *api) {
 /* ========================= UI ========================= */
 
 static const char *const MODE_LABELS[] = { "取较亮(原厂)", "平均(Live ND)" };
+static const char *const NA_LABELS[]   = { "未启用(固件不匹配)" };
 
-static int32_t get_mode(void *ctx) { (void)ctx; return s_mode; }
+static int32_t get_mode(void *ctx) { (void)ctx; return s_fw_ok ? s_mode : 0; }
 static void set_mode(void *ctx, int32_t v) {
     (void)ctx;
+    if (!s_fw_ok) return;
     __atomic_store_n(&s_mode, v ? 1 : 0, __ATOMIC_RELEASE);
-}
-
-/* "平均 23 帧 ≈ 4.5 档" / "上次: 取较亮" / "固件不匹配,未启用" */
-static void fmt_status(void *ctx, char *buf, uint32_t cap) {
-    (void)ctx;
-    uint32_t p = 0u;
-    if (!buf || cap < 8u) return;
-    buf[0] = '\0';
-    if (!s_fw_ok) { s5_str_append(buf, &p, cap, "固件不匹配,未启用"); return; }
-    uint32_t n = s_frames;
-    if (!s_session_mean || n == 0u) {
-        s5_str_append(buf, &p, cap, s_mode ? "平均:下次合成生效" : "取较亮(原厂)");
-        return;
-    }
-    s5_str_append(buf, &p, cap, "平均 ");
-    s5_str_append_u32(buf, &p, cap, n);
-    s5_str_append(buf, &p, cap, " 帧 ≈ ");
-    uint32_t stops = 0u;                            /* ND stops = log2(n), in half stops */
-    while ((n >> (stops + 1u)) != 0u) stops++;
-    s5_str_append_u32(buf, &p, cap, stops);
-    if ((uint64_t)n * n >= (2ull << (2u * stops))) s5_str_append(buf, &p, cap, ".5");
-    s5_str_append(buf, &p, cap, " 档");
-    if (s_short) {
-        s5_str_append(buf, &p, cap, " 跟不上:");
-        s5_str_append_u32(buf, &p, cap, s_short);
-    }
 }
 
 __attribute__((section(".text.s5_plugin_init")))
@@ -261,29 +263,20 @@ int s5_plugin_init(const S5CoreApi *api) {
     S5UiHandle l1 = api->ui_add_l1_tab("实时视图合成", FOURCC_LVCN);
     if (l1 < 0) return -10;
 
-    static const S5UiItemSpec items[2] = {
-        {
+    static S5UiItemSpec item = {
             .plugin_fourcc = FOURCC_LVCN, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "合成方式",
             .enum_labels = MODE_LABELS, .enum_count = 2u,
             .ctx = 0, .get_val = get_mode, .set_val = set_mode,
-            .help = "平均：把每帧等权平均，相当于 ND 长曝光，JPEG 和 RAW 都是平均结果\n"
-                    "没有预设档位：平均 N 帧 ≈ log2(N) 档，拍多久由你按快门结束\n"
-                    "原厂菜单：其他(照片)2 → 实时视图合成 → 开始；需三脚架\n"
-                    "单帧过曝的高光平均后会偏品红；下次开始合成时生效",
-        },
-        {
-            .plugin_fourcc = FOURCC_LVCN, .item_id = 2u, .kind = S5_UI_INFO,
-            .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
-            .refresh_ms = 500u,
-            .label = "状态",
-            .format_val = fmt_status,
-        },
+            .help = "每张等权平均，JPEG 和 RAW 都是平均结果。平均 N 张就是 ND N，没有预设档位",
     };
-    for (uint32_t i = 0u; i < 2u; ++i)
-        if (api->ui_register_item(l1, &items[i]) < 0)
-            return -11;
+    if (!s_fw_ok) {
+        item.enum_labels = NA_LABELS;
+        item.enum_count = 1u;
+    }
+    if (api->ui_register_item(l1, &item) < 0)
+        return -11;
 
     api->trace_push('C');
     api->log_str(s_fw_ok ? "[lvcnd] LVC lighten/mean ready\n" : "[lvcnd] fingerprint mismatch: inactive\n");
