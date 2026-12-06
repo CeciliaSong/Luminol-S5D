@@ -23,7 +23,7 @@
  * would sink ~k/2 LSB; the price is a little rounding noise, about sqrt(N/18) LSB after N).
  * The mode is latched at the dark frame, so changing it during a composite takes effect next time.
  * N averaged frames = ND N (the stock "x N" counter already shows it), so there is no status row; when a
- * composite ends the frame count and frames cut short go to the log (S5_DK.LOG).
+ * composite ends the frame count and frames cut short go to the Core RAM log ring (`s5_dev.py log`).
  * Off (default) = stock lighten, untouched. Nothing is written to firmware state.
  */
 #include <stddef.h>
