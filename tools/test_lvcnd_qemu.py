@@ -13,6 +13,7 @@ call sites 0x06794982 / 0x067C3D5A.
      stochastic rounding; dst bits 126..127 are kept.
   4. The mode is latched at the dark frame (shot mode 0x0801): switching mid-composite does nothing
      until the next composite.
+  5b. Long composites (k = 40,000 / 1,000,000) stay bit exact with the per-frame weight shift.
   5. Unbiased over 400 frames: frames alternating 1000 / 1001 average to 1000.5 +- 1.2 (floor
      rounding would sink ~200 LSB below it).
   6. A frame cut short (only 2 of 3 cores finished) is counted as "跟不上".
@@ -82,7 +83,10 @@ def xs(x: int) -> int:
 
 def model_mean(new: bytes, acc: bytes, dst_old: bytes, d_addr: int, k: int) -> bytes:
     """Bit-exact model of lvcnd hk_leaf for every 128 B step of the buffer."""
-    w = 65536 // (k + 2)
+    m = k + 2
+    sh = 16 + min(m.bit_length() - 1, 14)       # per-frame weight shift, 17..30
+    w = ((1 << sh) + (m >> 1)) // m             # round(2^sh / m) <= 2^16
+    rt = 32 - sh
     seed = ((k + 1) * 0x9E3779B9) & M32
     out = bytearray()
     for step in range(BUF // 128):
@@ -97,10 +101,10 @@ def model_mean(new: bytes, acc: bytes, dst_old: bytes, d_addr: int, k: int) -> b
             for i in range(9):
                 if i % 2 == 0:
                     x = xs(x)
-                    r = x & 0xFFFF
+                    r = ((x << 16) & M32) >> rt
                 else:
-                    r = x >> 16
-                px.append((a[i] + (((n[i] - a[i]) * w + r) >> 16)) & 0x3FFF)
+                    r = (x & 0xFFFF0000) >> rt
+                px.append((a[i] + (((n[i] - a[i]) * w + r) >> sh)) & 0x3FFF)
             top2 = dst_old[o + 15] >> 6
             out += pack16(px, top2)
     return bytes(out)
@@ -289,6 +293,20 @@ def main() -> None:
             assert r32(va_short) == 1, f"short frames {r32(va_short)}"
             print("[PASS] Test 6 (a frame cut short by the abort flag is reported)")
 
+            # 6b. long composites: per-frame weight shift keeps 1/(k+2) precise (bit exact at k = 40,000 / 1,000,000)
+            va_k = sym("s_k")
+            for kk in (40000, 1000000):
+                start_composite()
+                g.wmem(va_k, struct.pack("<I", kk))
+                nb, ab, dold = rand_buf(rng), rand_buf(rng), rand_buf(rng)
+                g.wmem(NEW, nb); g.wmem(ACC0, ab); g.wmem(ACC1, dold)
+                frame(NEW, ACC0, ACC1)
+                got = g.rmem(ACC1, BUF)
+                want = model_mean(nb, ab, dold, ACC1, kk)
+                assert got == want, f"k={kk}: mismatch at byte {next(i for i in range(BUF) if got[i] != want[i])}"
+                assert got != dold and got != ab, f"k={kk}: frame not composited"
+            print("[PASS] Test 6b (long composites: k = 40,000 / 1,000,000 bit-exact, new frames still counted)")
+
             # 7. hot unload
             g.wmem(SCRATCH + 0x400, b"lvcnd.s5p\x00")
             _, rc = vq.run_thumb(g, unload_fn, 0x0A002FF0, {RET_TRAP}, h, r0=SCRATCH + 0x400, lr=RET_TRAP)
@@ -304,7 +322,7 @@ def main() -> None:
             assert g.rmem(ACC1, BUF) == model_max(nb, ab, db), "stock lighten after unload"
             print("[PASS] Test 7 (hot unload restores all four call sites)")
 
-    print(f"[DONE] ALL 7/7 lvcnd.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
+    print(f"[DONE] ALL 8/8 lvcnd.s5p QEMU tests PASSED in {time.perf_counter() - t0:.1f}s")
 
 
 if __name__ == "__main__":
