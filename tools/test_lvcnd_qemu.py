@@ -307,7 +307,7 @@ def main() -> None:
                 acc_addr, dst_addr = dst_addr, acc_addr
             px = [p for o in range(0, BUF, 16) for p in unpack16(g.rmem(acc_addr, BUF)[o:o + 16])]
             avg = sum(px) / len(px)
-            # stochastic rounding: per-pixel noise ~sqrt(N/18) LSB, no drift (round-down would sit ~N/2 lower)
+            # stochastic rounding: unbiased, bounded per-pixel noise, no drift (round-down would sit ~N/2 lower)
             assert abs(avg - 1000.5) <= 1.2 and max(px) - min(px) <= 48, f"biased mean {avg:.2f} ({min(px)}..{max(px)})"
             print(f"[PASS] Test 5 (unbiased: {n_frames} frames of 1000/1001 -> {avg:.2f})")
 

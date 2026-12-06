@@ -20,7 +20,9 @@
  * 100,000 frames and 0.05 % at 1,000,000 (a fixed Q16 weight drifted -24/+14 % by 17,000 frames and
  * stopped counting new frames after 65,535). |new - acc| < 2^14 and w <= 2^16, so the product fits in
  * int32. Stochastic rounding (xorshift) keeps the 14-bit mean unbiased over many frames (round-down
- * would sink ~k/2 LSB; the price is a little rounding noise, about sqrt(N/18) LSB after N).
+ * would sink ~k/2 LSB). The rounding error does not grow with N: it settles at about 0.6 * sqrt(sigma)
+ * LSB, sigma = single-frame noise (~1 LSB in shadows at base ISO), so past ~10 frames (shadows) to
+ * ~150 frames (highlights) the 14-bit accumulator, not the frame count, sets the noise floor.
  * The mode is latched at the dark frame, so changing it during a composite takes effect next time.
  * N averaged frames = ND N (the stock "x N" counter already shows it), so there is no status row; when a
  * composite ends the frame count and frames cut short go to the Core RAM log ring (`s5_dev.py log`).
