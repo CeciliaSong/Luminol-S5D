@@ -7,7 +7,7 @@ REAL stock per-core worker loop 0x06794B16 (3 calls = the three RTOS cores), who
 post to the cores) and the shot-mode selector 0x0681901A are HLE stubs reached through the hooked
 call sites 0x06794982 / 0x067C3D5A.
 
-  1. Boot: fingerprints pass, the 4 call sites are hooked, mode defaults to stock lighten.
+  1. Boot: fingerprints pass, the 4 call sites are hooked, mode defaults to stock lighten; SET cycles both modes in the upstream UI.
   2. Stock mode: dst = per-pixel max(new, acc) from the real stock leaf (9 x 14-bit px per 16 B).
   3. Mean mode: 6 ping-pong frames match a bit-exact model of acc + (new - acc) / (k + 2) with
      stochastic rounding; dst bits 126..127 are kept.
@@ -155,10 +155,11 @@ def main() -> None:
         with vq.QemuBox(qemu_bin, "3G", loads, td_path / "run") as qb:
             g = qb.gdb
             g.wmem(RET_TRAP, b"\x00\xbf\x00\xbf")
+            g.wmem(0x064C3CDE, bytes.fromhex("0120bde8f081"))
             g.bp(RET_TRAP)
             vq.enable_normal_mmu(g, trap=RET_TRAP)
             vg = vq.OpenVGCanvas(960, 640)
-            h, _counts, _canvas = vq.make_hle(sd, vg)
+            h, counts, canvas = vq.make_hle(sd, vg)
             shot = [0x0800]
             splits = [0]
 
@@ -171,7 +172,7 @@ def main() -> None:
 
             h[STOCK_SEL] = hle_sel
             h[STOCK_SPLIT] = hle_split
-            for a in list(h) + [0x064759CA]:
+            for a in list(h) + [0x064759CA, 0x06642F60, 0x0685942E]:
                 g.bp(a)
 
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
@@ -233,7 +234,25 @@ def main() -> None:
             for cs in CALL_SITES:
                 assert r32(cs) != stock32(cs), f"call site 0x{cs:08X} not hooked"
             assert struct.unpack("<i", g.rmem(va_mode, 4))[0] == 0, "default must be stock lighten"
-            print("[PASS] Test 1 (boot: fingerprints OK, 4 call sites hooked, default = stock lighten)")
+            def press_mode_key(mask: int) -> None:
+                pkt = bytearray(0x58)
+                struct.pack_into("<I", pkt, 4, mask)
+                g.wmem(0x0A002FF0 + 0x48, pkt)
+                _, consumed = vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
+                assert consumed == 1, f"UI key {mask:#x} was not consumed"
+
+            vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
+            press_mode_key(0)  # Release the menu-open guard.
+            press_mode_key(0x10)  # SET -> running mean
+            assert r32(va_mode) == 1, "SET did not select mean mode"
+            vq.run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
+            assert canvas.fdl_draws > 0, "LVC menu did not render"
+            canvas.save_png(DEVKIT_ROOT / "out" / "lvcnd_ui.png", crop=(960, 640))
+            press_mode_key(0x10)  # SET -> stock lighten
+            assert r32(va_mode) == 0, "SET did not restore stock mode"
+            press_mode_key(0x2000)  # Q -> leave the menu
+            assert counts["orig_phys_disp"] == 0, "LVC menu keys reached stock handlers"
+            print("[PASS] Test 1 (boot, defaults, and 960x640 upstream UI mode switch)")
 
             # 2. stock lighten
             start_composite()

@@ -260,7 +260,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         s_fw_ok = 0u;
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("实时视图合成", FOURCC_LVCN);
+    S5UiHandle l1 = api->ui_add_l1_tab("实时合成", FOURCC_LVCN);
     if (l1 < 0) return -10;
 
     static S5UiItemSpec item = {
