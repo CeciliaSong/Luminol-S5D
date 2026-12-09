@@ -359,7 +359,7 @@ def main() -> None:
         help="Also compile and run Gate 2 host unit tests with ASan + UBSan",
     )
     plugin_test_suites = [
-        "fdl_cjk", "neon", "vpatch", "lut17", "sfx", "flash", "shutoff", "burst",
+        "fdl_cjk", "neon", "vpatch", "lut17", "hdrgm", "sfx", "flash", "shutoff", "burst", "sdfix",
         "menubg", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab",
     ]
     ap.add_argument(
@@ -468,6 +468,14 @@ def main() -> None:
         "-o", str(host_exe),
     ], check=True)
     subprocess.run([str(host_exe)], check=True)
+    hdrgm_exe = build_dir / _exe("test_hdrgm")
+    subprocess.run([
+        "gcc", "-Wall", "-Wextra", "-Werror", "-O2", "-DS5_HOST_TEST",
+        "-I", str(DEVKIT_ROOT / "plugins"),
+        str(DEVKIT_ROOT / "tests" / "test_hdrgm.c"),
+        "-lm", "-o", str(hdrgm_exe),
+    ], check=True)
+    subprocess.run([str(hdrgm_exe)], check=True)
     if args.sanitize_host:
         print("\n--- [Gate 2+] Tier 1 Host-Native Unit Tests (ASan + UBSan) ---")
         host_san_exe = build_dir / _exe("host_mock_test_san")
@@ -479,6 +487,15 @@ def main() -> None:
             "-o", str(host_san_exe),
         ], check=True)
         subprocess.run([str(host_san_exe)], check=True)
+        hdrgm_san_exe = build_dir / _exe("test_hdrgm_san")
+        subprocess.run([
+            "gcc", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-fno-omit-frame-pointer",
+            "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DS5_HOST_TEST",
+            "-I", str(DEVKIT_ROOT / "plugins"),
+            str(DEVKIT_ROOT / "tests" / "test_hdrgm.c"),
+            "-lm", "-o", str(hdrgm_san_exe),
+        ], check=True)
+        subprocess.run([str(hdrgm_san_exe)], check=True)
 
     out_fw = out_dir / "S5___V29_DEVKIT_BASE.bin"
     out_mod = out_dir / "S5_DK.BIN"
@@ -566,6 +583,7 @@ def main() -> None:
             "# flash.s5p\n"
             "# shutoff.s5p\n"
             "# burst.s5p\n"
+            "# sd_fix.s5p\n"
             "# netssh.s5p  # Wi-Fi Wire v2.0 remote debug (cleartext AP/LAN; requires S5___V29_DEVKIT_NET.bin)\n"
             "# lumixlab.s5p  # Official LUMIX Lab v3.1.0 USB-C & Wireless Wi-Fi AP compat (requires S5___V29_DEVKIT_NET.bin)\n"
             "# Beta plugins (opt-in; spktr.s5p is mutually exclusive with lut17.s5p and needs A:\\SPK\\):\n"
@@ -695,7 +713,7 @@ def main() -> None:
     extra_suites: list[str] = []
     if args.all_tests:
         extra_suites.extend([
-            "fdl_cjk", "neon", "vpatch", "lut17", "sfx", "flash", "shutoff", "burst",
+            "fdl_cjk", "neon", "vpatch", "lut17", "hdrgm", "sfx", "flash", "shutoff", "burst", "sdfix",
             "menubg", "wfm", "custom", "lidareye", "devlink", "allplg", "netssh", "lumixlab", "pvc03v", "deploy",
         ])
     else:
