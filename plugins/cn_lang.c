@@ -112,7 +112,11 @@ static const char *const LANG_ID_CODES[29] = {
     "FI", "DA", "SV", "--", "EL", "VI", "HI", "RO", "UK",
 };
 
-static const S5CoreApi    *s_api            = 0;
+static const S5SysSvc     *s_sys            = 0;
+static const S5HookSvc    *s_hook           = 0;
+static const S5KvSvc      *s_kv             = 0;
+static const S5UiSvc      *s_ui             = 0;
+static const S5SchedSvc   *s_sched          = 0;
 static S5KvHandle          s_kv_h           = S5_KV_INVALID_HANDLE;
 static int32_t             s_lang_mode      = MODE_STOCK;
 static int32_t             s_ext_langs      = 0; /* 0 = compact 5-item list; 1 = all 27 languages */
@@ -120,8 +124,16 @@ static const char         *s_active_labels[MODE_COUNT];
 static uint8_t             s_last_stock_lang = 0xFFu;
 static S5HookId            s_hk_set_lang    = S5_HOOK_INVALID_ID;
 static S5HookId            s_hk_init_lang   = S5_HOOK_INVALID_ID;
+static S5SchedHandle       s_pb1_timer      = S5_SCHED_INVALID_HANDLE;
+static uint32_t            s_pb1_wait_ticks = 0u;
+static volatile uint32_t   s_deinit         = 0u;
 static osd_set_lang_fn     s_next_set_lang  = 0;
 static get_saved_lang_fn   s_next_init_lang = 0;
+
+static void ui_invalidate_if_open(void) {
+    if (s_ui && s_ui->invalidate && (!s_ui->is_open || s_ui->is_open()))
+        s_ui->invalidate();
+}
 
 static void sync_active_labels(void) {
     uint32_t lim = s_ext_langs ? MODE_COUNT : MODE_COMPACT_COUNT;
@@ -148,6 +160,12 @@ static uint32_t target_lang_id(uint32_t stock_lang) {
 }
 
 static void hook_pb1_set_lang(uint32_t lang_id) {
+    if (s_deinit) {
+        if (s_next_set_lang)
+            s_next_set_lang(lang_id);
+        return;
+    }
+
     uint8_t lid = (uint8_t)(lang_id & 0xFFu);
     if (s_last_stock_lang == 0xFFu) {
         s_last_stock_lang = lid;
@@ -159,56 +177,60 @@ static void hook_pb1_set_lang(uint32_t lang_id) {
             s_lang_mode = MODE_STOCK;
             /* Sync persisted item_id=1 ("_ui.1") immediately so cold reboot stays in Stock;
              * can be replaced once Core exposes a dedicated UI item persistence helper. */
-            if (s_api && s_kv_h != S5_KV_INVALID_HANDLE && s_api->kv_set_i32) {
-                (void)s_api->kv_set_i32(s_kv_h, "_ui.1", MODE_STOCK);
-                if (s_api->kv_flush)
-                    (void)s_api->kv_flush();
-            } else if (s_api && s_api->ui_mark_cfg_dirty) {
-                s_api->ui_mark_cfg_dirty();
+            if (!s_deinit && s_kv && s_kv_h != S5_KV_INVALID_HANDLE && s_kv->set_i32) {
+                (void)s_kv->set_i32(s_kv_h, "_ui.1", MODE_STOCK);
+                if (s_kv->flush)
+                    (void)s_kv->flush();
+            } else if (s_ui && s_ui->mark_cfg_dirty) {
+                s_ui->mark_cfg_dirty();
             }
         }
         if (s_next_set_lang)
             s_next_set_lang(lang_id);
-        if (s_api && s_api->ui_invalidate)
-            s_api->ui_invalidate();
+        ui_invalidate_if_open();
         return;
     }
 
     uint32_t eff = target_lang_id(lang_id);
     if (s_next_set_lang)
         s_next_set_lang(eff);
-    if (s_api && s_api->ui_invalidate)
-        s_api->ui_invalidate();
+    ui_invalidate_if_open();
 }
 
 static uint32_t hook_pb1_init_getlang(void) {
     uint32_t stock = s_next_init_lang ? s_next_init_lang() : 1u;
+    if (s_deinit)
+        return stock;
     if (s_last_stock_lang == 0xFFu)
         s_last_stock_lang = (uint8_t)(stock & 0xFFu);
     return target_lang_id(stock);
 }
 
 static void cn_lang_try_attach(void) {
-    if (!s_api) return;
+    if (!s_hook || s_deinit) return;
     if (*(const volatile uint32_t *)(uintptr_t)VA_PB1_SET_LANG_CALL == STOCK_BL_SET_LANG) {
         if (s_hk_set_lang != S5_HOOK_INVALID_ID) {
-            (void)s_api->hook_remove(s_hk_set_lang);
+            (void)s_hook->hook_remove(s_hk_set_lang);
             s_hk_set_lang = S5_HOOK_INVALID_ID;
         }
-        (void)s_api->hook_bl(VA_PB1_SET_LANG_CALL, (void *)hook_pb1_set_lang,
-                             &s_hk_set_lang, (void **)&s_next_set_lang);
+        (void)s_hook->hook_bl(VA_PB1_SET_LANG_CALL, (void *)hook_pb1_set_lang,
+                              &s_hk_set_lang, (void **)&s_next_set_lang);
     }
     if (*(const volatile uint32_t *)(uintptr_t)VA_PB1_INIT_GETLANG_CALL == STOCK_BL_INIT_GETLANG) {
         if (s_hk_init_lang != S5_HOOK_INVALID_ID) {
-            (void)s_api->hook_remove(s_hk_init_lang);
+            (void)s_hook->hook_remove(s_hk_init_lang);
             s_hk_init_lang = S5_HOOK_INVALID_ID;
         }
-        (void)s_api->hook_bl(VA_PB1_INIT_GETLANG_CALL, (void *)hook_pb1_init_getlang,
-                             &s_hk_init_lang, (void **)&s_next_init_lang);
+        (void)s_hook->hook_bl(VA_PB1_INIT_GETLANG_CALL, (void *)hook_pb1_init_getlang,
+                              &s_hk_init_lang, (void **)&s_next_init_lang);
     }
+    if (s_last_stock_lang == 0xFFu && s_next_init_lang)
+        s_last_stock_lang = (uint8_t)(s_next_init_lang() & 0xFFu);
 }
 
 static int apply_live_lang_if_ready(void) {
+    if (s_deinit)
+        return -3;
     cn_lang_try_attach();
     if (*(const volatile uint32_t *)(uintptr_t)VA_OSD_READY_FLAG == 0u)
         return -1;
@@ -228,8 +250,7 @@ static int apply_live_lang_if_ready(void) {
         osd_set_lang_fn fn = (osd_set_lang_fn)(uintptr_t)(VA_PB1_OSD_SET_LANG | 1u);
         fn(want);
     }
-    if (s_api && s_api->ui_invalidate)
-        s_api->ui_invalidate();
+    ui_invalidate_if_open();
     return 1;
 }
 
@@ -268,8 +289,8 @@ static void set_ext_langs(void *ctx, int32_t v) {
     if (!s_ext_langs && s_lang_mode >= MODE_COMPACT_COUNT) {
         s_lang_mode = MODE_STOCK;
         (void)apply_live_lang_if_ready();
-    } else if (s_api && s_api->ui_invalidate) {
-        s_api->ui_invalidate();
+    } else {
+        ui_invalidate_if_open();
     }
 }
 
@@ -296,49 +317,59 @@ static void format_active_osd_lang(void *ctx, char *buf, uint32_t max_len) {
 
 static void on_apply_now(void *ctx) {
     (void)ctx;
-    if (!s_api) return;
+    if (!s_ui || !s_ui->toast) return;
     int rc = apply_live_lang_if_ready();
     if (s_lang_mode == MODE_STOCK) {
-        s_api->ui_toast("Stock mode active", 1400u);
+        s_ui->toast("Stock mode active", 1400u);
     } else if (rc > 0) {
-        s_api->ui_toast("OSD language switched", 1400u);
+        s_ui->toast("OSD language switched", 1400u);
     } else {
-        s_api->ui_toast("OSD pending boot init", 1400u);
+        s_ui->toast("OSD pending boot init", 1400u);
     }
 }
 
-static void cn_lang_on_deinit(void) {
-    if (!s_api) return;
-    if (s_hk_set_lang != S5_HOOK_INVALID_ID) {
-        (void)s_api->hook_remove(s_hk_set_lang);
-        s_hk_set_lang = S5_HOOK_INVALID_ID;
-    }
-    if (s_hk_init_lang != S5_HOOK_INVALID_ID) {
-        (void)s_api->hook_remove(s_hk_init_lang);
-        s_hk_init_lang = S5_HOOK_INVALID_ID;
-    }
-}
-
-__attribute__((section(".text.s5_plugin_init")))
-int s5_plugin_init(const S5CoreApi *api) {
-    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR)
-        return -1;
-    s_api = api;
-    s_kv_h = (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, kv_open_self) + sizeof(api->kv_open_self)) &&
-              api->kv_open_self) ? api->kv_open_self() : S5_KV_INVALID_HANDLE;
-
+static void cn_lang_pb1_timer_cb(void *ctx, uint32_t now_ms) {
+    (void)ctx;
+    (void)now_ms;
+    if (s_deinit) return;
     cn_lang_try_attach();
-    if (s_last_stock_lang == 0xFFu && s_next_init_lang)
-        s_last_stock_lang = (uint8_t)(s_next_init_lang() & 0xFFu);
-
-    if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) &&
-        api->register_deinit) {
-        (void)api->register_deinit(cn_lang_on_deinit);
+    if (s_lang_mode != MODE_STOCK)
+        (void)apply_live_lang_if_ready();
+    s_pb1_wait_ticks++;
+    if ((s_hk_set_lang != S5_HOOK_INVALID_ID && s_hk_init_lang != S5_HOOK_INVALID_ID &&
+         *(const volatile uint32_t *)(uintptr_t)VA_OSD_READY_FLAG != 0u) ||
+        s_pb1_wait_ticks >= 40u) {
+        if (s_pb1_timer != S5_SCHED_INVALID_HANDLE && s_sched && s_sched->del_timer) {
+            (void)s_sched->del_timer(s_pb1_timer);
+            s_pb1_timer = S5_SCHED_INVALID_HANDLE;
+        }
     }
+}
 
-    S5UiHandle l1 = api->ui_add_l1_tab("Language Unlock", FOURCC_CNLG);
-    if (l1 < 0)
+static int cn_lang_on_register(const S5PluginCtx *ctx) {
+    if (!ctx || ctx->abi_major != S5_PLUGIN_ABI_MAJOR || !ctx->query_service)
+        return -1;
+
+    s_sys   = (const S5SysSvc *)ctx->query_service(S5_SVC_SYS, 1u);
+    s_hook  = (const S5HookSvc *)ctx->query_service(S5_SVC_HOOK, 1u);
+    s_ui    = (const S5UiSvc *)ctx->query_service(S5_SVC_UI, 1u);
+    s_kv    = (const S5KvSvc *)ctx->query_service(S5_SVC_KV, 1u);
+    s_sched = (const S5SchedSvc *)ctx->query_service(S5_SVC_SCHED, 1u);
+
+    if (!s_sys  || s_sys->struct_size  < (uint32_t)sizeof(S5SysSvc) ||
+        !s_hook || s_hook->struct_size < (uint32_t)sizeof(S5HookSvc) ||
+        !s_ui   || s_ui->struct_size   < (uint32_t)sizeof(S5UiSvc))
         return -2;
+
+    s_deinit         = 0u;
+    s_pb1_wait_ticks = 0u;
+    s_pb1_timer      = S5_SCHED_INVALID_HANDLE;
+    s_kv_h           = (s_kv && s_kv->struct_size >= (uint32_t)sizeof(S5KvSvc) && s_kv->open_self)
+                         ? s_kv->open_self() : S5_KV_INVALID_HANDLE;
+
+    S5UiHandle l1 = s_ui->add_l1_tab("Language Unlock", FOURCC_CNLG);
+    if (l1 < 0)
+        return -3;
 
     sync_active_labels();
 
@@ -370,11 +401,66 @@ int s5_plugin_init(const S5CoreApi *api) {
         .on_action     = on_apply_now,
     };
 
-    if (api->ui_register_item(l1, &it_mode)  < 0) return -10;
-    if (api->ui_register_item(l1, &it_ext)   < 0) return -11;
-    if (api->ui_register_item(l1, &it_cur)   < 0) return -12;
-    if (api->ui_register_item(l1, &it_apply) < 0) return -13;
+    if (s_ui->register_item(l1, &it_mode)  < 0) return -10;
+    if (s_ui->register_item(l1, &it_ext)   < 0) return -11;
+    if (s_ui->register_item(l1, &it_cur)   < 0) return -12;
+    if (s_ui->register_item(l1, &it_apply) < 0) return -13;
 
-    api->log_str("[cn_lang] initialized (zero-EEPROM pure-RAM 27-language unlock)\n");
+    cn_lang_try_attach();
+
+    if (s_sys->log_str)
+        s_sys->log_str("[cn_lang] registered (zero-EEPROM pure-RAM 27-language unlock)\n");
     return 0;
+}
+
+static void cn_lang_on_config_ready(const S5PluginCtx *ctx) {
+    (void)ctx;
+    if (s_deinit) return;
+    cn_lang_try_attach();
+    if (s_lang_mode != MODE_STOCK)
+        (void)apply_live_lang_if_ready();
+    if ((s_hk_set_lang == S5_HOOK_INVALID_ID || s_hk_init_lang == S5_HOOK_INVALID_ID ||
+         *(const volatile uint32_t *)(uintptr_t)VA_OSD_READY_FLAG == 0u) &&
+        s_sched && s_sched->add_timer && s_pb1_timer == S5_SCHED_INVALID_HANDLE) {
+        s_pb1_timer = s_sched->add_timer(200u, cn_lang_pb1_timer_cb, 0);
+    }
+}
+
+static void cn_lang_on_deinit(const S5PluginCtx *ctx, s5_deinit_reason_t reason) {
+    (void)ctx;
+    (void)reason;
+    s_deinit = 1u;
+    __asm__ volatile("dsb sy" ::: "memory");
+
+    if (s_pb1_timer != S5_SCHED_INVALID_HANDLE && s_sched && s_sched->del_timer) {
+        (void)s_sched->del_timer(s_pb1_timer);
+        s_pb1_timer = S5_SCHED_INVALID_HANDLE;
+    }
+    if (s_hook) {
+        if (s_hk_set_lang != S5_HOOK_INVALID_ID) {
+            (void)s_hook->hook_remove(s_hk_set_lang);
+            s_hk_set_lang = S5_HOOK_INVALID_ID;
+        }
+        if (s_hk_init_lang != S5_HOOK_INVALID_ID) {
+            (void)s_hook->hook_remove(s_hk_init_lang);
+            s_hk_init_lang = S5_HOOK_INVALID_ID;
+        }
+    }
+    s_next_set_lang  = 0;
+    s_next_init_lang = 0;
+}
+
+static const S5PluginDesc g_cn_lang_desc = {
+    .magic           = S5_PLUGIN_DESC_MAGIC,
+    .abi_major       = S5_PLUGIN_ABI_MAJOR,
+    .name            = "cn_lang",
+    .flags           = S5_PLG_FLAG_NONE,
+    .on_register     = cn_lang_on_register,
+    .on_config_ready = cn_lang_on_config_ready,
+    .on_deinit       = cn_lang_on_deinit,
+};
+
+__attribute__((section(".text.s5_plugin_entry")))
+const S5PluginDesc *s5_plugin_entry(void) {
+    return &g_cn_lang_desc;
 }
