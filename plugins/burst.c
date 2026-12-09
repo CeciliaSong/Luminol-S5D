@@ -267,10 +267,15 @@ static uint32_t hook_shot_end(uint32_t arg0, uint32_t arg1) {
 }
 
 /* ============================================================================
- * Hook Cleanup & ABI v3 Teardown
+ * Hook Rollback & ABI v3 Teardown
  * ============================================================================ */
 
-static void burst_remove_hooks(void) {
+/* Rollback ONLY during partial burst_on_register() failure (before plugin is active).
+ * Never call hook_remove() inside on_deinit(): Core's s5_hook_remove_owner() ALREADY
+ * detached our hook slots before S5_DEINIT_UNLOAD (and s5_hook_remove_all() runs on
+ * S5_DEINIT_POWER_OFF); calling hook_remove() on stale IDs could remove another plugin's
+ * newly allocated hook slot! */
+static void burst_rollback_init_hooks(void) {
     if (!s_hook || !s_hook->hook_remove) return;
     if (s_id_wait_vd != S5_HOOK_INVALID_ID) {
         (void)s_hook->hook_remove(s_id_wait_vd);
@@ -291,7 +296,9 @@ static void burst_on_deinit(const S5PluginCtx *ctx, s5_deinit_reason_t reason) {
     __atomic_store_n(&s_deinited, 1u, __ATOMIC_RELEASE);
     __asm__ volatile("dsb sy" ::: "memory");
 
-    burst_remove_hooks();
+    s_id_wait_vd    = S5_HOOK_INVALID_ID;
+    s_id_shot_start = S5_HOOK_INVALID_ID;
+    s_id_shot_end   = S5_HOOK_INVALID_ID;
 
     if (reason == S5_DEINIT_UNLOAD && s_sys && s_sys->yield_ms) {
         for (uint32_t w = 0u;
@@ -428,6 +435,7 @@ static void burst_act_export_log(void *ctx) {
 
 static void burst_act_clear(void *ctx) {
     (void)ctx;
+    if (__atomic_load_n(&s_deinited, __ATOMIC_ACQUIRE) != 0u) return;
     uint32_t cpsr = s5_irq_lock_acquire(&s_lock);
     burst_state_reset(&s_state);
     s5_irq_lock_release(&s_lock, cpsr);
@@ -477,7 +485,7 @@ static int burst_on_register(const S5PluginCtx *ctx) {
     burst_state_reset(&s_snap_state);
 
     /* Register Luminol UI BEFORE hooks so UI failure never publishes live firmware hooks */
-    S5UiHandle l1 = s_ui->add_l1_tab("电快连拍", FOURCC_BRST);
+    S5UiHandle l1 = s_ui->add_l1_tab("连拍速度", FOURCC_BRST);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[5] = {
@@ -526,13 +534,13 @@ static int burst_on_register(const S5PluginCtx *ctx) {
     }
     if (s_hook->hook_bl(VA_SHOT_START_CALL, (void *)hook_shot_start,
                         &s_id_shot_start, (void **)&s_next_shot_start) != S5_HOOK_OK) {
-        burst_remove_hooks();
+        burst_rollback_init_hooks();
         s_sys->log_str("[burst] FAIL: hook 0x064A7428\n");
         return -5;
     }
     if (s_hook->hook_bl(VA_SHOT_END_CALL, (void *)hook_shot_end,
                         &s_id_shot_end, (void **)&s_next_shot_end) != S5_HOOK_OK) {
-        burst_remove_hooks();
+        burst_rollback_init_hooks();
         s_sys->log_str("[burst] FAIL: hook 0x064A64D6\n");
         return -6;
     }

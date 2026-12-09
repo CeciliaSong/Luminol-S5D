@@ -5,7 +5,7 @@ Tests the REAL compiled ARMv7 Thumb-2 burst.s5p running inside
 S5___V29_DEVKIT_BASE.bin + S5_DK.BIN against the real 03_program.bin
 burst cadence hooks (`0x064A847C`, `0x064A7428`, `0x064A64D6`):
 
-  1. Boot burst.s5p + Hook Integrity + OpenVG 960x640 UI rendering ("电快连拍")
+  1. Boot burst.s5p + Hook Integrity + OpenVG 960x640 UI rendering ("连拍速度")
      -> out/burst_ui.png, asserting 0 OpenVG state leaks and all 3 hooks patched.
   2. Stock Mode (mode=0) Baseline Telemetry:
      - Simulates Burst-H AFS E-Shutter 5-frame sequence (85ms busy + 65ms wait = 150ms/frame).
