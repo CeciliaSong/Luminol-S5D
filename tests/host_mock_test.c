@@ -4071,6 +4071,22 @@ static void test_burst_logic(void) {
     burst_record_shot_start(&st, 200u, 0u, 0u, 1u, 1u, 0u, BURST_MODE_0VD);
     assert(st.sessions[st.cur_sess_slot].sum_dt_us == 0xFFFFFFF0u);
     assert(st.sessions[st.cur_sess_slot].interval_cnt == 0u);
+
+    /* Real-HW per-frame wait_vd calls (#0, #1, #2...) stay in one session when params match */
+    burst_state_reset(&st);
+    for (uint32_t f = 0u; f < 4u; ++f) {
+        uint32_t t = 5000u + f * 84u;
+        (void)burst_on_wait_vd(&st, t, f, BURST_MODE_0VD, 1u, 0u, 1u, 1u, 4u, 0u);
+        burst_record_shot_start(&st, t, 0u, 0u, f, 1u, 0u, BURST_MODE_0VD);
+        burst_record_shot_end(&st, t + 38u, 0u, 0u, 0u, 0u);
+    }
+    assert(st.sess_head == 1u);
+    assert(st.sessions[st.cur_sess_slot].frame_cnt == 4u);
+    assert(st.sessions[st.cur_sess_slot].interval_cnt == 3u);
+    assert(st.sessions[st.cur_sess_slot].sum_dt_us / 3u == 84000u);
+    /* New burst (shot_idx == 0) starts a new session */
+    (void)burst_on_wait_vd(&st, 5500u, 0u, BURST_MODE_0VD, 1u, 0u, 1u, 1u, 4u, 0u);
+    assert(st.sess_head == 2u);
 }
 
 int main(void) {

@@ -220,11 +220,13 @@ def main() -> None:
             def sim_burst(frames: int, busy_ms: int, wait_ms: int, drive_sub: int = 3,
                           is_eshut: int = 1, is_afc: int = 0, orig_vd: int = 4) -> int:
                 g.wmem(ADDR_SHOT_INDEX, struct.pack("<I", 0))
-                used_vd = call_wait_vd(drive_sub, is_eshut, is_afc, orig_vd)
+                used_vd = orig_vd
                 for f in range(frames):
                     if f > 0:
                         cur_tick_ms[0] += wait_ms
                         sync_tick()
+                    # Real DC-S5 firmware invokes 0x064A847C on EVERY burst frame (#0, #1, ...)
+                    used_vd = call_wait_vd(drive_sub, is_eshut, is_afc, orig_vd)
                     vq.run_thumb(g, VA_SHOT_START_CALL, MAIN_SP, {VA_SHOT_START_NEXT}, h, r0=f)
                     cur_tick_ms[0] += busy_ms
                     sync_tick()

@@ -197,16 +197,20 @@ static uint32_t hook_burst_wait_vd(void *shot_mode_info, uint32_t is_eshut,
     int32_t mode = __atomic_load_n(&s_mode, __ATOMIC_RELAXED);
     uint32_t used_vd = burst_compute_used_vd(orig_vd, mode, is_eshut, is_afc_lv, burst_h, 0u);
     uint16_t st = rd_u16(ADDR_SHUTTER_TYPE_U16);
+    uint32_t now_ms = s5_prof_tick_ms();
+    uint32_t shot_idx = rd_u32(ADDR_SHOT_INDEX_U32);
 
     uint32_t cpsr = s5_irq_lock_acquire(&s_lock);
-    (void)burst_open_session(&s_state,
-                             (uint8_t)mode,
-                             (uint8_t)(is_eshut ? 1u : 0u),
-                             (uint8_t)(is_afc_lv ? 1u : 0u),
-                             (uint8_t)(burst_h ? 1u : 0u),
-                             (uint8_t)(st & 0xFFu),
-                             (uint8_t)(orig_vd & 0xFFu),
-                             (uint8_t)(used_vd & 0xFFu));
+    (void)burst_on_wait_vd(&s_state,
+                           now_ms,
+                           shot_idx,
+                           (uint8_t)mode,
+                           (uint8_t)(is_eshut ? 1u : 0u),
+                           (uint8_t)(is_afc_lv ? 1u : 0u),
+                           (uint8_t)(burst_h ? 1u : 0u),
+                           (uint8_t)(st & 0xFFu),
+                           (uint8_t)(orig_vd & 0xFFu),
+                           (uint8_t)(used_vd & 0xFFu));
     s5_irq_lock_release(&s_lock, cpsr);
 
     (void)__sync_sub_and_fetch(&s_in_hook, 1u);

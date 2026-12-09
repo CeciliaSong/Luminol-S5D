@@ -188,6 +188,32 @@ static inline uint32_t burst_open_session(BurstState *st, uint8_t mode, uint8_t 
     return slot;
 }
 
+static inline uint32_t burst_on_wait_vd(BurstState *st, uint32_t now_ms, uint32_t shot_idx,
+                                        uint8_t mode, uint8_t is_eshut, uint8_t is_afc,
+                                        uint8_t is_burst_h, uint8_t shutter_type,
+                                        uint8_t orig_vd, uint8_t used_vd) {
+    if (st->has_active_sess) {
+        BurstSession *cur = &st->sessions[st->cur_sess_slot];
+        uint32_t gap_ms = now_ms - st->prev_start_ms;
+        if (cur->frame_cnt > 0u &&
+            shot_idx > 0u &&
+            gap_ms <= BURST_SESSION_GAP_MS &&
+            cur->mode == mode &&
+            cur->is_eshut == is_eshut &&
+            cur->is_afc == is_afc &&
+            cur->is_burst_h == is_burst_h &&
+            cur->orig_vd == orig_vd &&
+            cur->used_vd == used_vd) {
+            /* Real DC-S5 firmware invokes 0x064A847C on every burst frame (#0, #1, ...).
+             * Continue the active session when frame_cnt > 0 and parameters match. */
+            cur->shutter_type = shutter_type;
+            return st->cur_sess_slot;
+        }
+    }
+    return burst_open_session(st, mode, is_eshut, is_afc, is_burst_h,
+                              shutter_type, orig_vd, used_vd);
+}
+
 static inline const BurstSession *burst_find_latest_measured_session(const BurstState *st) {
     uint32_t count = (st->sess_head < BURST_MAX_SESSIONS) ? st->sess_head : BURST_MAX_SESSIONS;
     for (uint32_t i = 0u; i < count; ++i) {
