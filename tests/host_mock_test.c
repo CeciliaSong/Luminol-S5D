@@ -4118,6 +4118,13 @@ static void test_burst_logic(void) {
     /* New burst (shot_idx == 0) starts a new session */
     (void)burst_on_wait_vd(&st, 5500u, 0u, BURST_MODE_0VD, 1u, 0u, 1u, 1u, 4u, 0u);
     assert(st.sess_head == 2u);
+    /* Non-monotonic shot_idx drop (e.g. 3 -> 1) and M-SH (0) -> EFC (2) switch both split session */
+    burst_record_shot_start(&st, 5500u, 0u, 0u, 3u, 0u, 1u, BURST_MODE_0VD);
+    (void)burst_on_wait_vd(&st, 5600u, 1u, BURST_MODE_0VD, 0u, 0u, 1u, 0u, 1u, 1u);
+    assert(st.sess_head == 3u);
+    burst_record_shot_start(&st, 5600u, 0u, 0u, 1u, 0u, 1u, BURST_MODE_0VD);
+    (void)burst_on_wait_vd(&st, 5700u, 2u, BURST_MODE_0VD, 0u, 0u, 1u, 2u, 1u, 1u);
+    assert(st.sess_head == 4u);
 }
 
 int main(void) {

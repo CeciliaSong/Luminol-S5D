@@ -197,16 +197,17 @@ static inline uint32_t burst_on_wait_vd(BurstState *st, uint32_t now_ms, uint32_
         uint32_t gap_ms = now_ms - st->prev_start_ms;
         if (cur->frame_cnt > 0u &&
             shot_idx > 0u &&
+            shot_idx >= st->prev_shot_idx &&
             gap_ms <= BURST_SESSION_GAP_MS &&
             cur->mode == mode &&
             cur->is_eshut == is_eshut &&
             cur->is_afc == is_afc &&
             cur->is_burst_h == is_burst_h &&
+            cur->shutter_type == shutter_type &&
             cur->orig_vd == orig_vd &&
             cur->used_vd == used_vd) {
             /* Real DC-S5 firmware invokes 0x064A847C on every burst frame (#0, #1, ...).
              * Continue the active session when frame_cnt > 0 and parameters match. */
-            cur->shutter_type = shutter_type;
             return st->cur_sess_slot;
         }
     }
@@ -302,7 +303,7 @@ static inline void burst_record_shot_start(BurstState *st, uint32_t now_ms, uint
 
 static inline void burst_record_shot_end(BurstState *st, uint32_t end_ms, uint32_t end_raw,
                                          uint8_t end_hw, uint8_t ram_vd, uint8_t loaded_vd) {
-    if (!st->pending_frame) return;
+    if (!st->pending_frame || !st->has_active_sess) return;
 
     uint8_t hw_b = 0u;
     uint32_t dt_busy = burst_delta_us(st->prev_start_ms, st->prev_start_raw, st->prev_start_hw,
