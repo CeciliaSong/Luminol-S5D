@@ -4125,6 +4125,15 @@ static void test_burst_logic(void) {
     burst_record_shot_start(&st, 5600u, 0u, 0u, 1u, 0u, 1u, BURST_MODE_0VD);
     (void)burst_on_wait_vd(&st, 5700u, 2u, BURST_MODE_0VD, 0u, 0u, 1u, 2u, 1u, 1u);
     assert(st.sess_head == 4u);
+
+    /* Regression: s5_str_append* must not wrap *pos == UINT32_MAX to 0 < cap */
+    char guard_buf[8] = "SAFE";
+    uint32_t wrap_pos = 0xFFFFFFFFu;
+    s5_str_append(guard_buf, &wrap_pos, sizeof(guard_buf), "BOOM");
+    s5_str_append_ch(guard_buf, &wrap_pos, sizeof(guard_buf), '!');
+    s5_str_append_u32(guard_buf, &wrap_pos, sizeof(guard_buf), 123u);
+    s5_str_append_hex(guard_buf, &wrap_pos, sizeof(guard_buf), 0xABu, 2u);
+    assert(wrap_pos == 0xFFFFFFFFu && strcmp(guard_buf, "SAFE") == 0);
 }
 
 int main(void) {

@@ -346,6 +346,7 @@ static inline uint32_t burst_format_log(const BurstState *st, int32_t cur_mode,
 
     uint32_t s_start = (st->sess_head > BURST_MAX_SESSIONS) ? (st->sess_head - BURST_MAX_SESSIONS) : 0u;
     for (uint32_t i = s_start; i < st->sess_head; ++i) {
+        if (pos >= cap - 1u) break;
         const BurstSession *s = &st->sessions[i % BURST_MAX_SESSIONS];
         if (!s->valid) continue;
         s5_str_append(buf, &pos, cap, "S");
@@ -393,6 +394,7 @@ static inline uint32_t burst_format_log(const BurstState *st, int32_t cur_mode,
     s5_str_append(buf, &pos, cap, "\n[FRAMES]\n");
     uint32_t f_start = (st->frame_head > BURST_MAX_FRAMES) ? (st->frame_head - BURST_MAX_FRAMES) : 0u;
     for (uint32_t i = f_start; i < st->frame_head; ++i) {
+        if (pos >= cap - 1u) break;
         const BurstFrameLog *fr = &st->frames[i % BURST_MAX_FRAMES];
         if (!fr->valid) continue;
         s5_str_append(buf, &pos, cap, "S");
