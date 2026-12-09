@@ -706,8 +706,8 @@ def main() -> None:
             assert len(read_menu_entries(g)) == 63
             assert all(ru32(g, va) == 0x03FC for va in FMT_PATCH_ADDRS_ALL)
 
-            # Row 6: Refresh Action
-            for _ in range(3):
+            # Row 7: Refresh Action
+            for _ in range(4):
                 key(K_DOWN); key(0x00)
             vsd_a.pop("A:\\VPAT.LOG", None)
             key(K_CENTER); key(0x00)
@@ -838,13 +838,13 @@ def main() -> None:
             assert all(ru32(g, va) == 182400 for va in VBV2_ADDRS)
             assert len(read_menu_entries(g)) == 34
 
-            # Verify UI status item (item_id=6, index 5) reports Hook failure (NEVER "锚点异常 11/11"!)
+            # Verify UI status item (item_id=6, index 6) reports Hook failure (NEVER "锚点异常 11/11"!)
             status_buf_va = 0x0A003200
             active_out_va = 0x0A003280
             g.wmem(status_buf_va, b"\x00" * 64)
             vq.run_thumb(
                 g, fmt_item_fn & ~1, 0x0A002FF0, {RET_TRAP}, h,
-                r0=5, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
+                r0=6, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
             )
             st_text = read_cstr(g, status_buf_va, 64)
             assert "Hook挂接失败" in st_text and "锚点异常" not in st_text, (
@@ -1055,10 +1055,10 @@ def main() -> None:
                 g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
                 vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
 
-            # Open Luminol UI, navigate to Row 7 (item_id=8 "解锁 3K OpenGate"), cycle 3x -> VP_OG3K_ALL (3)
+            # Open Luminol UI, navigate to Row 4 (item_id=8 "解锁 3K OpenGate"), cycle 3x -> VP_OG3K_ALL (3)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             send_key_f(0x00)
-            for _ in range(7):
+            for _ in range(4):
                 send_key_f(K_DOWN); send_key_f(0x00)
             for _ in range(3):
                 send_key_f(K_CENTER); send_key_f(0x00)
@@ -1276,7 +1276,7 @@ def main() -> None:
             assert g.rmem(0x077C20E4, 4) != og3k_stock_detours[0x077C20E4], "PB3 0x077C20E4 did not self-heal!"
             assert read_utf16_ascii(g, 0x074DC1F0) == "2880x1920(3:2),50.00p", "PB1 T4 did not self-heal!"
 
-            # Recording lock: toggling Row 7 while 0x0B3939D8==1 must be blocked!
+            # Recording lock: toggling Row 4 while 0x0B3939D8==1 must be blocked!
             g.wmem(ADDR_OSD_MOVIE_REC, b"\x01")
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             send_key_f(0x00)
@@ -1325,10 +1325,10 @@ def main() -> None:
             # Regression (AICR P1 #2): NTSC "仅 48p" switched to PAL without FN_MENU_BUILD -> timer must clean up!
             g.wmem(ADDR_SYS_FREQ_PAL, b"\x00")
             vq.run_thumb(g, FN_MENU_BUILD, 0x0A002FF0, {VA_MENU_BUILD_AFTER_COPY}, h, lr=RET_TRAP)
-            # Cycle Row 7 from 3 (ALL) -> 0 (OFF) -> 1 (VP_OG3K_48P)
+            # Cycle Row 4 from 3 (ALL) -> 0 (OFF) -> 1 (VP_OG3K_48P)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             send_key_f(0x00)
-            for _ in range(7):
+            for _ in range(4):
                 send_key_f(K_DOWN); send_key_f(0x00)
             send_key_f(K_CENTER); send_key_f(0x00)  # 3 -> 0
             send_key_f(K_CENTER); send_key_f(0x00)  # 0 -> 1 (VP_OG3K_48P)
@@ -1400,7 +1400,7 @@ def main() -> None:
                 g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
                 vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
             send_key_g(0x00)
-            for _ in range(7):
+            for _ in range(4):
                 send_key_g(K_DOWN); send_key_g(0x00)
             send_key_g(K_CENTER); send_key_g(0x00)
             og3k_toast = get_active_toast(g, h, get_toast_fn)

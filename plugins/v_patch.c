@@ -1654,6 +1654,13 @@ static int vp_on_register(const S5PluginCtx *ctx) {
             .ctx = &s_alli_en, .get_val = vp_get_i32, .set_val = vp_set_alli_en,
         },
         {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "解锁 3K OpenGate",
+            .enum_labels = VP_OG3K_LABELS, .enum_count = VP_OG3K_COUNT,
+            .ctx = &s_og3k_mode, .get_val = vp_get_i32, .set_val = vp_set_og3k_mode,
+        },
+        {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "各帧率安全上限",
@@ -1670,13 +1677,6 @@ static int vp_on_register(const S5PluginCtx *ctx) {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 7u, .kind = S5_UI_ACTION,
             .label = "重新校验并刷新菜单",
             .on_action = vp_act_refresh,
-        },
-        {
-            .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
-            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "解锁 3K OpenGate",
-            .enum_labels = VP_OG3K_LABELS, .enum_count = VP_OG3K_COUNT,
-            .ctx = &s_og3k_mode, .get_val = vp_get_i32, .set_val = vp_set_og3k_mode,
         },
     };
     for (uint32_t i = 0u; i < 8u; ++i) {
