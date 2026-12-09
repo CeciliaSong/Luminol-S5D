@@ -1449,8 +1449,8 @@ static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t
 /* Unified 4-sided LIST container padding (12px separating every list from dividers/header/footer/scrollbar)
  * with seamless stacked 70px rows, symmetric 10px|4px|10px left accent bar spacing, and matching 4px scrollbar. */
 #define S5_UI_HDR_H            80
-#define S5_UI_L1_W             252
-#define S5_UI_L2_W             230 /* generous expanded L2 width when focus is on L1/L2 (collapses to 40px on L3) */
+#define S5_UI_L1_W             252 /* expanded L1 plugin rail (collapses to 40px when 3 columns exist & L3 focused) */
+#define S5_UI_L2_W             230 /* always-expanded L2 secondary menu width */
 #define S5_UI_LIST_PAD         12  /* uniform 4-sided list outer padding & symmetric L/R padding around scrollbar */
 #define S5_UI_ROW_H            70
 #define S5_UI_ROW_STEP         70  /* seamless rows inside each list container */
@@ -1458,8 +1458,8 @@ static void ui_render_dialog(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t
 #define S5_UI_ROW_BAR_W        4
 #define S5_UI_ROW_TEXT_PAD     (S5_UI_ROW_BAR_INSET + S5_UI_ROW_BAR_W + S5_UI_ROW_BAR_INSET) /* 24px */
 #define S5_UI_SB_W             S5_UI_ROW_BAR_W /* 4px scrollbar matching selected-row vertical accent bar */
-#define S5_UI_L2_COLLAPSED_PAD 18              /* generous symmetric L/R padding around collapsed L2 vertical bars */
-#define S5_UI_L2_COLLAPSED_W   (S5_UI_L2_COLLAPSED_PAD + S5_UI_ROW_BAR_W + S5_UI_L2_COLLAPSED_PAD) /* 40px */
+#define S5_UI_L1_COLLAPSED_PAD 18              /* generous symmetric L/R padding around collapsed L1 vertical bars */
+#define S5_UI_L1_COLLAPSED_W   (S5_UI_L1_COLLAPSED_PAD + S5_UI_ROW_BAR_W + S5_UI_L1_COLLAPSED_PAD) /* 40px */
 #define S5_UI_DOT_RIGHT_OFFSET 32              /* comfortable 21px margin from outer LED ring (r=11) to right screen edge */
 
 /* Exact layout-matched ellipsis truncation detector used by DISP full-text viewer in s5_ui_mgr.c */
@@ -1479,7 +1479,7 @@ int s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_chevro
             lbl_t = 1;
     } else {
         int32_t sb_x = vp_w - S5_UI_LIST_PAD - S5_UI_SB_W;
-        int32_t div_x = has_l2 ? (S5_UI_L1_W + 1 + S5_UI_L2_COLLAPSED_W) : S5_UI_L1_W;
+        int32_t div_x = has_l2 ? (S5_UI_L1_COLLAPSED_W + 1 + S5_UI_L2_W) : S5_UI_L1_W;
         int32_t rx = div_x + 1 + S5_UI_LIST_PAD;
         int32_t rw = (sb_x - S5_UI_LIST_PAD) - rx;
         int32_t val_right_pad = show_chevron ? (S5_UI_ROW_TEXT_PAD + 22) : S5_UI_ROW_TEXT_PAD;
@@ -1509,7 +1509,7 @@ int s5_ui_render_check_truncated(uint8_t focus_zone, int has_l2, int show_chevro
     return (lbl_t || val_t) ? 1 : 0;
 }
 
-/* ========================= VERTICAL RAIL HELPER (RECTILINEAR + DYNAMIC L2 BAR-ONLY COLLAPSE) ========================= */
+/* ========================= VERTICAL RAIL HELPER (RECTILINEAR + DYNAMIC L1 BAR-ONLY COLLAPSE) ========================= */
 
 static void ui_render_rail_col(int32_t surf_h, int32_t vp_h, int32_t hdr_h, int32_t rail_x, int32_t rail_w,
                                const S5UiHandle *ids, uint8_t count, uint8_t sel, uint8_t scroll,
@@ -1526,7 +1526,7 @@ static void ui_render_rail_col(int32_t surf_h, int32_t vp_h, int32_t hdr_h, int3
     if (vis > S5_UI_RAIL_ROWS_MAX) vis = S5_UI_RAIL_ROWS_MAX;
 
     if (is_collapsed) {
-        /* Collapsed L2 indicator rail: show ONLY the 4px vertical bars (amber = active L2 tab, grey = inactive tabs) */
+        /* Collapsed rail: show ONLY the 4px vertical bars (amber = active tab, grey = inactive tabs) */
         int32_t bar_x = rail_x + (rail_w - S5_UI_ROW_BAR_W) / 2;
         for (uint32_t r = 0u; r < vis; ++r) {
             uint32_t idx = (uint32_t)scroll + r;
@@ -1620,16 +1620,17 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     s5_fw_vg_setfv(VG_CLEAR_COLOR, 4, C_BLACK);
     s5_fw_vg_clear(0, 0, surf_w, surf_h);
 
-    /* 2. Top Header Bar (y=0..79, 80px) // Editorial Title centered over L1 + Top Toast + Precision Status LED */
+    /* 2. Top Header Bar (y=0..79, 80px) // Editorial Title anchored over S5_UI_L1_W + Top Toast + Precision Status LED */
     int32_t hdr_h = S5_UI_HDR_H;
-    int32_t l1_w  = S5_UI_L1_W;
-    int32_t l2_x  = l1_w + 1;
     int list_focused = (s_render_rail.focus_zone == S5_UI_FOCUS_LIST);
     int l1_focused   = (s_render_rail.focus_zone == S5_UI_FOCUS_L1);
     int l2_focused   = (s_render_rail.focus_zone == S5_UI_FOCUS_L2);
-    /* Dynamic L2/L3 width: when focus enters text-heavy L3 list, collapse L2 to a 40px vertical bar-only rail */
-    int l2_collapsed = (s_render_rail.has_l2 && list_focused) ? 1 : 0;
-    int32_t l2_w     = l2_collapsed ? S5_UI_L2_COLLAPSED_W : S5_UI_L2_W;
+    /* Dynamic L1 collapse: when all 3 columns (L1 + L2 + L3) exist and focus enters rightmost L3 list,
+     * collapse leftmost L1 plugin rail to a 40px vertical bar-only rail while keeping L2 expanded! */
+    int l1_collapsed = (s_render_rail.has_l2 && list_focused) ? 1 : 0;
+    int32_t l1_w     = l1_collapsed ? S5_UI_L1_COLLAPSED_W : S5_UI_L1_W;
+    int32_t l2_x     = l1_w + 1;
+    int32_t l2_w     = S5_UI_L2_W;
 
     ui_fill_solid_rect(surf_h, 0, hdr_h - 1, vp_w, 1, C_LINE);
     const char *hdr_title = "Luminol";
@@ -1637,15 +1638,15 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
         const char *st = s5_ui_get_page_title(cur_page);
         if (st && st[0]) hdr_title = st;
     }
-    /* Optical centering over L1 [0..l1_w]: center (gap + white text) excluding the hanging amber // prefix */
+    /* Optical centering over fixed S5_UI_L1_W [0..252] so "// Luminol" stays rock-steady when L1 collapses/expands */
     int32_t slash_w = 20;
     int32_t gap_w   = 13;
     int32_t raw_tw  = s5_ui_gfx_measure_text(0u, hdr_title);
-    int32_t l1_txt_cap = l1_w - slash_w - gap_w - 24;
+    int32_t l1_txt_cap = S5_UI_L1_W - slash_w - gap_w - 24;
     int32_t hdr_max_w = (raw_tw <= l1_txt_cap || has_toast) ? l1_txt_cap : (vp_w - 190);
     if (hdr_max_w < 80) hdr_max_w = 80;
     int32_t drawn_tw = (raw_tw <= hdr_max_w) ? raw_tw : hdr_max_w;
-    int32_t block_x = (l1_w - (gap_w + drawn_tw)) / 2;
+    int32_t block_x = (S5_UI_L1_W - (gap_w + drawn_tw)) / 2;
     int32_t slash_x = block_x - slash_w;
     if (slash_x < 12) {
         slash_x = 12;
@@ -1670,20 +1671,20 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     ui_set_solid(g_ui_state.paint_fill, dot_col);
     ui_draw_rrect(surf_h, dot_cx - 6, dot_cy - 6, 12, 12, 6, VG_FILL_PATH);
 
-    /* 3. Left Primary Vertical Rail (L1) & Optional Dynamic L2 Rail (expands on L1/L2 focus, collapses to bars on L3 focus) */
+    /* 3. Dynamic Left Primary Rail (L1: collapses to 40px bar-only rail on 3-col L3 focus) & Expanded L2 Rail */
     ui_fill_solid_rect(surf_h, l1_w, hdr_h, 1, vp_h - hdr_h, C_LINE);
     int l1_is_parent = s_render_rail.has_l2 ? l2_focused : list_focused;
     ui_render_rail_col(surf_h, vp_h, hdr_h, 0, l1_w,
                        s_render_rail.l1_ids, s_render_rail.l1_count,
                        s_render_rail.l1_sel, s_render_rail.l1_scroll,
-                       l1_focused, l1_is_parent, 0);
+                       l1_focused, l1_is_parent, l1_collapsed);
 
     if (s_render_rail.has_l2) {
         ui_fill_solid_rect(surf_h, l2_x + l2_w, hdr_h, 1, vp_h - hdr_h, C_LINE);
         ui_render_rail_col(surf_h, vp_h, hdr_h, l2_x, l2_w,
                            s_render_rail.l2_ids, s_render_rail.l2_count,
                            s_render_rail.l2_sel, s_render_rail.l2_scroll,
-                           l2_focused, list_focused, l2_collapsed);
+                           l2_focused, list_focused, 0);
     }
 
     /* 4. Right Main Content List — uniform 12px outer list padding on ALL 4 sides (left from divider, top below header,

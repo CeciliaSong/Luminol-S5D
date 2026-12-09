@@ -162,25 +162,29 @@ def main() -> None:
             # Top right toast slot (x=276..894, y=14..64) MUST be empty before Toast
             assert float(canvas.fb[14:64, 276:894, :3].max()) == 0.0, "Top header toast slot not clean!"
 
-            # 2) Move focus to L1, navigate to "闪光灯优化" (idx 6 -> has L2 rail) -> verify expanded L2 & dynamic collapsed L2 on L3 focus
+            # 2) Move focus to L1, navigate to "闪光灯优化" (idx 6 -> has L2 rail) -> verify expanded L1/L2 & dynamic collapsed L1 on L3 focus
             press_gate(0x00)  # clear open guard
             press_gate(0x01)  # LEFT -> L1
             for _ in range(6):
                 press_gate(0x08)  # DOWN -> idx 6 (flash)
-            press_gate(0x02)  # RIGHT -> L2 focus (expanded 230px L2 rail)
+            press_gate(0x02)  # RIGHT -> L2 focus (expanded 252px L1 + 230px L2 rail)
             render_frame("allplg_l2_focus", "ui_allplg_l2_focus.png")
-            press_gate(0x02)  # RIGHT -> L3 list focus (L2 dynamically collapses to 28px bar-only rail; L3 expands +170px!)
-            render_frame("allplg_l3_collapsed_l2", "ui_allplg_l3_collapsed_l2.png")
-            # Verify collapsed L2 rail (x=271..275, w=40px): Row 0 = amber bar, Row 1 = grey bar, expanded L3 starts at x=306
-            l2_bar0 = canvas.fb[109:144, 271:275, :3]
-            l2_bar1 = canvas.fb[179:214, 271:275, :3]
-            l3_exp0 = canvas.fb[100:150, 312:372, :3]
+            press_gate(0x02)  # RIGHT -> L3 list focus (L1 dynamically collapses to 40px bar-only rail; L2 stays 230px; L3 expands to 648px!)
+            render_frame("allplg_l3_collapsed_l1", "ui_allplg_l3_collapsed_l1.png")
+            # Verify collapsed L1 rail (x=18..22, w=40px): Row 0 = grey inactive bar, Row 6 ("闪光灯优化") = amber active bar,
+            # L2 stays expanded at x=41..271 (active bar at x=63..67), expanded L3 starts at x=284
+            l1_bar0 = canvas.fb[109:144, 18:22, :3]
+            l1_bar6 = canvas.fb[529:564, 18:22, :3]
+            l2_bar0 = canvas.fb[109:144, 63:67, :3]
+            l3_exp0 = canvas.fb[100:150, 290:360, :3]
+            assert 0.3 < float(l1_bar0[:, :, 0].max()) < 0.5 and abs(float(l1_bar0[:, :, 0].max()) - float(l1_bar0[:, :, 2].max())) < 0.05, \
+                "Collapsed L1 inactive plugin should show neutral grey vertical bar!"
+            assert float(l1_bar6[:, :, 0].max()) > 0.9 and float(l1_bar6[:, :, 2].max()) < 0.2, \
+                "Collapsed L1 active plugin should show amber vertical bar!"
             assert float(l2_bar0[:, :, 0].max()) > 0.9 and float(l2_bar0[:, :, 2].max()) < 0.2, \
-                "Collapsed L2 active tab should show amber vertical bar!"
-            assert 0.3 < float(l2_bar1[:, :, 0].max()) < 0.5 and abs(float(l2_bar1[:, :, 0].max()) - float(l2_bar1[:, :, 2].max())) < 0.05, \
-                "Collapsed L2 inactive tab should show neutral grey vertical bar!"
+                "Expanded L2 active tab should keep amber direct-parent vertical bar!"
             assert float(l3_exp0[:, :, 0].max()) > 0.9 and float(l3_exp0[:, :, 1].max()) > 0.65, \
-                "L3 list did not expand horizontally into collapsed L2 space!"
+                "L3 list did not expand horizontally into collapsed L1 space!"
             press_gate(0x01)  # LEFT -> back to L2
             press_gate(0x01)  # LEFT -> back to L1
             for _ in range(2):
