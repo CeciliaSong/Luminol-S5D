@@ -123,23 +123,26 @@ A:\ (卡槽 1，缺失时自动回退卡槽 2 B:\)
 ### 9. 关机快门帘保护 — `shutoff.s5p`（可选）
 在菜单触发后，**下一次物理关机**时自动闭合机械快门帘保护 CMOS 便于换镜头（一次性生效，下次开机自动复位；低电量状态下自动放弃闭帘以防硬件保护异常）。
 
-### 10. 官方 LUMIX Lab App 兼容 — `lumixlab.s5p`（可选，需 `DEVKIT_NET` 底座）
+### 10. 电子快门连拍解锁与测速 — `burst.s5p`（可选）
+解除原厂 H 档电子快门（AFS/MF）被刻意插入的 `4 VD` 人为帧间等待限制（可选 `极速解锁 0VD` / `高稳 1VD` / `保守 2VD` / `原厂默认 4VD`），机械快门、EFC、AFC 与 M/L 档完全保持原厂行为并保留千张热保护；内置逐帧耗时与实测 FPS 统计，支持导出 `A:\BURST.LOG`（回退 `B:\BURST.LOG`）。
+
+### 11. 官方 LUMIX Lab App 兼容 — `lumixlab.s5p`（可选，需 `DEVKIT_NET` 底座）
 无需修改官方手机端 LUMIX Lab（v3.1.0），在零改写相机 EEPROM 前提下提供：
 - **蓝牙 BLE 配对与快速唤醒**
 - **USB-C 有线**与**独立 5GHz/2.4GHz Wi-Fi 热点（内置 HTTPS）**高速传图、传视频
 - **手机端 LUT 直传**：从 App 发送 LUT 自动写入 `A:\LUT\` 并联动 `lut17.s5p` 实时生效。
 
-### 11. 无线文件传输与调试 — `netssh.s5p`（可选，需 `DEVKIT_NET` 底座）
+### 12. 无线文件传输与调试 — `netssh.s5p`（可选，需 `DEVKIT_NET` 底座）
 开启局域网/热点无线桥接，配合电脑端 [`tools/s5_ssh_dev.py`](../../tools/s5_ssh_dev.py) 实现不插线、不拔卡的 SD 文件收发、日志查看与安全重启。
 
-### 12. SpektraFilm 物理胶片模拟 — `spktr.s5p` [Beta]（可选，与 `lut17` 互斥）
+### 13. SpektraFilm 物理胶片模拟 — `spktr.s5p` [Beta]（可选，与 `lut17` 互斥）
 81 波长全光谱物理胶片/放大机/相纸/扫描仪模拟引擎（20 款胶卷 × 8 款相纸、光晕、颗粒、柔光镜、10-bit HLG `.HSP` 管线与 JSON 配方库）。  
 - 注意：**与 `lut17.s5p` 互斥**（不要在 `LIST.TXT` 中同时启用两者）；需先运行 [`tools/pack_spektra.py`](../../tools/pack_spektra.py) 生成 `A:\SPK\` 资产包。
 
-### 13. LidarEye 激光对焦测试 — `lidareye.s5p` [不稳定测试版]（可选）
+### 14. LidarEye 激光对焦测试 — `lidareye.s5p` [不稳定测试版]（可选）
 绕过原厂 S5D 专属 USB-C PTP 对焦门禁并可选临时伪装机型为 `DC-S5D`，用于老款 S5 测试 DJI LiDAR 激光对焦。当前仅通过 QEMU 仿真验证，尚未完成真机联调，默认在 `LIST.TXT` 中关闭。
 
-### 14. SD 卡驱动加速与诊断 — `sd_fix.s5p`（可选）
+### 15. SD 卡驱动加速与诊断 — `sd_fix.s5p`（可选）
 针对 DC-S5 原生 SDD 驱动实锤 Bug 提供零刷机热插拔修复与双槽实时诊断面板（详见 [`sd-driver-speed-analysis.md`](../design/sd-driver-speed-analysis.md)）：
 - **UHS-I 电流限制修复**（默认开启）：修复原厂请求 `0x40` 失败后漏降级致 UHS-I 卡锁死 `200 mA` 的 Bug，自动经 `SDD_Ioctl(0x33)` 热切并在热插拔时回退至 `800 / 600 / 400 mA`。
 - **槽 1 UHS-I 缓存修复**（默认开启）：将槽 1 UHS-I 卡错误缓存的 `0x41`（UHS-II）修正为 `0x21`，消除每次重初始化 ~85+ ms 的 UHS-II 盲探开销。
@@ -147,7 +150,7 @@ A:\ (卡槽 1，缺失时自动回退卡槽 2 B:\)
 - **Wi-Fi 保持 UHS-II**（默认关闭，实验开关）：阻止开启 Wi-Fi/BT 时将槽 1 UHS-II 卡强制降级为 UHS-I。
 - **双槽诊断面板**：实时只读显示槽 1 / 槽 2 协议速度档、电流上限（mA）、分频、`TRAN_SPEED`、槽 1 缓存与回放防误重挂命中计数。
 
-### 15. ISO 21496-1 / Ultra HDR 增益图直出 — `hdrgm.s5p`（可选）
+### 16. ISO 21496-1 / Ultra HDR 增益图直出 — `hdrgm.s5p`（可选）
 在 **V-Log** 或 **HLG** 照片格调下直接提取高光余量增益图，拍后后台异步无损生成兼容 **iPhone XDR（ISO/TS 21496-1）** 与 **Android Ultra HDR（`hdrgm` + `GContainer`）** 的 DCF 2.0 照片 `Hxxxxxxx.JPG`（保留原图 `Pxxxxxxx.JPG` 与松下原厂 EXIF 缩略图 / `1920×1280` MPF 回放预览图）：
 - **与 `lut17.s5p` 自动共存**：若同时启用 `lut17.s5p`，请在 `LIST.TXT` 中将 `hdrgm.s5p` 排在 `lut17.s5p` 之前——`hdrgm` 会自动仅从原始 V-Log/HLG 提取增益图、把原图交给 `lut17` 调色，产出「自定义 LUT 色彩 + 真 HDR 高光」照片；单独启用时自动执行内置软肩 SDR 还原。
 - **峰值余量**：支持 `+2.0 EV` / `+3.0 EV`（默认）/ `+4.0 EV` 三档可调，并支持 4 槽异步 FIFO 连拍自动注入。

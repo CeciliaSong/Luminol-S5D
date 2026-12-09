@@ -1147,7 +1147,7 @@ def read_ledger(g: GDB, ledger_addr: int) -> dict:
     magic, list_found, list_drive, listed, loaded, failed, trace_len, _, _, arena_used, trace_raw = struct.unpack_from("<I8BI64s", raw, 0)
     trace = trace_raw[:trace_len].decode("ascii", errors="replace")
     recs = []
-    for i in range(min(listed, 16)):
+    for i in range(min(listed, 24)):
         r_name, load_base, pl_sz, bss_sz, crc, init_rc, status, _, _, _ = struct.unpack_from("<32s4Ii4B", raw, 80 + i * 56)
         recs.append({
             "name": r_name.split(b"\x00", 1)[0].decode("ascii", errors="replace"),
