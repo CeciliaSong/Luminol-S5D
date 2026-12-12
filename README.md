@@ -99,6 +99,18 @@
   - **和 Luminol 共存**：不需要 s5-unlocker 的加载器（它的加载地址正好落在 Luminol 插件区，两者不能同时跑），做成 `v_patch` 里的一个菜单项。
   - **码率只降不升**：不碰 6K 编码器的码率红线。
 
+### 5. 视频：3K Open Gate 59.94p（`v_patch.s5p`，实验，默认关）
+- **是什么**：全幅 3:2 的 60p。传感器用 2×2 像素合并读出整个画幅，录 2880×1920 的 10-bit HEVC（原厂 200M），不用再为 60p 接受 APS-C 裁切。果冻效应约 12.4 ms，比 6K OG 23.98p 的约 31 ms 快一倍多。
+- **代价**：借用 **C4K 59.94p** 的档位。打开后在录像画质里选 C4K 59.94p，录出来就是 3K OG；关掉就恢复成 C4K 59.94p。菜单图标仍显示 C4K，看画质说明文字可以确认（会显示 `2880x1920(3:2),59.94p`）。
+- **DC-S5D 实测**：录出 2880×1920、59.94p、HEVC 10-bit，约 192M，16 秒 990 帧无丢帧，画面全幅 3:2 正常；关掉开关后 C4K 59.94p 完整还原。
+- **限制**：只在 **59.94Hz** 系统频率下有效；需要打开「视频规格与时长解锁」；切换后要**重新选一次**录像画质；码率固定原厂 200M。
+- **怎么用**：Luminol 菜单 → 视频解锁 → 打开「3K OG 59.94p」→ 原厂视频菜单里把录像画质重新选成 C4K 59.94p。
+- **实现方式**：数据与钩子逻辑改编自 [rileydeacon/s5-unlocker](https://github.com/rileydeacon/s5-unlocker) v2.4（MIT），按 Luminol 的规矩重新实现：
+  - **只改内存**：22 处数据 + 1 段说明文字 + 15 处单条指令跳转，都在开机后的内存里；关掉开关、卸载插件或关机就逐字还原。不写 s5-unlocker 会写的那处 `.data` 初始镜像（在保护区内）。
+  - **先核对再写**：写入前逐个核对全部原厂值，有一处对不上就不启用；录像中不改。
+  - **只动这一档**：每个跳转只在当前画质是 C4K 59.94p 时才换值，其他画质完全走原厂代码。
+  - 48p 和 PAL 50p 需要改传感器时序表，风险更高，暂未移植。
+
 ---
 
 ## 完整内置功能模块总览
@@ -192,6 +204,7 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater v2.1 防变砖硬�
 - **`wfm` / `cinhud` / `dualiso` / `shutoff`**：iamydp（上游 [PR #13](https://github.com/LumiMod/Luminol/pull/13)）。
 - **`safefmt`（格式化时保留 Luminol 文件）**：思路与原厂格式化流程的固件分析来自 iamydp 在上游 [PR #13](https://github.com/LumiMod/Luminol/pull/13) 中提交、后来撤回的安全格式化插件；本仓库按精简版风格重写并在 DC-S5D 上实测。
 - **`hwmon`（设备状态）**：温度传感器地址、电池电压位置与 NTC 换算表的定位来自 iamydp 在 `cinhud` 状态栏里的分析，本仓库在 DC-S5D 上逐项核对后使用。
+- **`v_patch` 的 6K OG 超采输出与 3K OG 59.94p**：尺寸数据、3K 的改动点与钩子逻辑来自 Riley Deacon 的 [s5-unlocker](https://github.com/rileydeacon/s5-unlocker)（MIT 协议），本仓库按 Luminol 的方式重写并逐项核对原厂值。
 - **胶片模拟**：[spektrafilm](https://github.com/andreavolpato/spektrafilm)（andreavolpato，GPLv3，仓库不附带，需自行下载）。
 
 > **致谢与免责声明**：本仓库基于 [`LumiMod/Luminol`](https://github.com/LumiMod/Luminol)（MIT 协议）进行定制开发。本项目仅供个人学习、硬件研究与合法设备定制。尽管内置多层静态审计、机内硬门禁与离线救砖通道，刷写固件仍存在固有风险，请务必使用满电原厂电池并在操作前完成 EEPROM 备份。

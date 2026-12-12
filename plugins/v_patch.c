@@ -1283,11 +1283,462 @@ static void vp_og_sync(int force_stock) {
     s_og_state    = VP_OG_OK;
 }
 
+/* ========================= 3K Open Gate 59.94p (C4K 59.94p slot 0x008B, opt-in) =========================
+ *
+ * Patch data and hook logic adapted from rileydeacon/s5-unlocker v2.4 (MIT License, Copyright (c) Riley
+ * Deacon), re-verified value-for-value against MC801 V2.90 03/05/07 (docs/VPATCH_OPENGATE_PITFALLS.md §六).
+ *
+ * The C4K 59.94p slot (QID 0x008B, NTSC only, one of v_patch's extra modes) is rebuilt as full-width 3:2:
+ * the sensor LUT lookup 0x0649F870 swaps readout mode 0x12 (APS-C crop) for mode 7 (full width, 2x2
+ * binned, ~12.4 ms rolling shutter), the crop/size stages see 6000x4000 and the encoder writes 2880x1920
+ * 10-bit HEVC at the stock 200M. While on, C4K 59.94p itself is gone; OFF / unload / power-off restore it.
+ *   - 21 u32 in the 0x008B encoder descriptor 0x06A08820 and its HEVC tile layout 0x06A10454;
+ *   - 1 u32 "full area" flag in the RAM .data copy 0x08AA5610 (1 -> 2). Its ROM init image 0x070C5FC8
+ *     sits inside the data_init_post_vidtbl redline and is never written;
+ *   - the UTF-16 detail label 0x074DBFFA "4096x2160(17:9),59.94p" -> "2880x1920(3:2),59.94p";
+ *   - 15 code sites, each one 4-byte instruction replaced by a B.W to a stub below. Every stub only acts
+ *     when the effective movie QID is 0x008B; otherwise it re-executes the stock instruction.
+ * Same rules as the 6K OG block: all sites must hold the values of the currently applied state (stock on
+ * first use) or nothing is written; never written while recording; data first / code last on apply,
+ * code first / data last on restore.
+ */
+#define VP_3K_QID                    0x8Bu
+#define VP_3K_LABEL                  0x074DBFFAu
+#define VP_3K_LABEL_CHARS            23u /* 22 chars + NUL of the stock string */
+#define VP_3K_LUT_LIT                0x0649F8CCu /* literal of `ldr r1,[pc,#88]` @ 0x0649F870 */
+#define VP_3K_LUT_TBL                0x06FB0820u
+
+#define VP_3K_OK                     0u
+#define VP_3K_MISMATCH               1u
+#define VP_3K_DEFERRED               2u
+#define VP_3K_RANGE                  3u
+
+/* Stubs: Thumb-2, entered by B.W from the patched site. Effective QID helper clobbers r0 + flags only.
+ * Sites that sit mid-function keep r0-r3/ip/lr and the flags exactly as they were. */
+__asm__(
+    ".syntax unified\n"
+    ".thumb\n"
+    ".section .text.vp3k_stubs,\"ax\",%progbits\n"
+    ".balign 4\n"
+
+    ".type vp3k_eff_qid, %function\n"
+    ".thumb_func\n"
+    "vp3k_eff_qid:\n"
+    "    ldr   r0, =0x08CC59E6\n"   /* override flag */
+    "    ldrb  r0, [r0]\n"
+    "    cmp   r0, #1\n"
+    "    bne   1f\n"
+    "    ldr   r0, =0x08CC5A06\n"   /* override QID */
+    "    b     2f\n"
+    "1:  ldr   r0, =0x08CC4B76\n"   /* active rec format, 6 = MOV */
+    "    ldrb  r0, [r0]\n"
+    "    cmp   r0, #6\n"
+    "    beq   3f\n"
+    "    movs  r0, #0\n"
+    "    bx    lr\n"
+    "3:  ldr   r0, =0x08CC553A\n"   /* MOV rec-quality QID */
+    "2:  ldrh  r0, [r0]\n"
+    "    lsls  r0, r0, #17\n"
+    "    lsrs  r0, r0, #17\n"
+    "    bx    lr\n"
+    ".ltorg\n"
+
+    /* 0x0649F870: `ldr r1,=0x06FB0820; ldr.w r0,[r1,r0,lsl#2]; bx lr` (sensor mode LUT) */
+    ".global vp3k_h_lut\n.type vp3k_h_lut, %function\n.thumb_func\n"
+    "vp3k_h_lut:\n"
+    "    ldr   r1, =0x06FB0820\n"
+    "    ldr.w r0, [r1, r0, lsl #2]\n"
+    "    cmp   r0, #0x12\n"
+    "    it    ne\n"
+    "    bxne  lr\n"
+    "    push  {r0, lr}\n"
+    "    bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    pop   {r0, lr}\n"
+    "    it    eq\n"
+    "    moveq r0, #7\n"
+    "    bx    lr\n"
+
+    /* 0x0649E096: `ldr r0,[r1,r0]; pop {r3,r4,r5,pc}` (record/standby w2 code: 0x20/0x40 -> 0x2C) */
+    ".global vp3k_h_w2\n.type vp3k_h_w2, %function\n.thumb_func\n"
+    "vp3k_h_w2:\n"
+    "    ldr   r0, [r1, r0]\n"
+    "    mov   r2, r0\n"
+    "    bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    bne   9f\n"
+    "    cmp   r2, #0x20\n"
+    "    beq   8f\n"
+    "    cmp   r2, #0x40\n"
+    "    bne   9f\n"
+    "8:  movs  r2, #0x2C\n"
+    "9:  mov   r0, r2\n"
+    "    pop   {r3, r4, r5, pc}\n"
+
+    /* 0x0679FA9A: function entry `push.w {r4-r8,lr}` (live-view aspect: r1 -> 3:2 in video) */
+    ".global vp3k_h_lv\n.type vp3k_h_lv, %function\n.thumb_func\n"
+    "vp3k_h_lv:\n"
+    "    push  {r0, r2, r3, lr}\n"
+    "    ldr   r2, =0x08A9288C\n"
+    "    ldrh  r2, [r2]\n"
+    "    lsrs  r2, r2, #12\n"
+    "    cmp   r2, #1\n"
+    "    bne   9f\n"
+    "    ldr   r2, =0x00090010\n"
+    "    cmp   r1, r2\n"
+    "    beq   1f\n"
+    "    ldr   r2, =0x00870100\n"
+    "    cmp   r1, r2\n"
+    "    bne   9f\n"
+    "1:  bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    bne   9f\n"
+    "    ldr   r1, =0x00020003\n"
+    "9:  pop   {r0, r2, r3, lr}\n"
+    "    push.w {r4, r5, r6, r7, r8, lr}\n"
+    "    ldr.w pc, =0x0679FA9F\n"
+    ".ltorg\n"
+
+    /* 0x0653D232: `movw r0,#4128; str r0,[r4]; movw r0,#2176; str r0,[r4,#4]` -> resume 0x0653D23E */
+    ".global vp3k_h_crop\n.type vp3k_h_crop, %function\n.thumb_func\n"
+    "vp3k_h_crop:\n"
+    "    push  {r1, lr}\n"
+    "    bl    vp3k_eff_qid\n"
+    "    pop   {r1, lr}\n"
+    "    cmp   r0, #0x8B\n"
+    "    bne   1f\n"
+    "    movw  r0, #6000\n"
+    "    str   r0, [r4]\n"
+    "    movw  r0, #4000\n"
+    "    str   r0, [r4, #4]\n"
+    "    ldr.w pc, =0x0653D23F\n"
+    "1:  movw  r0, #4128\n"
+    "    str   r0, [r4]\n"
+    "    movw  r0, #2176\n"
+    "    str   r0, [r4, #4]\n"
+    "    ldr.w pc, =0x0653D23F\n"
+    ".ltorg\n"
+
+    /* `movw rd,#stock` -> `movw rd,#(qid==0x8B ? new : stock)`, flags/r0/r1/lr preserved (rd not r0/r1) */
+    ".macro VP3K_MOVW name, rd, newv, stockv, resume\n"
+    ".global \\name\n.type \\name, %function\n.thumb_func\n"
+    "\\name:\n"
+    "    push  {r0, r1, lr}\n"
+    "    mrs   r1, apsr\n"
+    "    bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    ite   eq\n"
+    "    movweq \\rd, #\\newv\n"
+    "    movwne \\rd, #\\stockv\n"
+    "    msr   apsr_nzcvq, r1\n"
+    "    pop   {r0, r1, lr}\n"
+    "    ldr.w pc, =\\resume\n"
+    ".ltorg\n"
+    ".endm\n"
+
+    /* same, rd == r0 */
+    ".macro VP3K_MOVW_R0 name, newv, stockv, resume\n"
+    ".global \\name\n.type \\name, %function\n.thumb_func\n"
+    "\\name:\n"
+    "    push  {r1, lr}\n"
+    "    mrs   r1, apsr\n"
+    "    bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    ite   eq\n"
+    "    movweq r0, #\\newv\n"
+    "    movwne r0, #\\stockv\n"
+    "    msr   apsr_nzcvq, r1\n"
+    "    pop   {r1, lr}\n"
+    "    ldr.w pc, =\\resume\n"
+    ".ltorg\n"
+    ".endm\n"
+
+    "VP3K_MOVW    vp3k_h_s3_h,   r7,  1920, 2160, 0x0656E02B\n"  /* 0x0656E026 stage3 height */
+    "VP3K_MOVW    vp3k_h_s4_h,   r10, 1920, 2160, 0x066DF86B\n"  /* 0x066DF866 stage4 height */
+    "VP3K_MOVW    vp3k_h_sel_h,  r11, 1920, 2160, 0x06794EB9\n"  /* 0x06794EB4 selector height */
+    "VP3K_MOVW    vp3k_h_vcl_h,  r2,  960,  1080, 0x077C1825\n"  /* 0x077C1820 VCL half height */
+    "VP3K_MOVW_R0 vp3k_h_s3_w,        2880, 4096, 0x0656E063\n"  /* 0x0656E05E stage3 C4K width */
+    "VP3K_MOVW_R0 vp3k_h_s4_w,        2880, 4096, 0x066DF943\n"  /* 0x066DF93E stage4 C4K width */
+    "VP3K_MOVW    vp3k_h_sel_w,  r4,  2880, 4096, 0x06794F3B\n"  /* 0x06794F36 selector C4K width */
+    "VP3K_MOVW    vp3k_h_croph,  r2,  4000, 3168, 0x0653D5ED\n"  /* 0x0653D5E8 crop height */
+    "VP3K_MOVW    vp3k_h_w2ae,   r6,  2880, 4096, 0x0653D2B3\n"  /* 0x0653D2AE AE window width */
+
+    /* 0x077C20E4: `movw r1,#4096` (VCL C4K width), rd == r1 */
+    ".global vp3k_h_vcl_w\n.type vp3k_h_vcl_w, %function\n.thumb_func\n"
+    "vp3k_h_vcl_w:\n"
+    "    push  {r0, r2, lr}\n"
+    "    mrs   r2, apsr\n"
+    "    bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    ite   eq\n"
+    "    movweq r1, #2880\n"
+    "    movwne r1, #4096\n"
+    "    msr   apsr_nzcvq, r2\n"
+    "    pop   {r0, r2, lr}\n"
+    "    ldr.w pc, =0x077C20E9\n"
+
+    /* 0x0653D95E: `movw r4,#1088` (live-view crop height) -> r4 = r7 (full height) for 0x008B */
+    ".global vp3k_h_lvh\n.type vp3k_h_lvh, %function\n.thumb_func\n"
+    "vp3k_h_lvh:\n"
+    "    push  {r0, r1, lr}\n"
+    "    mrs   r1, apsr\n"
+    "    bl    vp3k_eff_qid\n"
+    "    cmp   r0, #0x8B\n"
+    "    ite   eq\n"
+    "    moveq r4, r7\n"
+    "    movwne r4, #1088\n"
+    "    msr   apsr_nzcvq, r1\n"
+    "    pop   {r0, r1, lr}\n"
+    "    ldr.w pc, =0x0653D963\n"
+    ".ltorg\n"
+    ".text\n"
+);
+
+extern void vp3k_h_lut(void);
+extern void vp3k_h_w2(void);
+extern void vp3k_h_lv(void);
+extern void vp3k_h_crop(void);
+extern void vp3k_h_s3_h(void);
+extern void vp3k_h_s4_h(void);
+extern void vp3k_h_sel_h(void);
+extern void vp3k_h_vcl_h(void);
+extern void vp3k_h_s3_w(void);
+extern void vp3k_h_s4_w(void);
+extern void vp3k_h_sel_w(void);
+extern void vp3k_h_vcl_w(void);
+extern void vp3k_h_croph(void);
+extern void vp3k_h_w2ae(void);
+extern void vp3k_h_lvh(void);
+
+typedef struct { uint32_t va; uint32_t stock; uint32_t val; } Vp3kData;
+typedef struct { uint32_t va; uint16_t h0; uint16_t h1; void (*stub)(void); } Vp3kHook;
+
+static const Vp3kData k_3k_data[] = {
+    { 0x06A08840u, 0x1000u,     0x0B40u     }, /* descriptor: width  4096 -> 2880 */
+    { 0x06A08844u, 0x0870u,     0x0780u     }, /*             height 2160 -> 1920 */
+    { 0x06A08874u, 0x43u,       0x3Cu       }, /*             height/32 */
+    { 0x06A0887Cu, 0x44u,       0x3Cu       },
+    { 0x06A08880u, 0x4300u,     0x2A30u     }, /*             macroblocks/2 */
+    { 0x06A10454u, 0x00400002u, 0x00300002u }, /* HEVC tiles */
+    { 0x06A10498u, 0x00110011u, 0x000F000Fu },
+    { 0x06A1049Cu, 0x11u,       0x0Fu       },
+    { 0x06A1052Cu, 0x0800u,     0x0600u     },
+    { 0x06A10530u, 0x0870u,     0x0780u     },
+    { 0x06A10534u, 0x1000u,     0x0B40u     },
+    { 0x06A10538u, 0x0870u,     0x0780u     },
+    { 0x06A1054Cu, 0x0800u,     0x0600u     },
+    { 0x06A10554u, 0x0800u,     0x0540u     },
+    { 0x06A10558u, 0x0870u,     0x0780u     },
+    { 0x06A1055Cu, 0x1000u,     0x0B40u     },
+    { 0x06A10560u, 0x0870u,     0x0780u     },
+    { 0x06A105B4u, 0x0800u,     0x0600u     },
+    { 0x06A105B8u, 0x0870u,     0x0780u     },
+    { 0x06A105BCu, 0x0800u,     0x0540u     },
+    { 0x06A105C0u, 0x0870u,     0x0780u     },
+    { 0x08AA5610u, 1u,          2u          }, /* full sensor area (RAM .data copy only) */
+};
+
+static const Vp3kHook k_3k_hooks[] = {
+    { 0x0649F870u, 0x4916u, 0xF851u, vp3k_h_lut   },
+    { 0x0649E096u, 0x5808u, 0xBD38u, vp3k_h_w2    },
+    { 0x0679FA9Au, 0xE92Du, 0x41F0u, vp3k_h_lv    },
+    { 0x0653D232u, 0xF241u, 0x0020u, vp3k_h_crop  },
+    { 0x0656E026u, 0xF640u, 0x0770u, vp3k_h_s3_h  },
+    { 0x066DF866u, 0xF640u, 0x0A70u, vp3k_h_s4_h  },
+    { 0x06794EB4u, 0xF640u, 0x0B70u, vp3k_h_sel_h },
+    { 0x077C1820u, 0xF240u, 0x4238u, vp3k_h_vcl_h },
+    { 0x0656E05Eu, 0xF241u, 0x0000u, vp3k_h_s3_w  },
+    { 0x066DF93Eu, 0xF241u, 0x0000u, vp3k_h_s4_w  },
+    { 0x06794F36u, 0xF241u, 0x0400u, vp3k_h_sel_w },
+    { 0x077C20E4u, 0xF241u, 0x0100u, vp3k_h_vcl_w },
+    { 0x0653D5E8u, 0xF640u, 0x4260u, vp3k_h_croph },
+    { 0x0653D2AEu, 0xF241u, 0x0600u, vp3k_h_w2ae  },
+    { 0x0653D95Eu, 0xF240u, 0x4440u, vp3k_h_lvh   },
+};
+_Static_assert(sizeof(k_3k_data) / sizeof(k_3k_data[0]) == 22u, "3K OG: 21 descriptor/tile + 1 area");
+_Static_assert(sizeof(k_3k_hooks) / sizeof(k_3k_hooks[0]) == 15u, "3K OG: 15 code sites");
+
+static const char k_3k_lbl_stock[] = "4096x2160(17:9),59.94p";
+static const char k_3k_lbl_new[]   = "2880x1920(3:2),59.94p";
+
+static int32_t          s_3k_en            = 0;  /* UI, default OFF */
+static uint8_t          s_3k_cur           = 0u; /* what firmware currently holds */
+static uint8_t          s_3k_state         = VP_3K_OK;
+static uint32_t         s_3k_bad_va        = 0u;
+
+/* Thumb-2 B.W (T4) from `from` to `to`; 0 if out of +-16 MiB */
+static int vp3k_enc_bw(uint32_t from, uint32_t to, uint16_t *h0, uint16_t *h1) {
+    int32_t off = (int32_t)(to - (from + 4u));
+    if (off < -16777216 || off > 16777214 || (off & 1))
+        return 0;
+    uint32_t u = (uint32_t)off;
+    uint32_t s = (u >> 24) & 1u, i1 = (u >> 23) & 1u, i2 = (u >> 22) & 1u;
+    uint32_t j1 = (~(i1 ^ s)) & 1u, j2 = (~(i2 ^ s)) & 1u;
+    *h0 = (uint16_t)(0xF000u | (s << 10) | ((u >> 12) & 0x3FFu));
+    *h1 = (uint16_t)(0x9000u | (j1 << 13) | (j2 << 11) | ((u >> 1) & 0x7FFu));
+    return 1;
+}
+
+static int vp3k_hook_words(const Vp3kHook *k, int on, uint16_t *h0, uint16_t *h1) {
+    if (!on) {
+        *h0 = k->h0;
+        *h1 = k->h1;
+        return 1;
+    }
+    return vp3k_enc_bw(k->va, (uint32_t)(uintptr_t)k->stub & ~1u, h0, h1);
+}
+
+static uint16_t vp3k_label_char(int on, uint32_t i) {
+    const char *s = on ? k_3k_lbl_new : k_3k_lbl_stock;
+    uint32_t n = on ? (uint32_t)(sizeof(k_3k_lbl_new) - 1u) : (uint32_t)(sizeof(k_3k_lbl_stock) - 1u);
+    return (i < n) ? (uint16_t)(uint8_t)s[i] : 0u;
+}
+
+/* 1 = every site holds state `on`; 0 = foreign value (s_3k_bad_va); -1 = a stub is out of B.W range */
+static int vp3k_matches(int on) {
+    if (s5_mmio_rd32(VP_3K_LUT_LIT) != VP_3K_LUT_TBL) {
+        s_3k_bad_va = VP_3K_LUT_LIT;
+        return 0;
+    }
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_data); ++i) {
+        if (s5_mmio_rd32(k_3k_data[i].va) != (on ? k_3k_data[i].val : k_3k_data[i].stock)) {
+            s_3k_bad_va = k_3k_data[i].va;
+            return 0;
+        }
+    }
+    const volatile uint16_t *lbl = (const volatile uint16_t *)(uintptr_t)VP_3K_LABEL;
+    for (uint32_t i = 0u; i < VP_3K_LABEL_CHARS; ++i) {
+        if (lbl[i] != vp3k_label_char(on, i)) {
+            s_3k_bad_va = VP_3K_LABEL + i * 2u;
+            return 0;
+        }
+    }
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_hooks); ++i) {
+        uint16_t h0, h1;
+        if (!vp3k_hook_words(&k_3k_hooks[i], on, &h0, &h1)) {
+            s_3k_bad_va = k_3k_hooks[i].va;
+            return -1;
+        }
+        const volatile uint16_t *p = (const volatile uint16_t *)(uintptr_t)k_3k_hooks[i].va;
+        if (p[0] != h0 || p[1] != h1) {
+            s_3k_bad_va = k_3k_hooks[i].va;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void vp3k_write_data(int on) {
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_data); ++i) {
+        uint32_t va = k_3k_data[i].va;
+        *(volatile uint32_t *)(uintptr_t)va = on ? k_3k_data[i].val : k_3k_data[i].stock;
+        if (s_api && s_api->dcache_clean_inv)
+            s_api->dcache_clean_inv(va, 4u);
+    }
+    volatile uint16_t *lbl = (volatile uint16_t *)(uintptr_t)VP_3K_LABEL;
+    for (uint32_t i = 0u; i < VP_3K_LABEL_CHARS; ++i)
+        lbl[i] = vp3k_label_char(on, i);
+    s5_dmb_sy();
+    if (s_api && s_api->dcache_clean_inv)
+        s_api->dcache_clean_inv(VP_3K_LABEL & ~3u, VP_3K_LABEL_CHARS * 2u + 4u);
+}
+
+static void vp3k_write_code(int on) {
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_hooks); ++i) {
+        const Vp3kHook *k = &k_3k_hooks[i];
+        uint16_t h0, h1;
+        (void)vp3k_hook_words(k, on, &h0, &h1); /* range already checked by vp3k_matches(1 - on) */
+        if ((k->va & 3u) == 0u) {
+            *(volatile uint32_t *)(uintptr_t)k->va = (uint32_t)h0 | ((uint32_t)h1 << 16);
+        } else {
+            volatile uint16_t *p = (volatile uint16_t *)(uintptr_t)k->va;
+            p[0] = h0;
+            p[1] = h1;
+        }
+        s5_dmb_sy();
+        if (s_api && s_api->dcache_clean_inv)
+            s_api->dcache_clean_inv(k->va & ~3u, 8u);
+        if (s_api && s_api->icache_sync_smp)
+            s_api->icache_sync_smp(k->va & ~3u, 8u);
+    }
+}
+
+/* Teardown fallback when the full fingerprint no longer matches: put back every site that still holds
+ * exactly what we wrote, so no firmware path can branch into freed plugin memory. */
+static void vp3k_restore_ours(void) {
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_hooks); ++i) {
+        const Vp3kHook *k = &k_3k_hooks[i];
+        uint16_t h0, h1;
+        const volatile uint16_t *p = (const volatile uint16_t *)(uintptr_t)k->va;
+        if (vp3k_enc_bw(k->va, (uint32_t)(uintptr_t)k->stub & ~1u, &h0, &h1) && p[0] == h0 && p[1] == h1) {
+            volatile uint16_t *w = (volatile uint16_t *)(uintptr_t)k->va;
+            w[0] = k->h0;
+            w[1] = k->h1;
+            s5_dmb_sy();
+            if (s_api && s_api->dcache_clean_inv)
+                s_api->dcache_clean_inv(k->va & ~3u, 8u);
+            if (s_api && s_api->icache_sync_smp)
+                s_api->icache_sync_smp(k->va & ~3u, 8u);
+        }
+    }
+    for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_data); ++i) {
+        if (s5_mmio_rd32(k_3k_data[i].va) == k_3k_data[i].val) {
+            *(volatile uint32_t *)(uintptr_t)k_3k_data[i].va = k_3k_data[i].stock;
+            if (s_api && s_api->dcache_clean_inv)
+                s_api->dcache_clean_inv(k_3k_data[i].va, 4u);
+        }
+    }
+}
+
+/* force_stock != 0: write stock back (OFF / unload / power-off). force_stock < 2 never writes while
+ * recording; 2 (teardown: plugin memory is about to go away) always restores the code sites. */
+static void vp_3k_sync(int force_stock) {
+    uint8_t want = (!force_stock && vp_is_active() && s_3k_en) ? 1u : 0u;
+    if (want == s_3k_cur) {
+        s_3k_state = VP_3K_OK;
+        return;
+    }
+    if (force_stock < 2 && vp_is_recording()) {
+        s_3k_state = VP_3K_DEFERRED;
+        return;
+    }
+    int m = vp3k_matches(s_3k_cur);
+    if (m > 0 && want) {
+        /* also make sure every stub is reachable before the first write */
+        for (uint32_t i = 0u; i < VP_ARR_LEN(k_3k_hooks); ++i) {
+            uint16_t h0, h1;
+            if (!vp3k_hook_words(&k_3k_hooks[i], 1, &h0, &h1)) {
+                s_3k_bad_va = k_3k_hooks[i].va;
+                m = -1;
+                break;
+            }
+        }
+    }
+    if (m <= 0) {
+        s_3k_state = (m < 0) ? VP_3K_RANGE : VP_3K_MISMATCH;
+        if (force_stock >= 2 && s_3k_cur) {
+            vp3k_restore_ours();
+            s_3k_cur = 0u;
+        }
+        return;
+    }
+    if (want) {
+        vp3k_write_data(1);
+        vp3k_write_code(1);
+    } else {
+        vp3k_write_code(0);
+        vp3k_write_data(0);
+    }
+    s_3k_cur   = want;
+    s_3k_state = VP_3K_OK;
+}
+
 static void vp_sync_all_ram_state(int force_stock) {
     vp_sync_fmt_table(force_stock);
     vp_sync_s74c_vbv2_all(force_stock);
     vp_sync_live_menu(force_stock);
     vp_og_sync(force_stock);
+    vp_3k_sync(force_stock);
     if (force_stock || !vp_is_active())
         vp_restore_rec_max_sec();
 }
@@ -1330,6 +1781,13 @@ static void vp_write_log(void) {
     s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og_en ? 1u : 0u);
     s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " ai=");
     s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_alli_en ? 1u : 0u);
+    s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), " 3k=");
+    s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_3k_cur);
+    if (s_3k_state != VP_3K_OK) {
+        s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), s_3k_state == VP_3K_RANGE ? "!R@" :
+                      s_3k_state == VP_3K_MISMATCH ? "!M@" : "!D@");
+        s5_str_append_hex32(s_log_buf, &pos, sizeof(s_log_buf), s_3k_bad_va);
+    }
     s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "\n");
 
     if (s_api->file_write_all("A:\\VPAT.LOG", s_log_buf, pos) != 0)
@@ -1529,6 +1987,9 @@ static void vp_on_deinit(void) {
     /* 4. Restore touched firmware RAM state back to 100% stock ONLY when anchors & commit were valid
      *    AND in-flight callbacks drained cleanly (on partial hook install rollback, caller clears
      *    s_core_valid = 0 BEFORE vp_on_deinit!). */
+    /* 3K OG code sites branch straight into this plugin's stubs (no callback counter covers them):
+     * restore them unconditionally before the plugin image can be freed. */
+    vp_3k_sync(2);
     if (s_core_valid && s_active_cbs == 0u) {
         vp_sync_s74c_vbv2_all(2);
         vp_sync_fmt_table(2);
@@ -1656,6 +2117,35 @@ static void vp_set_og_out(void *ctx, int32_t v, uint32_t n) {
 static void vp_set_og_size(void *ctx, int32_t v) { vp_set_og_out(ctx, v, VP_OG_SIZE_COUNT); }
 static void vp_set_og_br(void *ctx, int32_t v)   { vp_set_og_out(ctx, v, VP_OG_BR_COUNT); }
 
+static void vp_set_3k_en(void *ctx, int32_t v) {
+    if (vp_is_recording()) {
+        if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
+            if (s_api->ui_toast)
+                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+            s_api->ui_invalidate();
+        }
+        return;
+    }
+    *(int32_t *)ctx = v ? 1 : 0;
+    vp_3k_sync(0);
+    if (s_api && s_api->ui_toast && s_api->ui_is_open && s_api->ui_is_open()) {
+        if (!s_core_valid)
+            s_api->ui_toast(vp_init_err_toast(), 1500u);
+        else if (s_3k_state == VP_3K_MISMATCH)
+            s_api->ui_toast("3K OG 数据与原厂不符，已中止写入", 1800u);
+        else if (s_3k_state == VP_3K_RANGE)
+            s_api->ui_toast("3K OG 跳转超出范围，已中止写入", 1800u);
+        else if (s_3k_en && !s_enabled)
+            s_api->ui_toast("需先开启视频解锁", 1500u);
+        else if (s_3k_cur)
+            s_api->ui_toast("已开启：C4K 59.94p 档即 3K OG", 1800u);
+        else
+            s_api->ui_toast("已关闭，C4K 59.94p 已恢复", 1500u);
+    }
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open())
+        s_api->ui_invalidate();
+}
+
 static void vp_set_alli_en(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
@@ -1780,6 +2270,8 @@ static void vp_preload_persisted_cfg(void) {
         s_og_size = (int32_t)vp_og_clamp(v, VP_OG_SIZE_COUNT);
     if (s_api->kv_get_i32(h, "_ui.9", &v) == S5_KV_OK)
         s_og_br = (int32_t)vp_og_clamp(v, VP_OG_BR_COUNT);
+    if (s_api->kv_get_i32(h, "_ui.10", &v) == S5_KV_OK)
+        s_3k_en = v ? 1 : 0;
 }
 
 /* ========================= Plugin Entrypoint ========================= */
@@ -1798,6 +2290,10 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_og_cur_size      = 0u;
     s_og_cur_br        = 0u;
     s_og_state         = VP_OG_OK;
+    s_3k_en            = 0;
+    s_3k_cur           = 0u;
+    s_3k_state         = VP_3K_OK;
+    s_3k_bad_va        = 0u;
     s_og_bad_va        = 0u;
     s_latched_br_idx   = (uint32_t)VP_BR_200M;
     s_deinited         = 0u;
@@ -1880,7 +2376,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         return -10;
     }
 
-    static const S5UiItemSpec items[9] = {
+    static const S5UiItemSpec items[10] = {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
@@ -1926,6 +2422,15 @@ int s5_plugin_init(const S5CoreApi *api) {
                     "缩小输出尺寸后可配合降低码率节省存储卡空间",
         },
         {
+            .plugin_fourcc = FOURCC_VPAT, .item_id = 10u, .kind = S5_UI_TOGGLE,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "3K OG 59.94p",
+            .ctx = &s_3k_en, .get_val = vp_get_i32, .set_val = vp_set_3k_en,
+            .help = "全幅 3:2 像素合并读出，录 2880×1920 10-bit HEVC 200M\n"
+                    "占用 C4K 59.94p 档位：开启后选该档即为 3K OG，C4K 59.94p 暂不可用\n"
+                    "仅 59.94Hz；需开启视频解锁；改完重选一次录制质量",
+        },
+        {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
             .label = "各帧率安全上限",
@@ -1944,7 +2449,7 @@ int s5_plugin_init(const S5CoreApi *api) {
             .on_action = vp_act_refresh,
         },
     };
-    for (uint32_t i = 0u; i < 9u; ++i) {
+    for (uint32_t i = 0u; i < 10u; ++i) {
         if (api->ui_register_item(l1, &items[i]) < 0) {
             vp_on_deinit();
             return -11;

@@ -6,7 +6,7 @@ Suites:
     - core     : tools/verify_qemu.py            (14 core/UI/KV/EGL/warm-reboot scenarios)
     - fdl_cjk  : tools/test_fdl_cjk_qemu.py      (12 FDL CJK auto-loader, CAS & sleep/wake tests)
     - neon     : tools/test_neon_qemu.py         (15 NEON/VFPv4-D32 tests)
-    - vpatch   : tools/test_vpatch_qemu.py       (12 fused v_patch.s5p 6-guard/91MiB/rec-lock/SVPT tests)
+    - vpatch   : tools/test_vpatch_qemu.py       (14 fused v_patch.s5p 6-guard/91MiB/rec-lock/SVPT/6K+3K OG tests)
     - lut17    : tools/test_lut17_qemu.py        (13 pixel-exact 17^3/33^3 LUT + DAG + DCCIMVAC tests)
     - wfm      : tools/test_wfm_qemu.py          (8 Hardware WFM/VSC PB1 self-heal + opacity pulse tests)
     - custom   : tools/test_custom_suite_qemu.py (6 5-plugin custom suite + CAS/cinhud/wfm tests)
@@ -58,7 +58,7 @@ SUITE_META = (
     ("core",   "L2", "~18s", "14 core/UI/KV/EGL/Safe-Gate/warm-reboot scenarios"),
     ("fdl_cjk","L2", "~18s", "12 real-stock 05_postboot1 FDL CJK auto-loader, CAS restore, owner=-1 & sleep/wake tests"),
     ("neon",   "L2", " ~3s", "15 NEON/VFPv4-D32 tests (UI + postboot3 + single-step)"),
-    ("vpatch", "L2", " ~4s", "12 fused v_patch.s5p (default 200M, 6 stock guards, 91MiB redline, rec-lock, SVPT & rollback) tests"),
+    ("vpatch", "L2", " ~5s", "14 fused v_patch.s5p (default 200M, 6 stock guards, 91MiB redline, rec-lock, SVPT, 6K/3K OG & rollback) tests"),
     ("lut17",  "L2", "~45s", "13 pixel-exact 17^3/33^3 LUT (NV16/NV12/Mono) + DAG + EXIF + DCCIMVAC + .VLT/.CUB tests"),
     ("wfm",    "L2", " ~4s", "8 Hardware Waveform & Vectorscope (wfm.s5p) PB1 self-heal, opacity pulse & HDMI rect tests"),
     ("custom", "L2", " ~6s", "6 5-plugin custom suite (lut17 + v_patch + wfm + cinhud + dualiso) tests"),

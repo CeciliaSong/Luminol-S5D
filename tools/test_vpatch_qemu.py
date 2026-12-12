@@ -279,6 +279,67 @@ def og_snapshot(g) -> list[bytes]:
     return [g.rmem(va, n) for va, n in OG_SPANS]
 
 
+# 3K Open Gate 59.94p (C4K 59.94p slot 0x008B), data from rileydeacon/s5-unlocker v2.4 (MIT)
+K3_DATA = [
+    (0x06A08840, 0x1000, 0x0B40), (0x06A08844, 0x0870, 0x0780), (0x06A08874, 0x43, 0x3C),
+    (0x06A0887C, 0x44, 0x3C), (0x06A08880, 0x4300, 0x2A30), (0x06A10454, 0x00400002, 0x00300002),
+    (0x06A10498, 0x00110011, 0x000F000F), (0x06A1049C, 0x11, 0x0F), (0x06A1052C, 0x0800, 0x0600),
+    (0x06A10530, 0x0870, 0x0780), (0x06A10534, 0x1000, 0x0B40), (0x06A10538, 0x0870, 0x0780),
+    (0x06A1054C, 0x0800, 0x0600), (0x06A10554, 0x0800, 0x0540), (0x06A10558, 0x0870, 0x0780),
+    (0x06A1055C, 0x1000, 0x0B40), (0x06A10560, 0x0870, 0x0780), (0x06A105B4, 0x0800, 0x0600),
+    (0x06A105B8, 0x0870, 0x0780), (0x06A105BC, 0x0800, 0x0540), (0x06A105C0, 0x0870, 0x0780),
+    (0x08AA5610, 1, 2),
+]
+K3_SITES = (0x0649F870, 0x0649E096, 0x0679FA9A, 0x0653D232, 0x0656E026, 0x066DF866, 0x06794EB4,
+            0x077C1820, 0x0656E05E, 0x066DF93E, 0x06794F36, 0x077C20E4, 0x0653D5E8, 0x0653D2AE, 0x0653D95E)
+K3_LABEL = 0x074DBFFA
+K3_ROM_AREA = 0x070C5FC8  # .data init image (redline): must never change
+A_QID, A_FMT, A_OVRF = 0x08CC553A, 0x08CC4B76, 0x08CC59E6
+
+
+def k3_snapshot(g) -> list[bytes]:
+    return ([g.rmem(va, 4) for va, _, _ in K3_DATA] + [g.rmem(va, 4) for va in K3_SITES]
+            + [g.rmem(K3_LABEL, 46), g.rmem(K3_ROM_AREA, 4)])
+
+
+def k3_label(g) -> str:
+    return g.rmem(K3_LABEL, 46).decode("utf-16le").split("\x00", 1)[0]
+
+
+def bw_target(g, site: int) -> int | None:
+    h0, h1 = struct.unpack("<HH", g.rmem(site, 4))
+    if (h0 & 0xF800) != 0xF000 or (h1 & 0xD000) != 0x9000:
+        return None
+    s = (h0 >> 10) & 1
+    i1 = 1 - (((h1 >> 13) & 1) ^ s)
+    i2 = 1 - (((h1 >> 11) & 1) ^ s)
+    off = (s << 24) | (i1 << 23) | (i2 << 22) | ((h0 & 0x3FF) << 12) | ((h1 & 0x7FF) << 1)
+    if s:
+        off -= 1 << 25
+    return (site + 4 + off) & 0xFFFFFFFF
+
+
+def run_site(g, h, pc: int, stop: int, regs: dict[int, int], flags: int = 0, sp: int = 0x0A002F00):
+    """Run firmware from pc to stop with given r0..r12 and NZCV; returns (regs r0..r12, cpsr, sp)."""
+    for n, v in regs.items():
+        if n >= 4:
+            g.wreg(n, v)
+    g.wreg(25, (g.rreg(25) & 0x0FFFFFFF) | (flags << 28))
+    g.bp(stop)
+    try:
+        vq.run_thumb(g, pc, sp, {stop}, h, r0=regs.get(0, 0), r1=regs.get(1, 0),
+                     r2=regs.get(2, 0), r3=regs.get(3, 0), lr=RET_TRAP)
+    finally:
+        g.unbp(stop)
+    return [g.rreg(i) for i in range(13)], g.rreg(25), g.rreg(13)
+
+
+def set_qid(g, qid: int, fmt: int = 6, ovrf: int = 0) -> None:
+    g.wmem(A_QID, struct.pack("<H", qid))
+    g.wmem(A_FMT, bytes([fmt]))
+    g.wmem(A_OVRF, bytes([ovrf]))
+
+
 def clear_all_hw_guard_flags(g: vq.GDB) -> None:
     for va in (
         ADDR_REC_DIAL_MODE, ADDR_GUARD_MODE7, ADDR_HIGH_CAP_FLAG,
@@ -829,8 +890,105 @@ def main() -> None:
             key(K_DOWN); key(0x00)                      # back to Row 3
             print("[PASS] QEMU Test 12 (6K OG Oversample: fingerprint abort, 4.2K/3.84K + 100M, rec lock, OFF/ON byte-exact): PASS!")
 
-            # Row 8: Refresh Action
-            for _ in range(5):
+            # Test 13: 3K Open Gate 59.94p in the C4K 59.94p slot (row 6, default OFF)
+            k3_stock = k3_snapshot(g)
+            assert k3_label(g) == "4096x2160(17:9),59.94p", f"Stock 3K label: {k3_label(g)!r}"
+            assert all(ru32(g, va) == st for va, st, _ in K3_DATA), "3K data not stock at boot (default OFF)"
+            for _ in range(3):
+                key(K_DOWN); key(0x00)                  # Row 6: 3K OG 59.94p
+            bad_va = 0x06A10530
+            g.wmem(bad_va, struct.pack("<I", 0x12345678))
+            key(K_CENTER); key(0x00)                    # OFF -> ON (refused)
+            assert "不符" in get_active_toast(g, h, get_toast_fn)
+            g.wmem(bad_va, struct.pack("<I", 0x0870))
+            assert k3_snapshot(g) == k3_stock, "3K mismatch must not write anything"
+            key(K_CENTER); key(0x00)                    # -> OFF (no-op)
+            key(K_CENTER); key(0x00)                    # -> ON
+            assert "C4K 59.94p" in get_active_toast(g, h, get_toast_fn)
+            for va, _, new in K3_DATA:
+                assert ru32(g, va) == new, f"3K data @0x{va:08X} not applied"
+            assert ru32(g, 0x06A08840 | 0x80000000) == 0x0B40, "3K: high-VA alias stale"
+            assert k3_label(g) == "2880x1920(3:2),59.94p", f"3K label: {k3_label(g)!r}"
+            assert g.rmem(K3_ROM_AREA, 4) == k3_stock[-1], "Redline .data init image must never be written"
+            plug_lo = min(bw_target(g, s) or 0 for s in K3_SITES)
+            for site in K3_SITES:
+                t = bw_target(g, site)
+                assert t is not None and abs(t - plug_lo) < 0x1000, f"3K site 0x{site:08X} not a B.W into the stub block"
+
+            # Execute every hooked site: QID 0x008B gets the 3K value, anything else the stock one
+            lut = [ru32(g, 0x06FB0820 + 4 * i) for i in range(64)]
+            i12 = lut.index(0x12)
+            for qid, fmt, ovrf, exp in ((0x8B, 6, 0, 7), (0x8A, 6, 0, 0x12), (0x8B, 7, 0, 0x12), (0x8B, 7, 1, 7)):
+                set_qid(g, qid, fmt, ovrf)
+                if ovrf:
+                    g.wmem(0x08CC5A06, struct.pack("<H", qid))
+                _, r0 = vq.run_thumb(g, 0x0649F870, 0x0A002F00, {RET_TRAP}, h, r0=i12, lr=RET_TRAP)
+                assert r0 == exp, f"LUT hook qid=0x{qid:X} fmt={fmt} ovrf={ovrf}: got 0x{r0:X}"
+            set_qid(g, 0x8B)
+            _, r0 = vq.run_thumb(g, 0x0649F870, 0x0A002F00, {RET_TRAP}, h, r0=0, lr=RET_TRAP)
+            assert r0 == lut[0], "LUT hook must pass other sensor modes through"
+
+            movw_cases = [  # (site, resume, rd, new, stock)
+                (0x0656E026, 0x0656E02A, 7, 1920, 2160), (0x066DF866, 0x066DF86A, 10, 1920, 2160),
+                (0x06794EB4, 0x06794EB8, 11, 1920, 2160), (0x077C1820, 0x077C1824, 2, 960, 1080),
+                (0x0656E05E, 0x0656E062, 0, 2880, 4096), (0x066DF93E, 0x066DF942, 0, 2880, 4096),
+                (0x06794F36, 0x06794F3A, 4, 2880, 4096), (0x077C20E4, 0x077C20E8, 1, 2880, 4096),
+                (0x0653D5E8, 0x0653D5EC, 2, 4000, 3168), (0x0653D2AE, 0x0653D2B2, 6, 2880, 4096),
+            ]
+            seed = {i: 0x1111 * (i + 1) for i in range(13)}
+            for site, resume, rd, new, stock in movw_cases:
+                for qid, exp, nzcv in ((0x8B, new, 0x6), (0x8C, stock, 0x9)):
+                    set_qid(g, qid)
+                    regs, cpsr, sp = run_site(g, h, site, resume, seed, flags=nzcv)
+                    assert regs[rd] == exp, f"0x{site:08X} qid=0x{qid:X}: r{rd}={regs[rd]} want {exp}"
+                    assert (cpsr >> 28) == nzcv, f"0x{site:08X}: flags clobbered ({cpsr >> 28:X} != {nzcv:X})"
+                    assert sp == 0x0A002F00, f"0x{site:08X}: stack imbalance"
+                    for i in range(13):
+                        if i != rd:
+                            assert regs[i] == seed[i], f"0x{site:08X}: r{i} clobbered"
+            for qid, exp in ((0x8B, 0x7777), (0x90, 1088)):     # live-view crop height: r4 = r7
+                set_qid(g, qid)
+                regs, cpsr, sp = run_site(g, h, 0x0653D95E, 0x0653D962, {**seed, 7: 0x7777}, flags=0x2)
+                assert regs[4] == exp and (cpsr >> 28) == 0x2 and sp == 0x0A002F00, f"lvh qid=0x{qid:X}"
+            scratch = 0x0A002E00
+            for qid, wh in ((0x8B, (6000, 4000)), (0x8A, (4128, 2176))):  # crop size -> resume at pop
+                set_qid(g, qid)
+                g.wmem(scratch, b"\x00" * 8)
+                run_site(g, h, 0x0653D232, 0x0653D23E, {**seed, 4: scratch})
+                assert struct.unpack("<II", g.rmem(scratch, 8)) == wh, f"crop qid=0x{qid:X}"
+            for qid, w2, exp in ((0x8B, 0x40, 0x2C), (0x8B, 0x20, 0x2C), (0x8B, 0x33, 0x33), (0x8A, 0x40, 0x40)):
+                set_qid(g, qid)
+                g.wmem(scratch, struct.pack("<I", w2))
+                g.wmem(0x0A002F00, struct.pack("<IIII", 0, 0, 0, RET_TRAP | 1))
+                _, r0 = vq.run_thumb(g, 0x0649E096, 0x0A002F00, {RET_TRAP}, h, r0=0, r1=scratch, lr=RET_TRAP)
+                assert r0 == exp, f"w2 qid=0x{qid:X} 0x{w2:X}: got 0x{r0:X}"
+            ui_mode = g.rmem(0x08A9288C, 2)
+            g.wmem(0x08A9288C, struct.pack("<H", 0x1000))
+            for qid, r1_in, exp in ((0x8B, 0x00090010, 0x00020003), (0x8B, 0x00870100, 0x00020003),
+                                    (0x8B, 0x00040003, 0x00040003), (0x8A, 0x00090010, 0x00090010)):
+                set_qid(g, qid)
+                regs, _, sp = run_site(g, h, 0x0679FA9A, 0x0679FA9E, {**seed, 1: r1_in})
+                assert regs[1] == exp and sp == 0x0A002F00 - 24, f"lv qid=0x{qid:X} r1=0x{r1_in:X}: 0x{regs[1]:X}"
+                assert regs[0] == seed[0] and regs[2] == seed[2] and regs[3] == seed[3], "lv: r0/r2/r3 clobbered"
+            g.wmem(0x08A9288C, ui_mode)
+            set_qid(g, 0x8B)
+            regs, _, _ = run_site(g, h, 0x0679FA9A, 0x0679FA9E, {**seed, 1: 0x00090010})
+            assert regs[1] == 0x00090010 or ui_mode != b"\x00\x10", "lv must ignore non-video UI state"
+
+            # Recording lock, OFF byte-exact, ON again (left ON for the dram_sleep test)
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x01")
+            key(K_CENTER); key(0x00)
+            assert k3_label(g) == "2880x1920(3:2),59.94p", "3K must not change while recording"
+            g.wmem(ADDR_OSD_MOVIE_REC, b"\x00")
+            key(K_CENTER); key(0x00)                    # -> OFF
+            assert k3_snapshot(g) == k3_stock, "3K OFF must restore everything byte-for-byte"
+            key(K_CENTER); key(0x00)                    # -> ON
+            assert ru32(g, 0x06A08840) == 0x0B40
+            print("[PASS] QEMU Test 13 (3K OG 59.94p: fingerprint abort, 22 data + label + 15 B.W sites, "
+                  "all stubs executed for 0x008B vs other/non-MOV QIDs, regs/flags/stack preserved, rec lock, OFF byte-exact): PASS!")
+
+            # Row 9: Refresh Action
+            for _ in range(3):
                 key(K_DOWN); key(0x00)
             vsd_a.pop("A:\\VPAT.LOG", None)
             key(K_CENTER); key(0x00)
@@ -881,6 +1039,7 @@ def main() -> None:
             assert g.rmem(ADDR_NEXT_MENU_TBL, 32) == next_tbl_before
             assert ru32(g, ADDR_REC_MAX_SEC) == 0x707, "0x08CC2048 not restored on dram_sleep!"
             assert og_snapshot(g) == og_stock, "6K OG oversample not restored on dram_sleep!"
+            assert k3_snapshot(g) == k3_stock, "3K OG not restored on dram_sleep!"
             print("[PASS] QEMU Test 7 (Power-Off 0x0644F9BE Teardown): ALL 6 hooks + 13 fmt + 6 VBV2 + live menu + timer 100% stock!")
 
         # ----------------------------------------------------------------------
@@ -963,13 +1122,13 @@ def main() -> None:
             assert all(ru32(g, va) == 182400 for va in VBV2_ADDRS)
             assert len(read_menu_entries(g)) == 34
 
-            # Verify UI status item (item_id=6, index 7 after the two OG rows) reports Hook failure (NEVER "锚点异常 11/11"!)
+            # Verify UI status item (item_id=6, index 8 after the two OG rows + 3K row) reports Hook failure (NEVER "锚点异常 11/11"!)
             status_buf_va = 0x0A003200
             active_out_va = 0x0A003280
             g.wmem(status_buf_va, b"\x00" * 64)
             vq.run_thumb(
                 g, fmt_item_fn & ~1, 0x0A002FF0, {RET_TRAP}, h,
-                r0=7, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
+                r0=8, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
             )
             st_text = read_cstr(g, status_buf_va, 64)
             assert "Hook挂接失败" in st_text and "锚点异常" not in st_text, (
@@ -1018,9 +1177,12 @@ def main() -> None:
             plg_base_e = led_e["records"][0]["load_base"]
             boot_guard_before = g.rmem(0x07202000, 16)
 
+            k3_stock_e = k3_snapshot(g)
             vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
-            for k in (0x00, K_DOWN, 0x00, K_CENTER, 0x00, K_CENTER, 0x00, 0x2000):
+            # row 1: 200M -> 265M; then row 6: 3K OG ON (its stubs live in the arena about to be wiped)
+            for k in (0x00, K_DOWN, 0x00, K_CENTER, 0x00, K_CENTER, 0x00,
+                      K_DOWN, 0x00, K_DOWN, 0x00, K_DOWN, 0x00, K_DOWN, 0x00, K_DOWN, 0x00, K_CENTER, 0x00, 0x2000):
                 pkt = bytearray(0x58)
                 struct.pack_into("<I", pkt, 4, k)
                 g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
@@ -1033,6 +1195,7 @@ def main() -> None:
             assert VP_PERSIST_TBL_VA + 0x640 <= p_rc12_live < VP_PERSIST_TBL_VA + VP_PERSIST_TBL_SIZE
             assert ru32(g, p_prof_live + 0x48) == 265_000_000
             persist_snap = g.rmem(VP_PERSIST_TBL_VA, VP_PERSIST_TBL_SIZE)
+            assert ru32(g, 0x06A08840) == 0x0B40 and bw_target(g, 0x0649F870) is not None, "3K OG not ON before unload"
 
             # Simulate a preempted lower-priority stock video task suspended inside a callback
             # (s_active_cbs == 1). Wrap s5_fw_rtos_dly_tsk (0x066C23E8) so that on the 3rd
@@ -1064,6 +1227,7 @@ def main() -> None:
 
             # Confirm plugin arena was genuinely zeroed by s5_plugin_mgr.c:562 AND all hooks/RAM restored!
             assert g.rmem(plg_base_e, 128) == b"\x00" * 128, "Plugin arena was not zeroed on s5_plugin_unload!"
+            assert k3_snapshot(g) == k3_stock_e, "3K OG B.W sites/data must be stock after hot-unload"
             for va, exp_b in hook_sites.items():
                 assert g.rmem(va, 4) == exp_b, f"Hook @ 0x{va:08X} not restored on s5_plugin_unload!"
             assert all(ru32(g, va) == 182400 for va in VBV2_ADDRS)
