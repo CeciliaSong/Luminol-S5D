@@ -68,6 +68,7 @@ SUITE_META = (
     ("hhrs",   "L2", " ~2s", "9 High Resolution handheld (8-frame IBIS + MODE2, RAM-only 16-frame experiment) + exposure range (hhrs.s5p) hook/restore tests"),
     ("lvcnd",  "L2", " ~3s", "9 Live View Composite running mean tests"),
     ("hwmon",  "L2", " ~2s", "8 device monitor (battery estimate, NTC temperatures, photos since charge) tests"),
+    ("sdfix",  "L2", " ~2s", "5 SD driver fix (playback remount guard, UHS-I current fallback, slot 1 cache, unload) tests"),
     ("safefmt","L2", " ~3s", "9 safe card format (DCIM only, depth guard, stock fall-through) tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
     ("allplg", "L2", " ~8s", "All built-in plugins co-load from one LIST.TXT (UI page/item table capacity guard)"),
@@ -77,7 +78,7 @@ SUITE_META = (
 ALL_SUITES = tuple(s[0] for s in SUITE_META)
 TIER_MAP = {
     "all": ALL_SUITES,
-    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "lvcnd", "safefmt", "hwmon", "devlink", "allplg"),
+    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "lvcnd", "safefmt", "hwmon", "sdfix", "devlink", "allplg"),
     "l3": ("pvc03v", "deploy"),
 }
 
@@ -187,6 +188,8 @@ def _build_suite_cmd(suite: str, args: argparse.Namespace, qemu_bin: Path) -> li
         return [sys.executable, str(TOOLS_DIR / "test_lvcnd_qemu.py"), *common]
     if suite == "hwmon":
         return [sys.executable, str(TOOLS_DIR / "test_hwmon_qemu.py"), *common]
+    if suite == "sdfix":
+        return [sys.executable, str(TOOLS_DIR / "test_sdfix_qemu.py"), *common]
     if suite == "safefmt":
         return [sys.executable, str(TOOLS_DIR / "test_safefmt_qemu.py"), *common]
     if suite == "devlink":

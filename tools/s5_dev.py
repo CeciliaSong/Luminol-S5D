@@ -264,15 +264,18 @@ class S5PtpClient:
             if n <= 0:
                 raise PtpError("USB Bulk OUT stalled / zero bytes written")
             off += n
-        # USB PTP Bulk requires a short/zero-length packet if transfer is exact multiple of wMaxPacketSize
-        mps = self.ep_out.wMaxPacketSize or 512
-        if len(data) > 0 and (len(data) % mps) == 0:
-            self.ep_out.write(b"", timeout=self.timeout_ms)
+        # PIMA 15740 sec. 7.1.1: a fixed-length PTP container ends at its exact byte count. A
+        # trailing ZLP after a 512 B-multiple transfer times out on DC-S5D, because the camera has
+        # already moved on to the Response phase (fix from LumiMod/Luminol PR #103, mide233).
 
     def _read_container(self) -> tuple[int, int, int, bytes]:
         """Read one full PTP Bulk-IN container -> (ctype, code, tid, payload)."""
         mps = self.ep_in.wMaxPacketSize or 512
         first_chunk = bytes(self.ep_in.read(max(mps, 16384), timeout=self.timeout_ms))
+        if not first_chunk:
+            # The camera ends an IN container whose length is a multiple of wMaxPacketSize with
+            # a ZLP; a read that already got the exact byte count leaves that ZLP pending here.
+            first_chunk = bytes(self.ep_in.read(max(mps, 16384), timeout=self.timeout_ms))
         if len(first_chunk) < 12:
             raise PtpError(f"Short PTP container header ({len(first_chunk)} B)")
         total_len, ctype, code, tid = struct.unpack_from("<IHHI", first_chunk, 0)
