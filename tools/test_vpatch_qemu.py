@@ -909,7 +909,7 @@ def main() -> None:
             key(K_DOWN); key(0x00)                      # back to Row 3
             print("[PASS] QEMU Test 12 (6K OG Oversample: fingerprint abort, 4.2K/3.84K + 100M, rec lock, OFF/ON byte-exact): PASS!")
 
-            # Test 13: 3K Open Gate enum (row 6, default 关): 48p / 60p·50p / 全部, PAL, self-heal
+            # Test 13: 3K Open Gate enum (row 6, default 关): 48p / 60p / 全部, PAL stays stock, self-heal
             k3_base = k3_snapshot(g)
             assert k3_label(g) == "4096x2160(17:9),59.94p", f"Stock 3K label: {k3_label(g)!r}"
             assert k3_stock(g, K3_60_U32) and k3_stock(g, K3_48_U32), "3K data not stock at boot"
@@ -937,7 +937,7 @@ def main() -> None:
             assert lut_mode(0x9D) == 7 and lut_mode(0x8B) == 0x12, "48p: LUT stub gating"
             assert into_plugin(0x0649F870), "LUT site must branch into the plugin"
 
-            key(K_CENTER); key(0x00)                    # -> 60p/50p
+            key(K_CENTER); key(0x00)                    # -> 60p
             assert k3_applied(g, K3_60_U32) and k3_stock(g, K3_48_U32), "60p mode tables"
             assert ru32(g, 0x06FB0778) == 0x06FAFCBC and ru32(g, 0x06FB077C) == 39, "DIR1 back to stock"
             assert ru32(g, 0x06A08840 | 0x80000000) == 2880, "3K: high-VA alias stale"
@@ -951,13 +951,13 @@ def main() -> None:
             vq.run_thumb(g, plg_base + off_heal_cb, 0x0A002F00, {RET_TRAP}, h, r0=0, r1=100000, lr=RET_TRAP)
             assert into_plugin(0x077C1820) and into_plugin(0x077C20E4), "PB3 VCL sites not self-healed"
 
-            # PAL: refresh action re-syncs to the system frequency -> 50p slot, 60p back to stock
+            # PAL: 50p is disabled in the lean build -> everything stock under PAL
             g.wmem(ADDR_SYS_FREQ_PAL, b"\x01")
             vq.run_thumb(g, plg_base + off_heal_cb, 0x0A002F00, {RET_TRAP}, h, r0=0, r1=200000, lr=RET_TRAP)
-            assert k3_applied(g, K3_50_U32) and k3_applied(g, K3_50_U16, u16=True), "PAL 50p not applied"
-            assert k3_stock(g, K3_60_U32), "60p tables must be stock under PAL"
-            assert k3_label(g, 0x074DC1F0).startswith("2880x1920"), k3_label(g, 0x074DC1F0)
-            assert lut_mode(0x8C) == 7 and lut_mode(0x8B) == 0x12
+            assert k3_stock(g, K3_50_U32) and k3_stock(g, K3_50_U16, u16=True), "PAL 50p must stay stock"
+            assert k3_stock(g, K3_60_U32) and k3_stock(g, K3_48_U32), "60p/48p tables must be stock under PAL"
+            assert k3_label(g, 0x074DC1F0).startswith("4096x2160"), k3_label(g, 0x074DC1F0)
+            assert lut_mode(0x8C) != 7 and lut_mode(0x8B) == 0x12
             g.wmem(ADDR_SYS_FREQ_PAL, b"\x00")
             vq.run_thumb(g, plg_base + off_heal_cb, 0x0A002F00, {RET_TRAP}, h, r0=0, r1=300000, lr=RET_TRAP)
             assert k3_applied(g, K3_60_U32) and k3_stock(g, K3_50_U32), "back to NTSC 60p"
@@ -972,10 +972,10 @@ def main() -> None:
             g.wmem(ADDR_OSD_MOVIE_REC, b"\x00")
             key(K_CENTER); key(0x00)                    # -> 关
             assert k3_snapshot(g) == k3_base, "3K 关 must restore everything byte-for-byte"
-            key(K_CENTER); key(0x00); key(K_CENTER); key(0x00)   # -> 60p/50p (left ON for Test 7)
+            key(K_CENTER); key(0x00); key(K_CENTER); key(0x00)   # -> 60p (left ON for Test 7)
             assert ru32(g, 0x06A08840) == 2880
             k3_stock_snap = k3_base
-            print("[PASS] QEMU Test 13 (3K OG 48p/60p/PAL 50p/全部: tables, DIR1/TG48 ptrs, labels, LUT stub gating, "
+            print("[PASS] QEMU Test 13 (3K OG 48p/60p/PAL stock/全部: tables, DIR1/TG48 ptrs, labels, LUT stub gating, "
                   "PB3 self-heal, rec lock, 关 byte-exact): PASS!")
 
             # Row 9: Refresh Action

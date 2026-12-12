@@ -11,7 +11,7 @@
  * Supported Modes (all opt-in, default OFF, 100% dynamically reversible):
  *   - NTSC 48.00p (QID 0x009D / 0x809D, pure addition, readout 14.8 ms)
  *   - NTSC 59.94p (QID 0x008B / 0x808B, repurposes C4K 59.94p slot, 12.4 ms)
- *   - PAL  50.00p (QID 0x008C / 0x808C, repurposes C4K 50.00p slot, 12.8 ms)
+ *   - PAL  50.00p (QID 0x008C / 0x808C): disabled in the lean build (never applied)
  *
  * Safety & Lifecycle Invariants:
  *   1. ZERO hardcoded 0x070DDxxx addresses: cloned DIR1 (41x20B) and 48.00p TG
@@ -118,7 +118,7 @@ typedef uint32_t (*orig_lv_aspect_fn)(uint32_t a0, uint32_t aspect, uint32_t a2)
 static const char *const VP_OG3K_LABELS[VP_OG3K_COUNT] = {
     "关",
     "48p",
-    "60p/50p",
+    "60p",
     "全部",
 };
 
@@ -1244,10 +1244,11 @@ static uint8_t vp_og3k_want_mask(int is_pal) {
         return 0u;
     if (s_og3k_mode == VP_OG3K_OFF)
         return 0u;
-    if (is_pal) {
-        return (s_og3k_mode == VP_OG3K_60P50P || s_og3k_mode == VP_OG3K_ALL)
-               ? (uint8_t)VP_OG3K_BIT_50 : 0u;
-    }
+    /* Lean build: PAL 50p is disabled (DC-S5D's stock Rec Quality list does not render under
+     * PAL, so the slot cannot be picked anyway). Under PAL every 3K mode stays stock; the 50p
+     * tables are kept only so a state written by an older build is still restored. */
+    if (is_pal)
+        return 0u;
     uint8_t m = 0u;
     if (s_og3k_mode == VP_OG3K_48P || s_og3k_mode == VP_OG3K_ALL)
         m |= (uint8_t)VP_OG3K_BIT_48;

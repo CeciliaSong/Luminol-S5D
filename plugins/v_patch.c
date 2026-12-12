@@ -2009,8 +2009,8 @@ int s5_plugin_init(const S5CoreApi *api) {
             .enum_labels = VP_OG3K_LABELS, .enum_count = VP_OG3K_COUNT,
             .ctx = &s_og3k_mode, .get_val = vp_get_i32, .set_val = vp_set_og3k_mode,
             .help = "全幅 3:2 像素合并读出，录 2880×1920 10-bit HEVC 200M\n"
-                    "48p：新增 48.00p 档（59.94Hz）。60p/50p：占用 C4K 59.94p / 50.00p 档\n"
-                    "开启期间被占用的 C4K 档不可用；需开启视频解锁；改完重选一次录制质量",
+                    "仅 59.94Hz。48p：新增 48.00p 档；60p：占用 C4K 59.94p 档\n"
+                    "开启期间 C4K 59.94p 不可用；需开启视频解锁；改完重选一次录制质量",
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
