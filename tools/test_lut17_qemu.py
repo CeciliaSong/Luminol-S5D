@@ -1957,7 +1957,7 @@ def main() -> None:
             pkt_b0_after = struct.unpack("<I", g.rmem(0x0A002FF0 + 0x48 + 4, 4))[0]
             assert pkt_b0_after == 0x00000100, f"Expected surgical strip 0x00000100, got 0x{pkt_b0_after:08X}"
 
-            # Open Luminol -> L1(LEFT) -> Plugin List(DOWN) -> 按键映射(DOWN) -> Row 0 (RIGHT) -> SET (Learn)
+            # Open Luminol -> L1(LEFT) -> Plugin List(DOWN) -> 按键映射(DOWN) -> Row 0 (RIGHT) -> SET (Minimal theme: Learn)
             vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
             vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
             assert phys_tick(b0=0) == 1

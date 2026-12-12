@@ -1029,6 +1029,11 @@ static void ui_adjust_item(S5UiHandle item, int dir, int is_set) {
         break;
     }
     case S5_UI_ENUM: {
+        /* Minimal theme has no list drawer: SET on an enum with an action runs it (key learn) */
+        if (is_set && sp->on_action) {
+            sp->on_action(sp->ctx);
+            break;
+        }
         int32_t cnt = (int32_t)ui_eff_enum_count(sp);
         if (cnt == 0) break;
         int32_t cur = sp->get_val ? sp->get_val(sp->ctx) : 0;
@@ -2033,6 +2038,15 @@ static const uint32_t k_bind_presets[] = {
     S5_KEY_ID_AF_MF,
 };
 #define K_BIND_PRESET_CNT ((uint32_t)(sizeof(k_bind_presets) / sizeof(k_bind_presets[0])))
+/* Native list picker: one label per preset (same text as the key table), plus a last entry that
+ * starts key learning; any binding that is not a plain preset (learned key or combo) shows there. */
+static const char *const k_bind_labels[] = {
+    "未绑定", "对焦点键", "Fn1/删除返回", "前Fn2键", "DISP键", "AF ON", "录像键", "LVF切换",
+    "镜头Fn", "摇杆按", "ISO键", "WB键", "曝光补偿", "手柄Fn", "AF/MF(旧位)", "按下按键绑定…",
+};
+#define K_BIND_LEARN_IDX K_BIND_PRESET_CNT
+_Static_assert(sizeof(k_bind_labels) / sizeof(k_bind_labels[0]) == K_BIND_PRESET_CNT + 1u,
+               "k_bind_labels must have one label per preset plus the learn entry");
 
 static void ui_sys_on_key_learn_dlg_res(void *ctx, int32_t btn_idx) {
     (void)ctx;
@@ -2094,11 +2108,17 @@ static int32_t ui_sys_get_action_preset(void *ctx) {
                 return (int32_t)i;
         }
     }
-    return 1;
+    return (int32_t)K_BIND_LEARN_IDX;
 }
+
+static void ui_sys_on_action_learn(void *ctx);
 
 static void ui_sys_set_action_preset(void *ctx, int32_t v) {
     S5KeyHandle ah = (S5KeyHandle)(intptr_t)ctx;
+    if (v == (int32_t)K_BIND_LEARN_IDX) {
+        ui_sys_on_action_learn(ctx);
+        return;
+    }
     uint32_t idx = (v >= 0 && (uint32_t)v < K_BIND_PRESET_CNT) ? (uint32_t)v : 0u;
     (void)s5_key_action_set_binding(ah, k_bind_presets[idx], 0u);
 }
@@ -2238,12 +2258,11 @@ void s5_ui_finalize_boot(void) {
                 for (uint32_t k = 0u; k < sizeof(act_row); ++k) ap[k] = 0u;
                 act_row.plugin_fourcc = S5_UI_FOURCC_SYS;
                 act_row.item_id       = (uint16_t)(0xF201u + i);
-                act_row.kind          = S5_UI_INT;
+                act_row.kind          = S5_UI_ENUM;
                 act_row.flags         = S5_UI_FLAG_HIGHLIGHT_ON;
                 act_row.label         = s5_key_action_get_label(ah);
-                act_row.int_min       = 0;
-                act_row.int_max       = (int16_t)(K_BIND_PRESET_CNT - 1u);
-                act_row.int_step      = 1;
+                act_row.enum_labels   = k_bind_labels;
+                act_row.enum_count    = (uint8_t)(K_BIND_PRESET_CNT + 1u);
                 act_row.ctx           = (void *)(intptr_t)ah;
                 act_row.get_val       = ui_sys_get_action_preset;
                 act_row.set_val       = ui_sys_set_action_preset;
