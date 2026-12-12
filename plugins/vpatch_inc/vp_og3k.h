@@ -1244,8 +1244,8 @@ static uint8_t vp_og3k_want_mask(int is_pal) {
         return 0u;
     if (s_og3k_mode == VP_OG3K_OFF)
         return 0u;
-    /* Lean build: PAL 50p is disabled (DC-S5D's stock Rec Quality list does not render under
-     * PAL, so the slot cannot be picked anyway). Under PAL every 3K mode stays stock; the 50p
+    /* Lean build: PAL 50p is disabled (on DC-S5D the Rec Quality list did not render under PAL,
+     * even with v_patch unloaded; cause not yet isolated, so the slot cannot be picked). Under PAL every 3K mode stays stock; the 50p
      * tables are kept only so a state written by an older build is still restored. */
     if (is_pal)
         return 0u;
