@@ -96,7 +96,6 @@ static S5UiHudSlot  s_huds[S5_UI_MAX_HUDS];
 static S5UiNavFrame s_nav[S5_UI_NAV_DEPTH];
 #ifndef S5_HOST_TEST
 static char         s_diag_buf[3072];
-static uint32_t     s_last_diag_flush_ms = 0u;
 #endif
 
 static int32_t  s_loading_owner = -1;
@@ -1610,16 +1609,10 @@ void s5_ui_on_poll_tick(uint32_t elapsed_ms) {
     if (need_redraw)
         ui_commit_now(force_redraw);
 
-#ifndef S5_HOST_TEST
-    if (g_ui_diag.need_flush && !s5_ui_is_rendering()) {
-        uint32_t dt_flush = g_ui_state.now_ms - s_last_diag_flush_ms;
-        if (s_last_diag_flush_ms == 0u || dt_flush >= 1500u) {
-            g_ui_diag.need_flush = 0u;
-            s_last_diag_flush_ms = g_ui_state.now_ms;
-            s5_ui_flush_diag_log();
-        }
-    }
-#endif
+    /* No SD write here: this runs inside the stock key-poll path (0x06642F5C). An automatic
+     * S5_UI.LOG flush after an LVF sleep/wake (EDST/ETRM events) hit the card while it was
+     * still re-initialising and held up shutter and AF until it finished. Events stay in the
+     * RAM ring (DevLink log 0); S5_UI.LOG is written when the Luminol menu closes. */
 }
 
 /* ========================= UNIFIED KV CONFIG PERSISTENCE ========================= */
@@ -3192,7 +3185,6 @@ void s5_ui_init(void) {
     s_touch_down = 0u;
     s_pending_touch = 0u;
     s_open_guard_until_ms = 0u;
-    s_last_diag_flush_ms = 0u;
     s_last_hw_ms = 0u;
     s_last_hb_ms = 0u;
     s_hw_ms_init = 0u;
