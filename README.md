@@ -47,6 +47,10 @@
 
   ![Live ND 示意：原厂取较亮 vs Luminol 平均](docs/images/livend_diagram.png)
 
+  ![Live ND 实拍：冰岛海边结霜的溪流](docs/images/livend_sample_iceland.jpg)
+
+  DC-S5D 实拍样张（冰岛，Live ND 平均模式）：溪水和云被平均成连续的拖影，结霜的草和石头仍然清晰。
+
 - **手持高分辨率（`hhrs.s5p`）**：在原厂 8 帧高分辨率流程上打开类似 S5II 的手持模式，并扩展可用曝光范围（更长快门、更高 ISO）。原厂为 S5II 预留的 16 帧手持合成在 DC-S5D 上实测会卡死在合成阶段（硬件不支持），已移除。
 - **机内直出 LUT（`lut17.s5p`）**：
   - 取景时按快捷键（默认 AF 模式键，可改为 REC / Fn2 / DISP / Fn1）弹出**仿原厂「照片格调」样式的 LUT 选择条**：后拨轮切 LUT、前拨轮调强度，SET 或半按快门确认，返回键取消并恢复原值；选择会自动存盘，关机重开后保持。
