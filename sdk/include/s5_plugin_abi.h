@@ -270,6 +270,21 @@ int      s5_plugin_register_deinit(s5_plugin_deinit_fn deinit_fn);
 int      s5_plugin_hot_load(const char *name, const uint8_t *s5p_buf, uint32_t s5p_len,
                             uint32_t *out_slot, uint32_t *out_load_base, int32_t *out_init_rc);
 int      s5_plugin_unload(const char *name);
+
+/* In-camera plugin switch (Core only, not part of S5CoreApi) */
+#define S5_PLG_LIST_MAX           24u
+#define S5_PLG_LIST_OFF           0u   /* not running, stays off */
+#define S5_PLG_LIST_ON            1u   /* running, stays on */
+#define S5_PLG_LIST_ON_NEXT       2u   /* loads at the next power-on */
+#define S5_PLG_LIST_OFF_NEXT      3u   /* still running (e.g. recording), off from the next power-on */
+#define S5_PLG_LIST_ERROR         4u   /* listed but failed to load */
+uint32_t    s5_plugin_list_count(void);
+const char *s5_plugin_list_name(uint32_t i);
+int         s5_plugin_list_get(uint32_t i);
+uint32_t    s5_plugin_list_state(uint32_t i, uint8_t *out_status);
+void        s5_plugin_list_set(uint32_t i, int on);
+void        s5_plugin_list_service(void);
+int         s5_plugin_list_save(void);
 void     s5_plugin_deinit_all(void);
 int32_t  s5_plugin_find_owner_by_pc(uintptr_t pc);
 uint32_t s5_plugin_arena_free_bytes(void);

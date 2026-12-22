@@ -11,6 +11,8 @@
  */
 #include "s5_plugin_abi.h"
 #include "s5_sdk.h"
+#include "s5_ui_abi.h"
+#include "common/s5_bits.h"
 
 #define S5_LEDGER_MAGIC     0x474C5053u /* "SPLG" */
 #define S5_ARENA_MAX_SPANS  32u         /* >= S5_PLUGIN_MAX_COUNT + S5_PLUGIN_ARENA_SEG_COUNT */
@@ -39,6 +41,20 @@ static char             s_list_buf[2048];
 static S5FreeSpan       s_free_spans[S5_ARENA_MAX_SPANS];
 static S5PluginSlotMeta s_slot_meta[S5_PLUGIN_MAX_COUNT];
 static int32_t          s_loading_slot = -1;
+
+/* In-camera plugin switch: every plugin line of LIST.TXT, enabled or "#"-commented, in file order */
+typedef struct {
+    char    name[S5_PLUGIN_NAME_MAX];
+    uint8_t boot_on;   /* listed (not commented) at power-on */
+    uint8_t want_on;   /* state to write back to LIST.TXT */
+    uint8_t unload;    /* hot-unload requested from the menu */
+    uint8_t pad;
+} S5PlgListEnt;
+static S5PlgListEnt     s_lst[S5_PLG_LIST_MAX];
+static uint32_t         s_lst_cnt = 0u;
+static volatile uint8_t s_lst_dirty = 0u;
+static volatile uint8_t s_lst_unload_pending = 0u;
+static char             s_list_out[2304];
 
 /* ============================================================================
  * 3-Segment Best-Fit Coalescing RWX Arena Allocator (1,012 KiB Total)
@@ -391,6 +407,35 @@ static int plg_load_one(uint8_t drive_idx, uint8_t slot_idx, const char *name,
     return 0;
 }
 
+/* First token of one LIST.TXT line. Returns 1 for a plugin entry: a plain name, or a "#" line
+ * whose first token ends in ".s5p" (*commented = 1). Rejects paths and "..". */
+static int plg_list_line_token(const char *buf, uint32_t a, uint32_t b, char *out, int *commented) {
+    while (a < b && (buf[a] == ' ' || buf[a] == '\t')) a++;
+    if (a >= b) return 0;
+    *commented = 0;
+    if (buf[a] == '#') {
+        *commented = 1;
+        while (a < b && (buf[a] == '#' || buf[a] == ' ' || buf[a] == '\t')) a++;
+    }
+    uint32_t e = a;
+    while (e < b && buf[e] != ' ' && buf[e] != '\t' && buf[e] != '#') e++;
+    uint32_t n = e - a;
+    if (n == 0u || n >= S5_PLUGIN_NAME_MAX) return 0;
+    for (uint32_t i = 0u; i < n; ++i) {
+        char c = buf[a + i];
+        if (c == '/' || c == '\\' || c == ':') return 0;
+        if (c == '.' && i + 1u < n && buf[a + i + 1u] == '.') return 0;
+        out[i] = c;
+    }
+    out[n] = '\0';
+    if (*commented) {
+        if (n < 5u) return 0;
+        const char *x = out + n - 4u;
+        if (!(x[0] == '.' && (x[1] | 0x20) == 's' && x[2] == '5' && (x[3] | 0x20) == 'p')) return 0;
+    }
+    return 1;
+}
+
 int s5_plugin_mgr_load_list(void) {
     if (!s_core_api) return -1;
 
@@ -425,50 +470,53 @@ int s5_plugin_mgr_load_list(void) {
         pos = 3u;
     }
 
-    /* Pass 1: Parse & deduplicate ALL enabled mod names from LIST.TXT first */
-    const char *enabled_ptrs[S5_PLUGIN_MAX_COUNT];
-    while (pos < list_len && g_plugin_ledger.listed_count < S5_PLUGIN_MAX_COUNT) {
+    /* Pass 1: Parse & deduplicate ALL enabled mod names from LIST.TXT first.
+     * A plugin line is its first token ("lut17.s5p  # note" -> "lut17.s5p"); a "#"-commented
+     * line whose first token ends in ".s5p" is a plugin that is switched off: it is not loaded,
+     * but it is listed in the in-camera plugin switch and its saved settings are kept. */
+    const char *enabled_ptrs[S5_PLUGIN_MAX_COUNT + S5_PLG_LIST_MAX];
+    uint32_t keep_cnt = 0u;
+    s_lst_cnt = 0u;
+    s_lst_dirty = 0u;
+    s_lst_unload_pending = 0u;
+    while (pos < list_len) {
         uint32_t line_start = pos;
         while (pos < list_len && s_list_buf[pos] != '\n' && s_list_buf[pos] != '\r') pos++;
         uint32_t line_end = pos;
         while (pos < list_len && (s_list_buf[pos] == '\n' || s_list_buf[pos] == '\r')) pos++;
 
-        /* Trim leading/trailing spaces & tabs */
-        while (line_start < line_end && (s_list_buf[line_start] == ' ' || s_list_buf[line_start] == '\t')) line_start++;
-        while (line_end > line_start && (s_list_buf[line_end - 1u] == ' ' || s_list_buf[line_end - 1u] == '\t')) line_end--;
-
-        if (line_start >= line_end || s_list_buf[line_start] == '#')
+        char fname[S5_PLUGIN_NAME_MAX];
+        int commented = 0;
+        if (!plg_list_line_token(s_list_buf, line_start, line_end, fname, &commented))
             continue;
 
-        /* Extract clean filename & reject path traversal characters */
-        uint32_t nlen = line_end - line_start;
-        if (nlen >= S5_PLUGIN_NAME_MAX) continue;
-        char fname[S5_PLUGIN_NAME_MAX];
-        int bad = 0;
-        for (uint32_t i = 0u; i < nlen; ++i) {
-            char c = s_list_buf[line_start + i];
-            if (c == '/' || c == '\\' || c == ':') bad = 1;
-            if (c == '.' && i + 1u < nlen && s_list_buf[line_start + i + 1u] == '.') bad = 1;
-            fname[i] = c;
-        }
-        fname[nlen] = '\0';
-        if (bad || plg_strlen(fname) == 0u) continue;
-
-        /* Deduplicate identical plugin entries */
+        /* Deduplicate identical plugin entries (first occurrence wins) */
         int dup = 0;
-        for (uint32_t k = 0u; k < g_plugin_ledger.listed_count; ++k) {
-            if (plg_streq_ci(g_plugin_ledger.records[k].name, fname)) { dup = 1; break; }
+        for (uint32_t k = 0u; k < s_lst_cnt; ++k) {
+            if (plg_streq_ci(s_lst[k].name, fname)) { dup = 1; break; }
         }
         if (dup) continue;
 
-        uint8_t idx = g_plugin_ledger.listed_count++;
-        plg_strcpy_lim(g_plugin_ledger.records[idx].name, fname, S5_PLUGIN_NAME_MAX);
-        enabled_ptrs[idx] = g_plugin_ledger.records[idx].name;
+        if (!commented) {
+            if (g_plugin_ledger.listed_count >= S5_PLUGIN_MAX_COUNT) continue;
+            uint8_t idx = g_plugin_ledger.listed_count++;
+            plg_strcpy_lim(g_plugin_ledger.records[idx].name, fname, S5_PLUGIN_NAME_MAX);
+            enabled_ptrs[keep_cnt++] = g_plugin_ledger.records[idx].name;
+        }
+        if (s_lst_cnt < S5_PLG_LIST_MAX) {
+            S5PlgListEnt *e = &s_lst[s_lst_cnt++];
+            plg_strcpy_lim(e->name, fname, S5_PLUGIN_NAME_MAX);
+            e->boot_on = commented ? 0u : 1u;
+            e->want_on = e->boot_on;
+            e->unload  = 0u;
+            if (commented)
+                enabled_ptrs[keep_cnt++] = e->name;
+        }
     }
 
     /* Strategy A: Immediately delete all saved user data for mods NOT listed in LIST.TXT
      * (and atomically scrub both A/B slots on SD) BEFORE plugins run s5_plugin_init()! */
-    (void)s5_kv_prune_disabled(enabled_ptrs, g_plugin_ledger.listed_count);
+    (void)s5_kv_prune_disabled(enabled_ptrs, keep_cnt);
 
     /* Pass 2: Load, relocate, verify, and initialize each listed plugin in exact LIST.TXT order */
     plg_reset_arenas();
@@ -587,6 +635,141 @@ int s5_plugin_unload(const char *name) {
     int slot = plg_find_slot_by_name(name);
     if (slot < 0) return S5_ERR_INVAL;
     return plg_unload_slot_internal((uint32_t)slot, 0);
+}
+
+/* ============================================================================
+ * In-camera plugin switch (Luminol -> Plugin List)
+ *   Off: hot-unload now (unless recording) and comment the line out in LIST.TXT.
+ *   On : uncomment the line; loads at the next power-on (no in-camera hot-load:
+ *        boot order decides the hook chain, and some plugins only set up at boot).
+ *   LIST.TXT is written once, when the Luminol menu closes.
+ * ============================================================================ */
+#define S5_VA_OSD_MOVIE_REC 0x0B3939D8u /* u8: 1 while a movie is recording (same flag v_patch reads) */
+
+uint32_t s5_plugin_list_count(void) { return s_lst_cnt; }
+
+const char *s5_plugin_list_name(uint32_t i) {
+    return (i < s_lst_cnt) ? s_lst[i].name : "";
+}
+
+int s5_plugin_list_get(uint32_t i) {
+    return (i < s_lst_cnt && s_lst[i].want_on) ? 1 : 0;
+}
+
+/* S5_PLG_LIST_* state for the menu row */
+uint32_t s5_plugin_list_state(uint32_t i, uint8_t *out_status) {
+    if (out_status) *out_status = S5_PLG_UNLOADED;
+    if (i >= s_lst_cnt) return S5_PLG_LIST_OFF;
+    const S5PlgListEnt *e = &s_lst[i];
+    int slot = plg_find_slot_by_name(e->name);
+    uint8_t st = (slot >= 0) ? g_plugin_ledger.records[slot].status : S5_PLG_UNLOADED;
+    if (out_status) *out_status = st;
+    int running = (st == S5_PLG_OK);
+    if (e->want_on) {
+        if (running) return S5_PLG_LIST_ON;
+        if (e->boot_on && slot >= 0 && st != S5_PLG_UNLOADED) return S5_PLG_LIST_ERROR;
+        return S5_PLG_LIST_ON_NEXT;
+    }
+    return running ? S5_PLG_LIST_OFF_NEXT : S5_PLG_LIST_OFF;
+}
+
+void s5_plugin_list_set(uint32_t i, int on) {
+    if (i >= s_lst_cnt) return;
+    S5PlgListEnt *e = &s_lst[i];
+    uint8_t v = on ? 1u : 0u;
+    if (e->want_on == v) return;
+    e->want_on = v;
+    s_lst_dirty = 1u;
+    if (!v) {
+        int slot = plg_find_slot_by_name(e->name);
+        if (slot >= 0 && g_plugin_ledger.records[slot].status == S5_PLG_OK &&
+            *(const volatile uint8_t *)(uintptr_t)S5_VA_OSD_MOVIE_REC == 0u) {
+            e->unload = 1u;
+            s5_dmb_sy();
+            s_lst_unload_pending = 1u;
+        }
+    } else {
+        e->unload = 0u;
+    }
+}
+
+/* Runs requested hot-unloads. Call only outside UI callbacks, from a Core hook that is head of
+ * its chain (the key-poll gate), so no unloaded plugin code is on the stack. */
+void s5_plugin_list_service(void) {
+    if (!s_lst_unload_pending) return;
+    if (s5_ui_is_cb_active()) return;
+    s_lst_unload_pending = 0u;
+    s5_dmb_sy();
+    for (uint32_t i = 0u; i < s_lst_cnt; ++i) {
+        S5PlgListEnt *e = &s_lst[i];
+        if (!e->unload) continue;
+        e->unload = 0u;
+        if (e->want_on) continue;
+        if (*(const volatile uint8_t *)(uintptr_t)S5_VA_OSD_MOVIE_REC != 0u) continue;
+        (void)s5_plugin_unload(e->name);
+    }
+}
+
+static void plg_out_put(uint32_t *n, const char *src, uint32_t len) {
+    for (uint32_t i = 0u; i < len && *n + 1u < sizeof(s_list_out); ++i)
+        s_list_out[(*n)++] = src[i];
+}
+
+/* Writes LIST.TXT back with switched lines toggled; every other line is kept byte for byte. */
+int s5_plugin_list_save(void) {
+    if (!s_lst_dirty) return 0;
+    if (!g_plugin_ledger.list_found) return S5_ERR_INVAL;
+    static const char *const LIST_PATHS[2] = { "A:\\MODS\\LIST.TXT", "B:\\MODS\\LIST.TXT" };
+    const char *path = LIST_PATHS[g_plugin_ledger.list_drive ? 1 : 0];
+    uint32_t len = 0u;
+    if (s5_file_read_all(path, s_list_buf, (uint32_t)(sizeof(s_list_buf) - 1u), &len) != S5_OK)
+        return S5_ERR_IO;
+    s_list_buf[len] = '\0';
+
+    uint32_t n = 0u, pos = 0u;
+    uint8_t seen[S5_PLG_LIST_MAX];
+    for (uint32_t k = 0u; k < S5_PLG_LIST_MAX; ++k) seen[k] = 0u;
+    while (pos < len) {
+        uint32_t a = pos;
+        while (pos < len && s_list_buf[pos] != '\n' && s_list_buf[pos] != '\r') pos++;
+        uint32_t b = pos;
+        while (pos < len && (s_list_buf[pos] == '\n' || s_list_buf[pos] == '\r')) pos++;
+
+        char tok[S5_PLUGIN_NAME_MAX];
+        int commented = 0;
+        int hit = -1;
+        if (plg_list_line_token(s_list_buf, a, b, tok, &commented)) {
+            for (uint32_t k = 0u; k < s_lst_cnt; ++k) {
+                if (!seen[k] && plg_streq_ci(s_lst[k].name, tok)) { hit = (int)k; break; }
+            }
+        }
+        if (hit >= 0) {
+            seen[hit] = 1u;
+            int want = s_lst[hit].want_on ? 1 : 0;
+            if (want && commented) {
+                uint32_t c = a;                                      /* "# x.s5p  # note" -> "x.s5p  # note" */
+                while (c < b && (s_list_buf[c] == ' ' || s_list_buf[c] == '\t')) c++;
+                while (c < b && s_list_buf[c] == '#') c++;
+                while (c < b && (s_list_buf[c] == ' ' || s_list_buf[c] == '\t')) c++;
+                plg_out_put(&n, s_list_buf + c, b - c);
+            } else if (!want && !commented) {
+                plg_out_put(&n, "# ", 2u);                           /* "x.s5p" -> "# x.s5p" */
+                plg_out_put(&n, s_list_buf + a, b - a);
+            } else {
+                plg_out_put(&n, s_list_buf + a, b - a);
+            }
+        } else {
+            plg_out_put(&n, s_list_buf + a, b - a);
+        }
+        plg_out_put(&n, s_list_buf + b, pos - b);                   /* original line break(s) */
+    }
+    if (n + 1u >= sizeof(s_list_out)) return S5_ERR_INVAL;          /* never write a truncated list */
+    int rc = s5_file_write_all(path, s_list_out, n);
+    if (rc == S5_OK) {
+        s_lst_dirty = 0u;
+        s5_ui_diag_event("PLST", n, s_lst_cnt, 0u);
+    }
+    return rc;
 }
 
 int s5_plugin_hot_load(const char *name, const uint8_t *s5p_buf, uint32_t s5p_len,

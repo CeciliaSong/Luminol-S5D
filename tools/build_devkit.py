@@ -589,6 +589,9 @@ def main() -> None:
                     "s5_devlink_handle_msg", "s5_plugin_hot_load", "s5_plugin_unload",
                     "s5_heap_init", "s5_heap_alloc", "s5_heap_free", "s5_heap_get_stats", "s5_heap_shutdown",
                     "s5_net_set_enabled", "s5_net_poll",
+                    "s5_plugin_list_count", "s5_plugin_list_set", "s5_plugin_list_state",
+                    "s5_plugin_list_service", "s5_plugin_list_save",
+                    "s5_kv_open_internal", "s5_kv_set_i32", "s5_kv_get_i32", "s5_kv_flush",
                 )
                 if k in mod_syms
             },

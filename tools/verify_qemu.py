@@ -1814,8 +1814,8 @@ def main() -> None:
             h[0x072A09B6] = create_path
             g.wmem(0x0B1C3D6C, osd_ready)
 
-            # Pop to Root (LEFT) -> UP x2 -> row 2 ("Plugin List") -> enter -> SET (lut17.s5p detail dialog)!
-            def_gate(0x01); def_gate(0x04); def_gate(0x04); def_gate(0x10)
+            # System Setup list (cursor on "UI Style") -> DOWN x2 -> "Reset Defaults" -> SET (Yes/No dialog)
+            def_gate(0x08); def_gate(0x08)
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             assert_inside_lcd_960x640("default_global")
@@ -1825,7 +1825,7 @@ def main() -> None:
             run_thumb(g, 0x064C3CDA, 0x0A002FF0, {RET_TRAP}, h, r0=1, r1=2, lr=RET_TRAP)
             assert canvas.snapshot_vg_state() == vg_def_pre
             canvas.save_png(out_png_dir / "s5_modal_dialog.png", crop=(960, 640))
-            touch(480, 377)  # Tap the rendered OK button.
+            touch(640, 377)  # Tap the rendered right-hand "No" button (left "Yes" would reset).
             assert read_ui_state(g, ui_state_addr)["dialog_open"] == 0
             assert c["orig_phys_disp"] == 0, f"Physical keys leaked to stock! leaked={c['orig_phys_disp']}"
 
@@ -1847,7 +1847,7 @@ def main() -> None:
             for field in ("visible", "nav_depth", "key_events"):
                 assert after_lvf[field] == before_lvf[field], field
 
-            # Pop back: Plugin List -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
+            # Pop back: System Setup -> Root (LEFT) -> Close menu (Q/0x2000) -> flushes S5_UI.LOG
             dispatch_input(touch_down)  # Start a contact on the overlay and keep it held during exit.
             def_gate(0x01); def_gate(0x2000)
             for event in (touch_move, touch_up):

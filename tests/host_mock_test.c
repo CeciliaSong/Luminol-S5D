@@ -596,7 +596,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_Q_MENU) == 1); /* cancel -> -1 */
     assert(s5_ui_is_dialog_open() == 0 && m_dlg_res == -1);
 
-    /* 3c. Hierarchy & Theme Switching: LIST -> LEFT (L1) -> DOWN ("Plugin List") -> RIGHT (LIST) -> SET (Detail Dialog) -> LEFT -> DOWN ("按键映射") -> DOWN ("System Setup") */
+    /* 3c. Hierarchy & Theme Switching: LIST -> LEFT (L1) -> DOWN ("Plugin List") -> RIGHT (LIST) -> SET (ON/OFF list) -> LEFT -> DOWN ("按键映射") -> DOWN ("System Setup") */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 (slot 0 tab) */
     s5_ui_get_rail_view(&rv);
     assert(rv.focus_zone == S5_UI_FOCUS_L1 && rv.l1_count == 4u && rv.has_l2 == 0u);
@@ -606,11 +606,15 @@ static void test_ui_framework(void) {
     assert(strcmp(s5_ui_get_page_title(rv.active_l1), "Plugin List") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (2 plugins!) */
     assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 2u);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* open lut17.s5p detail modal dialog */
-    assert(s5_ui_is_dialog_open() == 1);
-    assert(strcmp(s5_ui_get_active_dialog()->title, "lut17.s5p") == 0);
-    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* dismiss detail dialog */
-    assert(s5_ui_is_dialog_open() == 0);
+    /* lut17.s5p row is an ON/OFF switch: SET opens the native list on "ON" */
+    assert(s5_plugin_list_state(0u, 0) == S5_PLG_LIST_ON);
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);
+    assert(s5_ui_is_drawer_open() == 1 && s5_ui_get_active_drawer()->count == 2u);
+    assert(s5_ui_handle_key(S5_UI_KEY_UP) == 1);    /* -> OFF */
+    assert(s5_ui_handle_key(S5_UI_KEY_SET) == 1);   /* commit OFF */
+    assert(s5_ui_is_drawer_open() == 0 && s5_plugin_list_get(0u) == 0);
+    assert(s5_plugin_list_state(0u, 0) == S5_PLG_LIST_OFF_NEXT);
+    s5_plugin_list_set(0u, 1);                      /* restore for the rest of the test */
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("Plugin List") */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "按键映射" */
     s5_ui_get_rail_view(&rv);
@@ -913,6 +917,24 @@ int s5_plugin_unload(const char *name) {
 }
 
 uint32_t s5_plugin_arena_free_bytes(void) { return 524288u; }
+
+/* In-camera plugin switch mock: mirrors the ledger (every listed plugin is enabled) */
+static uint8_t s_mock_lst_want[S5_PLG_LIST_MAX] = { 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u, 1u };
+uint32_t s5_plugin_list_count(void) { return g_plugin_ledger.listed_count; }
+const char *s5_plugin_list_name(uint32_t i) {
+    return (i < g_plugin_ledger.listed_count) ? g_plugin_ledger.records[i].name : "";
+}
+int s5_plugin_list_get(uint32_t i) { return (i < S5_PLG_LIST_MAX) ? s_mock_lst_want[i] : 0; }
+uint32_t s5_plugin_list_state(uint32_t i, uint8_t *out_status) {
+    uint8_t st = (i < g_plugin_ledger.listed_count) ? g_plugin_ledger.records[i].status : S5_PLG_UNLOADED;
+    if (out_status) *out_status = st;
+    if (i >= S5_PLG_LIST_MAX) return S5_PLG_LIST_OFF;
+    if (s_mock_lst_want[i]) return (st == S5_PLG_OK) ? S5_PLG_LIST_ON : S5_PLG_LIST_ON_NEXT;
+    return (st == S5_PLG_OK) ? S5_PLG_LIST_OFF_NEXT : S5_PLG_LIST_OFF;
+}
+void s5_plugin_list_set(uint32_t i, int on) { if (i < S5_PLG_LIST_MAX) s_mock_lst_want[i] = on ? 1u : 0u; }
+void s5_plugin_list_service(void) {}
+int s5_plugin_list_save(void) { return 0; }
 
 static S5PtpHdr v_ptp_cmd;
 static S5PtpHdr v_ptp_resp;

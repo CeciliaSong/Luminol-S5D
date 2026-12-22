@@ -129,7 +129,6 @@ static S5UiHelpView   s_help;
 static uint8_t        s_disp_sticky = 0u;
 
 static S5UiHandle     s_mgr_vis_ids[S5_UI_MAX_ITEMS];
-static char           s_plg_dlg_msg[S5_UI_DIALOG_MSG_MAX];
 static char           s_key_learn_msg[S5_UI_DIALOG_MSG_MAX];
 static char           s_key_toast_buf[S5_UI_TOAST_MAX];
 static S5KeyHandle    s_learn_target_act = S5_KEY_INVALID_HANDLE;
@@ -879,6 +878,7 @@ void s5_ui_close(int save_cfg) {
     g_ui_state.dialog_open = 0u;
     if (save_cfg && (g_ui_state.cfg_status == S5_UI_CFG_DIRTY || g_kv_state.dirty != 0u))
         (void)s5_ui_cfg_save();
+    (void)s5_plugin_list_save();
     g_ui_state.visible = 0u;
     s5_ui_diag_event("CLOS", (uint32_t)save_cfg, g_ui_state.render_count, g_ui_state.vg_err_cnt);
 #ifndef S5_HOST_TEST
@@ -1930,14 +1930,25 @@ static void ui_sys_fmt_global_summary(void *ctx, char *buf, uint32_t max_len) {
     ui_strcat_lim(buf, " loaded", max_len);
 }
 
-static int32_t ui_sys_get_plg_ok(void *ctx) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    return (rec && rec->status == S5_PLG_OK) ? 1 : 0;
+static const char *const k_plg_onoff_labels[] = { "OFF", "ON" };
+
+static int32_t ui_sys_get_plg_switch(void *ctx) {
+    return s5_plugin_list_get((uint32_t)(uintptr_t)ctx);
 }
 
-static void ui_sys_fmt_plg_status(void *ctx, char *buf, uint32_t max_len) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    ui_strcpy_lim(buf, rec ? ui_plg_status_text(rec->status) : "Unknown", max_len);
+static void ui_sys_set_plg_switch(void *ctx, int32_t v) {
+    s5_plugin_list_set((uint32_t)(uintptr_t)ctx, v ? 1 : 0);
+}
+
+static void ui_sys_fmt_plg_switch(void *ctx, char *buf, uint32_t max_len) {
+    uint8_t st = S5_PLG_UNLOADED;
+    switch (s5_plugin_list_state((uint32_t)(uintptr_t)ctx, &st)) {
+    case S5_PLG_LIST_ON:       ui_strcpy_lim(buf, "ON", max_len); break;
+    case S5_PLG_LIST_ON_NEXT:  ui_strcpy_lim(buf, "On at next power-on", max_len); break;
+    case S5_PLG_LIST_OFF_NEXT: ui_strcpy_lim(buf, "Off at next power-on", max_len); break;
+    case S5_PLG_LIST_ERROR:    ui_strcpy_lim(buf, ui_plg_status_text(st), max_len); break;
+    default:                   ui_strcpy_lim(buf, "OFF", max_len); break;
+    }
 }
 
 static void ui_sys_fmt_no_plg(void *ctx, char *buf, uint32_t max_len) {
@@ -1945,42 +1956,6 @@ static void ui_sys_fmt_no_plg(void *ctx, char *buf, uint32_t max_len) {
     ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "Empty LIST.TXT" : "No LIST.TXT", max_len);
 }
 
-static void ui_sys_on_plg_detail(void *ctx) {
-    const S5PluginRecord *rec = (const S5PluginRecord *)ctx;
-    if (!rec) return;
-
-    char nbuf[16];
-    s_plg_dlg_msg[0] = '\0';
-    ui_strcat_lim(s_plg_dlg_msg, "Status: ", sizeof(s_plg_dlg_msg));
-    ui_strcat_lim(s_plg_dlg_msg, ui_plg_status_text(rec->status), sizeof(s_plg_dlg_msg));
-
-    if (rec->status == S5_PLG_OK) {
-        ui_strcat_lim(s_plg_dlg_msg, "\nCode: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->payload_size);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, " B   BSS: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->bss_size);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, " B\nBase: ", sizeof(s_plg_dlg_msg));
-        ui_append_hex8(s_plg_dlg_msg, sizeof(s_plg_dlg_msg), rec->load_base);
-    } else {
-        ui_strcat_lim(s_plg_dlg_msg, "\nError: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)rec->status);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, "   RC: ", sizeof(s_plg_dlg_msg));
-        ui_fmt_int(nbuf, sizeof(nbuf), rec->init_rc);
-        ui_strcat_lim(s_plg_dlg_msg, nbuf, sizeof(s_plg_dlg_msg));
-        ui_strcat_lim(s_plg_dlg_msg, "\nCheck MODS\\LIST.TXT", sizeof(s_plg_dlg_msg));
-    }
-
-    S5UiDialogSpec dlg;
-    uint8_t *dp = (uint8_t *)&dlg;
-    for (uint32_t i = 0u; i < sizeof(dlg); ++i) dp[i] = 0u;
-    dlg.title    = rec->name;
-    dlg.message  = s_plg_dlg_msg;
-    dlg.btn_left = "OK";
-    (void)s5_ui_show_dialog(&dlg);
-}
 
 static void ui_sys_on_save_cfg(void *ctx) {
     (void)ctx;
@@ -2201,7 +2176,7 @@ void s5_ui_finalize_boot(void) {
      *   2. System Setup (UI Style / Save Settings / Reset Defaults / Active Plugins) */
     S5UiHandle l1_plgs = s5_ui_add_l1_tab("Plugin List", S5_UI_FOURCC_SYS);
     if (l1_plgs >= 0) {
-        if (g_plugin_ledger.listed_count == 0u) {
+        if (s5_plugin_list_count() == 0u) {
             static const S5UiItemSpec no_plg = {
                 .plugin_fourcc = S5_UI_FOURCC_SYS,
                 .item_id       = 0xF100u,
@@ -2211,21 +2186,22 @@ void s5_ui_finalize_boot(void) {
             };
             (void)s5_ui_register_item(l1_plgs, &no_plg);
         } else {
-            for (uint32_t i = 0u; i < g_plugin_ledger.listed_count && i < S5_PLUGIN_MAX_COUNT; ++i) {
-                S5PluginRecord *rec = &g_plugin_ledger.records[i];
+            for (uint32_t i = 0u; i < s5_plugin_list_count() && i < S5_PLG_LIST_MAX; ++i) {
                 S5UiItemSpec plg_row;
                 uint8_t *rp = (uint8_t *)&plg_row;
                 for (uint32_t k = 0u; k < sizeof(plg_row); ++k) rp[k] = 0u;
                 plg_row.plugin_fourcc = S5_UI_FOURCC_SYS;
                 plg_row.item_id       = (uint16_t)(0xF100u + i);
-                plg_row.kind          = S5_UI_ACTION;
-                plg_row.flags         = (rec->status == S5_PLG_OK) ? S5_UI_FLAG_HIGHLIGHT_ON : S5_UI_FLAG_NONE;
-                plg_row.label         = rec->name;
-                plg_row.ctx           = (void *)rec;
-                plg_row.get_val       = ui_sys_get_plg_ok;
-                plg_row.format_val    = ui_sys_fmt_plg_status;
-                plg_row.on_action     = ui_sys_on_plg_detail;
-                plg_row.help          = "Press SET to view code,\nBSS memory size, status,\nand base DRAM address.";
+                plg_row.kind          = S5_UI_ENUM;
+                plg_row.flags         = S5_UI_FLAG_LIVE;
+                plg_row.label         = s5_plugin_list_name(i);
+                plg_row.ctx           = (void *)(uintptr_t)i;
+                plg_row.enum_labels   = k_plg_onoff_labels;
+                plg_row.enum_count    = 2u;
+                plg_row.get_val       = ui_sys_get_plg_switch;
+                plg_row.set_val       = ui_sys_set_plg_switch;
+                plg_row.format_val    = ui_sys_fmt_plg_switch;
+                plg_row.help          = "Off: unloads now and is not\nloaded at power-on; settings\nare kept. On: loads at the\nnext power-on.";
                 (void)s5_ui_register_item(l1_plgs, &plg_row);
             }
         }
@@ -2896,6 +2872,7 @@ __attribute__((weak)) void s5_photo_poll_heal(void) {}
  * Drives L3 Live Ticker + postboot1/postboot3/postboot5 self-heal + hardware-proven direct button interception! */
 static int __attribute__((used, noinline)) ui_hook_phys_gate_with_pkt(uint32_t *pkt) {
     s_poll_seq++;
+    s5_plugin_list_service();
     if ((s_poll_seq & 7u) == 0u) {
         (void)ui_try_install_postboot1_hooks();
         s5_devlink_poll_heal();

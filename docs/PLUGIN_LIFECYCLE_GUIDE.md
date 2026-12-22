@@ -52,7 +52,7 @@ flowchart LR
 | **直挂根页（兼容）** | `ui_register_item(S5_UI_PAGE_ROOT, &item)` | 有条目时自动生成「插件功能」一级条 | 是 |
 | **HUD / 模态弹窗** | `ui_register_hud()` / `ui_show_dialog()` | 弹窗带 72% 压暗遮罩居中浮层 | 是 |
 
-框架会在左侧一级条末尾自动追加内置 **`全局设置`**，含 **`插件列表`**（按 `LIST.TXT` 顺序展示 `已启用` / `失败:<原因>`，按 `SET` 看代码/BSS/基址）与 **`配置管理`**（立即保存 / 恢复默认二次确认 / 已启用数）。
+框架会在左侧一级条末尾自动追加内置 **`全局设置`**，含 **`插件列表`**（按 `LIST.TXT` 顺序列出所有插件，包括 `#` 注释掉的，每行是原生「开 / 关」列表：关 = 立即热卸载且下次开机不加载（录像中只改下次开机，不立即卸载）；开 = 下次开机加载；退出菜单时只改写对应的行，其他行和注释原样保留，设置不清除）与 **`配置管理`**（立即保存 / 恢复默认二次确认 / 已启用数）。
 
 ### 2. 核查目标地址与三层内存资源预算
 
@@ -267,7 +267,7 @@ python3 tools/build_devkit.py --mod-only --all-tests
 | `S5_PLG_ERR_HDR (2)` | 魔数或 ABI 版本不匹配 | 用匹配当前 `S5_PLUGIN_ABI_MAJOR (2)` 的 SDK 重编插件 |
 | `S5_PLG_ERR_CRC (3)` | SD 卡文件损坏 | 重新同步 `.s5p` 并安全弹出 SD 卡 |
 | `S5_PLG_ERR_OOM (4)` | 3 段竞技场（`1,012 KiB`）不足 | 将大静态缓冲迁移至 `api->heap_alloc()`（16 MiB 动态堆），或减少并发插件 |
-| `S5_PLG_ERR_INIT (6)` | `s5_plugin_init()` 返回非 0 | 在「全局设置 → 插件列表」按 `SET` 查 `init_rc`（Hook/UI/堆块已自动回滚），查 Hook 错误码 |
+| `S5_PLG_ERR_INIT (6)` | `s5_plugin_init()` 返回非 0 | 「全局设置 → 插件列表」该行显示失败原因；用 DevLink `ledger` 查 `init_rc`（Hook/UI/堆块已自动回滚），查 Hook 错误码 |
 | `S5_HOOK_ERR_PROTECTED (-2)` | 命中 49 区间运行时防火墙 | 严禁 Hook 保护区/门禁/Stage-1；改挂保护区外的上游/下游调用点 |
 | `S5_HOOK_ERR_UNSAFE_PROLOGUE (-5)` | 函数序言含 PC 相对指令 | 改用 `api->hook_bl()` 挂接其调用点 |
 | `S5_HOOK_ERR_CONFLICT (-7)` | 同址混用 BL/Inline 或字节重叠 | 统一挂接方式或调整 Hook 地址 |
@@ -316,6 +316,6 @@ python3 tools/deploy_sd.py sync-mods --target /path/to/sd_card
 ### 3. 实机激活、机内诊断与演进规则
 
 1. **开机激活**：开机按任意实体键触发 Stage-1 加载 `S5_DK.BIN` 与 `LIST.TXT` 插件；进入机身 **「设置 → 其他 → Luminol」** 打开控制面板。
-2. **机内诊断与熔断**：在「全局设置 → 插件列表」查看各插件状态与加载基址；插回电脑读 `A:\S5_DK.LOG` 查启动字段。若新插件导致连续异常重启达 `2` 次，Stage-1 自动进入 `safe_mode` 退回原厂（拔卡或注释 `LIST.TXT` 即可恢复）。
-3. **停用 / 调序 / 兼容**：在 `LIST.TXT` 加 `#` 注释即停用且下次开机按策略 A 自动清 KV；调整行序即改 Hook/UI 优先级（免重编）；修改持久化配置语义时请换新 `item_id` 或 KV key。
+2. **机内诊断与熔断**：在「全局设置 → 插件列表」查看各插件状态（加载基址用 DevLink `ledger`）；插回电脑读 `A:\S5_DK.LOG` 查启动字段。若新插件导致连续异常重启达 `2` 次，Stage-1 自动进入 `safe_mode` 退回原厂（拔卡或注释 `LIST.TXT` 即可恢复）。
+3. **停用 / 调序 / 兼容**：机内「插件列表」关掉，或在 `LIST.TXT` 加 `#` 注释即停用（KV 设置保留）；整行删除才会在下次开机按策略 A 清 KV；调整行序即改 Hook/UI 优先级（免重编）；修改持久化配置语义时请换新 `item_id` 或 KV key。
 4. **首刷底座与通道 4 应急救砖**：完整步骤见 [`NEW_CAMERA_DEPLOY_GUIDE.md`](NEW_CAMERA_DEPLOY_GUIDE.md)。

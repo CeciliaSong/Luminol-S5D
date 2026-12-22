@@ -166,7 +166,7 @@
 - **切换机身语言**：进入 `Language Unlock` → `Language Override` 选择语言。开启 `Extended Languages` 可浏览全部 27 种，`Apply Now` 可重新应用所选语言。
 - **切换 UI 风格与查看帮助**：在 `System Setup -> UI Style` 可切换 `S5 Sub-Page` / `Minimal`；在任意条目上按机身 **`DISP.`** 键即可查看说明气泡。
 - **导入自定义 LUT**：将 `.cube` / `.vlt` 滤镜放入 SD 卡 `LUT\` 目录（或用 [`tools/bake_s5l.py`](tools/bake_s5l.py) 预烘焙为短文件名 `.S5L`，如 `001.S5L`，推荐 `--size 33`）即可在机内选用。想要真实胶片模拟，见上文「自己烤胶片模拟 LUT」。
-- **开关或排序插件**：编辑 SD 卡中的 `MODS\LIST.TXT`（默认启用 `lut17.s5p`、`v_patch.s5p`，其余插件取消 `#` 注释即可启用），每行一个插件文件名，加 `#` 注释即可停用，调换顺序即改变菜单顺序。
+- **开关或排序插件**：编辑 SD 卡中的 `MODS\LIST.TXT`（默认启用 `lut17.s5p`、`v_patch.s5p`，其余插件取消 `#` 注释即可启用），每行一个插件文件名，加 `#` 注释即可停用，调换顺序即改变菜单顺序。也可以在机内「Luminol → 全局设置 → 插件列表」逐个开关：关闭立即卸载，开启在下次开机生效，设置保留。
 - **一键热更新 SD 卡**：后续升级核心 UI 或插件无需重刷机身固件，同步 SD 卡后正常开关机即可热生效（保留照片、LUT 与 KV 配置）：
   ```bash
   # 默认同步 S5_DK.BIN 与全部插件并保留现有 LIST.TXT
