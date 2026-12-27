@@ -51,33 +51,35 @@
 #define VA_BIS_KINEMATICS 0x0663A989u /* Thumb: void(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg) */
 #define VA_BIS_SET_SEL    0x0663A8B9u /* Thumb: void(uint32_t sel) */
 
-/* Multi-point sub-pixel BIS calibration (measured on DC-S5D P1190913..P1190923):
- *   Mode 0x11 (High-Precision, 0.16%-0.65% crosstalk, R^2=0.9999 linearity):
- *     +4000 X cmd -> +17.855 px (+106.06 um), +8000 X cmd -> +35.410 px (+210.33 um) => 3.79x (Q8=970), cancel=-X
- *     +8000 Y cmd -> -36.080 px (-214.32 um)                                         => 3.73x (Q8=956), cancel=+Y
- *     +600/+800 R -> -0.15 deg (Roll ceiling in 0x11 = ±0.150 deg)                   => 3.93x (Q8=1006), cancel=+Roll
- *     Wrap-free physical half-stroke in 0x11: ±285.0 um X, ±313.0 um Y, ±0.150 deg Roll.
- *   Mode 0x06 (Full-Stroke, 3.35x larger travel!):
- *     +4000 X cmd -> +59.759 px (+354.97 um)                                         => 1.13x (Q8=289), cancel=-X
- *     Wrap-free physical half-stroke in 0x06: ±955.0 um X, ±1050.0 um Y, ±0.650 deg Roll.
+/* 32-shot sub-pixel BIS calibration (measured on live DC-S5D P1190913..P1190955):
+ *   Mode 0x06 (Full-Stroke, <0.15% center crosstalk, R^2=0.9995..0.9999, 17-18ms confirm):
+ *     X: +2k/+4k/+6k/+8k/+10k/+11.5k & -4k -> up to +1139.6 um (191.9 px), dy=-0.25 px => 1.050x (Q8=269), cancel=-X
+ *     Y: +2k/+4k/+6k/+8k/+10k/+12k   & -4k -> up to -1156.2 um (194.6 px), dx=-0.02 px => 1.102x (Q8=282), cancel=+Y
+ *     R: +400/-400/+800/+1000        & +1.2k -> -0.890 deg zero-coupling (1.10 deg max) => 1.125x (Q8=288), cancel=+Roll
+ *     Verified zero-clipping physical half-stroke in 0x06: ±1140.0 um X, ±1156.0 um Y, ±0.890 deg Roll.
+ *   Mode 0x11 (High-Precision 1/4-Scale, <0.15% center crosstalk, R^2=0.9999..1.0000):
+ *     X: +4k/+8k/+10k & -8k -> up to +273.6 um => 3.820x (Q8=978), cancel=-X
+ *     Y: +8k/+10k     & -8k -> up to -270.9 um => 3.770x (Q8=965), cancel=+Y
+ *     R: +200/+400/-400/+1000 -> -0.256 deg (rms=0.137 px) => 3.905x (Q8=1000), cancel=+Roll
+ *     Verified zero-clipping physical half-stroke in 0x11: ±300.0 um X, ±318.0 um Y, ±0.256 deg Roll.
  */
-#define SCALE11_X_Q8      970         /* 3.789x */
-#define SCALE11_Y_Q8      956         /* 3.734x */
-#define SCALE11_R_Q8      1006        /* 3.930x */
-#define PHYS11_MAX_X      2850        /* ±285.0 um */
-#define PHYS11_MAX_Y      3130        /* ±313.0 um */
-#define PHYS11_MAX_R      150         /* ±0.150 deg */
+#define SCALE11_X_Q8      978         /* 3.820x */
+#define SCALE11_Y_Q8      965         /* 3.770x */
+#define SCALE11_R_Q8      1000        /* 3.906x */
+#define PHYS11_MAX_X      3000        /* ±300.0 um */
+#define PHYS11_MAX_Y      3180        /* ±318.0 um */
+#define PHYS11_MAX_R      256         /* ±0.256 deg */
 
-#define SCALE06_X_Q8      289         /* 1.129x */
-#define SCALE06_Y_Q8      285         /* 1.113x */
-#define SCALE06_R_Q8      300         /* 1.172x */
-#define PHYS06_MAX_X      9550        /* ±955.0 um */
-#define PHYS06_MAX_Y      10500       /* ±1050.0 um */
-#define PHYS06_MAX_R      650         /* ±0.650 deg */
+#define SCALE06_X_Q8      269         /* 1.051x */
+#define SCALE06_Y_Q8      282         /* 1.102x */
+#define SCALE06_R_Q8      288         /* 1.125x */
+#define PHYS06_MAX_X      11400       /* ±1140.0 um */
+#define PHYS06_MAX_Y      11560       /* ±1156.0 um */
+#define PHYS06_MAX_R      890         /* ±0.890 deg */
 
-#define CMD_MAX_X         10800
-#define CMD_MAX_Y         11700
-#define CMD_MAX_R         800
+#define CMD_MAX_X         11500
+#define CMD_MAX_Y         12000
+#define CMD_MAX_R         1000
 #define CONFIRM_TIMEOUT   250u        /* ms to wait for md == target */
 #define MAX_TRACK_MS      360000u     /* 6 min hard cap */
 #define DEMO_HALF_X       4000        /* ±106 um (±18 px) in 0x11 */
@@ -155,7 +157,7 @@ static S5PhotoHandle    s_photo_h = S5_PHOTO_INVALID_HANDLE;
 
 /* User settings (persisted via UI/KV) */
 static int32_t  s_mode       = MODE_OFF;
-static int32_t  s_stroke     = STROKE_PREC_11;
+static int32_t  s_stroke     = STROKE_FULL_06; /* 0x06: <0.15% crosstalk & 3.6x full stroke! */
 static int32_t  s_bulb_idx   = 2; /* 90s */
 static int32_t  s_margin_idx = 2; /* 85% */
 static int32_t  s_sign_idx   = 0; /* default */
@@ -681,16 +683,27 @@ static void fmt_tmax(void *ctx, char *dst, uint32_t cap)
         p = p_str(p, end, k_lim[s_tmax_axis & 3u]);
         p = p_str(p, end, ")");
     } else {
-        /* Reference equatorial max exposure for 24mm (1.75 um/s) & 50mm (3.65 um/s) */
+        /* Reference equatorial max exposure (celestial equator: v = f * 7.292e-5 rad/s):
+         *   24mm: 1.75 um/s (18), 50mm: 3.65 um/s (37), 135mm: 9.84 um/s (98) */
         int32_t lx, ly, lr;
         get_safe_limits(&lx, &ly, &lr);
-        uint32_t t24 = astro_compute_tmax_ms(18, 0, 0, lx, ly, lr) / 1000u;
-        uint32_t t50 = astro_compute_tmax_ms(37, 0, 0, lx, ly, lr) / 1000u;
-        p = p_str(p, end, "24mm:");
-        p = p_int(p, end, (int32_t)t24);
-        p = p_str(p, end, "s 50mm:");
-        p = p_int(p, end, (int32_t)t50);
-        p = p_str(p, end, "s");
+        if (s_stroke == STROKE_FULL_06) {
+            uint32_t t50  = astro_compute_tmax_ms(37, 0, 0, lx, ly, lr) / 1000u;
+            uint32_t t135 = astro_compute_tmax_ms(98, 0, 0, lx, ly, lr) / 1000u;
+            p = p_str(p, end, "50mm:");
+            p = p_int(p, end, (int32_t)t50);
+            p = p_str(p, end, "s 135mm:");
+            p = p_int(p, end, (int32_t)t135);
+            p = p_str(p, end, "s");
+        } else {
+            uint32_t t24 = astro_compute_tmax_ms(18, 0, 0, lx, ly, lr) / 1000u;
+            uint32_t t50 = astro_compute_tmax_ms(37, 0, 0, lx, ly, lr) / 1000u;
+            p = p_str(p, end, "24mm:");
+            p = p_int(p, end, (int32_t)t24);
+            p = p_str(p, end, "s 50mm:");
+            p = p_int(p, end, (int32_t)t50);
+            p = p_str(p, end, "s");
+        }
     }
     *p = '\0';
 }
