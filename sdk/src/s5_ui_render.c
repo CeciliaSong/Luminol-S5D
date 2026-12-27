@@ -1405,9 +1405,11 @@ int32_t s5_ui_gfx_measure_text(uint8_t style, const char *s) {
 }
 
 /* noinline: the create_path shims locate our call by stack depth below sp_marker (<= 512 B),
- * which must not grow by inlining into a large render frame. */
-static __attribute__((noinline)) void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize size,
-                             int32_t x, int32_t y_top, const char *utf8) {
+ * which must not grow by inlining into a large render frame.
+ * P1-17: When outlined != 0, creates the FDL path ONCE and draws all 8 outline offsets +
+ * foreground fill using the same path (88.9% reduction in FDL path constructions!). */
+static __attribute__((noinline)) void ui_draw_fdl_text_ex(int32_t surf_h, uint32_t color_id, S5UiTextSize size,
+                             int32_t x, int32_t y_top, const char *utf8, int outlined) {
     if (!utf8 || !utf8[0] || !ui_fdl_ready())
         return;
 
@@ -1532,6 +1534,16 @@ static __attribute__((noinline)) void ui_draw_fdl_text(int32_t surf_h, uint32_t 
         return;
 
     s5_fw_vg_seti(VG_MATRIX_MODE, (int32_t)VG_MATRIX_PATH_U2S);
+    if (outlined) {
+        static const int8_t off[8][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,1} };
+        uint32_t dark_rgba = ui_color_rgba(S5_UI_COL_DARK);
+        for (uint32_t i = 0u; i < 8u; ++i) {
+            s5_fw_vg_load_identity();
+            s5_fw_vg_translate(ui_i32_to_f32(x + off[i][0]), ui_i32_to_f32(surf_h - (y_top + off[i][1])));
+            s5_fw_vg_scale(F32_1_0, F32_NEG_1_0);
+            (void)s5_fw_text_draw_path(desc, path, dark_rgba);
+        }
+    }
     s5_fw_vg_load_identity();
     s5_fw_vg_translate(ui_i32_to_f32(x), ui_i32_to_f32(surf_h - y_top));
     s5_fw_vg_scale(F32_1_0, F32_NEG_1_0);
@@ -1542,6 +1554,11 @@ static __attribute__((noinline)) void ui_draw_fdl_text(int32_t surf_h, uint32_t 
      * Saves 3 OpenVG driver calls per consecutive text draw while guaranteeing exact state! */
     s_path_mat_dirty = 1u;
     s_paints_dirty   = 1u;
+}
+
+static void ui_draw_fdl_text(int32_t surf_h, uint32_t color_id, S5UiTextSize size,
+                             int32_t x, int32_t y_top, const char *utf8) {
+    ui_draw_fdl_text_ex(surf_h, color_id, size, x, y_top, utf8, 0);
 }
 
 static void ui_draw_fdl_str(int32_t surf_h, uint32_t color_id, uint32_t style,
@@ -1663,13 +1680,11 @@ void s5_ui_gfx_draw_native(uint32_t kind, int32_t x, int32_t y, int32_t w, int32
         return;
     }
     if (kind == S5_GFX_NATIVE_OSD_TEXT && arg) {
-        /* Live-view OSD text: stock #DCDCDC glyphs with a 2px black outline (no background box) */
-        const char *s = (const char *)(uintptr_t)arg;
+        /* P1-17: Single-path FDL outlined OSD text (1 create/release instead of 9!) */
+        const char *s = s5_ui_tr((const char *)(uintptr_t)arg);
         uint32_t style = (uint32_t)(w & 0xFF);
-        static const int8_t off[8][2] = { {-2,0},{2,0},{0,-2},{0,2},{-1,-1},{1,-1},{-1,1},{1,1} };
-        for (uint32_t i = 0u; i < 8u; ++i)
-            ui_draw_text_col(s_cur_surf_h, S5_UI_COL_DARK, style, x + off[i][0], y + off[i][1], s);
-        ui_draw_text_col(s_cur_surf_h, (h > 0) ? (uint32_t)h : S5_UI_COL_WHITE, style, x, y, s);
+        uint32_t col   = (h > 0) ? (uint32_t)h : S5_UI_COL_WHITE;
+        ui_draw_fdl_text_ex(s_cur_surf_h, col, ui_text_size(style), x, y, s, 1);
         return;
     }
 }
@@ -3080,10 +3095,16 @@ void s5_ui_render_overlay(uint32_t dpy, uint32_t surf) {
     s_touch_view_w = ((g_ui_diag.pb1_mode_idx >> 8) == 0u && vp_w == 960 && vp_h == 640)
         ? (uint32_t)vp_w : 0u;
     s_touch_view_h = (uint32_t)vp_h;
-    if (g_ui_state.visible)
+    if (g_ui_state.visible) {
         ui_render_panel(vp_w, vp_h, surf_w, surf_h);
-    else if (s5_ui_has_active_huds())
-        s5_ui_render_active_huds(vp_w, vp_h);
+    } else {
+        if (s5_ui_has_active_huds())
+            s5_ui_render_active_huds(vp_w, vp_h);
+        /* P1-12: Render Live View toasts (e.g., Astro calibration progress/errors) above HUDs */
+        const char *lv_toast = s5_ui_get_active_toast();
+        if (lv_toast && lv_toast[0])
+            ui_render_s5_info_toast(vp_w, vp_h, surf_h, lv_toast);
+    }
 
     const S5UiHelpView *help = s5_ui_get_active_help();
     if (help)
