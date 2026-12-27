@@ -51,29 +51,38 @@
 #define VA_BIS_KINEMATICS 0x0663A989u /* Thumb: void(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg) */
 #define VA_BIS_SET_SEL    0x0663A8B9u /* Thumb: void(uint32_t sel) */
 
-/* Hardware-verified BIS mode 0x11 calibration (measured on DC-S5D P1190913..P1190917):
- *   +4000 X cmd -> +17.00 px (+101.0 um)  => scale = 3.96x (Q8 = 1014), cancel sign = -X
- *   +4000 Y cmd -> -18.00 px (-106.9 um)  => scale = 3.74x (Q8 =  958), cancel sign = +Y
- *   +600  R cmd -> -0.153 deg (-153 mdeg) => scale = 3.93x (Q8 = 1006), cancel sign = +Roll
- * Combined 3-axis int16 Hall wrap-free physical half-stroke (verified Hall <= ±27141/32767):
- *   X_cmd <= ±10800 -> physical ±272.7 um (±2727 [0.1 um])
- *   Y_cmd <= ±11700 -> physical ±312.8 um (±3128 [0.1 um])
- *   R_cmd <= ±800   -> physical ±203.6 mdeg (±0.204 deg)
+/* Multi-point sub-pixel BIS calibration (measured on DC-S5D P1190913..P1190923):
+ *   Mode 0x11 (High-Precision, 0.16%-0.65% crosstalk, R^2=0.9999 linearity):
+ *     +4000 X cmd -> +17.855 px (+106.06 um), +8000 X cmd -> +35.410 px (+210.33 um) => 3.79x (Q8=970), cancel=-X
+ *     +8000 Y cmd -> -36.080 px (-214.32 um)                                         => 3.73x (Q8=956), cancel=+Y
+ *     +600/+800 R -> -0.15 deg (Roll ceiling in 0x11 = ±0.150 deg)                   => 3.93x (Q8=1006), cancel=+Roll
+ *     Wrap-free physical half-stroke in 0x11: ±285.0 um X, ±313.0 um Y, ±0.150 deg Roll.
+ *   Mode 0x06 (Full-Stroke, 3.35x larger travel!):
+ *     +4000 X cmd -> +59.759 px (+354.97 um)                                         => 1.13x (Q8=289), cancel=-X
+ *     Wrap-free physical half-stroke in 0x06: ±955.0 um X, ±1050.0 um Y, ±0.650 deg Roll.
  */
-#define SCALE_X_Q8        1014        /* 3.961x physical 0.1um -> 0x0663A988 X cmd */
-#define SCALE_Y_Q8        958         /* 3.742x physical 0.1um -> 0x0663A988 Y cmd */
-#define SCALE_R_Q8        1006        /* 3.930x physical mdeg  -> 0x0663A988 R cmd */
+#define SCALE11_X_Q8      970         /* 3.789x */
+#define SCALE11_Y_Q8      956         /* 3.734x */
+#define SCALE11_R_Q8      1006        /* 3.930x */
+#define PHYS11_MAX_X      2850        /* ±285.0 um */
+#define PHYS11_MAX_Y      3130        /* ±313.0 um */
+#define PHYS11_MAX_R      150         /* ±0.150 deg */
+
+#define SCALE06_X_Q8      289         /* 1.129x */
+#define SCALE06_Y_Q8      285         /* 1.113x */
+#define SCALE06_R_Q8      300         /* 1.172x */
+#define PHYS06_MAX_X      9550        /* ±955.0 um */
+#define PHYS06_MAX_Y      10500       /* ±1050.0 um */
+#define PHYS06_MAX_R      650         /* ±0.650 deg */
+
 #define CMD_MAX_X         10800
 #define CMD_MAX_Y         11700
 #define CMD_MAX_R         800
-#define PHYS_MAX_X_0P1UM  2727        /* 272.7 um verified wrap-free half-stroke in mode 0x11 */
-#define PHYS_MAX_Y_0P1UM  3128        /* 312.8 um verified wrap-free half-stroke in mode 0x11 */
-#define PHYS_MAX_R_MDEG   204         /* 0.204 deg verified wrap-free half-stroke in mode 0x11 */
-#define CONFIRM_TIMEOUT   250u        /* ms to wait for md == 0x0011 */
+#define CONFIRM_TIMEOUT   250u        /* ms to wait for md == target */
 #define MAX_TRACK_MS      360000u     /* 6 min hard cap */
-#define DEMO_HALF_X       4000        /* ±101 um (±17 px) indoor X demo */
-#define DEMO_HALF_Y       4000        /* ±107 um (±18 px) indoor Y demo */
-#define DEMO_HALF_R       600         /* ±0.153 deg indoor Roll demo */
+#define DEMO_HALF_X       4000        /* ±106 um (±18 px) in 0x11 */
+#define DEMO_HALF_Y       4000        /* ±107 um (±18 px) in 0x11 */
+#define DEMO_HALF_R       600         /* ±0.15 deg in 0x11 */
 #define DEMO_SPAN_MS      4000u       /* 4.0 s demo ramp */
 
 enum {
@@ -83,6 +92,11 @@ enum {
     MODE_DEMO_X    = 3,
     MODE_DEMO_Y    = 4,
     MODE_DEMO_ROLL = 5,
+};
+
+enum {
+    STROKE_PREC_11 = 0, /* Mode 0x11: ultra-low crosstalk, ±285/±313um ±0.15° */
+    STROKE_FULL_06 = 1, /* Mode 0x06: 3.35x full stroke, ±955/±1050um ±0.65° */
 };
 
 enum {
@@ -114,6 +128,10 @@ static const char *const k_margin_opts[] = {
     "70%", "80%", "85%", "95%"
 };
 
+static const char *const k_stroke_opts[] = {
+    "高精度(0x11)", "大行程(0x06)"
+};
+
 /* Axis sign presets relative to DC-S5D hardware-calibrated cancellation (-X, +Y, +Roll):
  * bit0=flipX, bit1=flipY, bit2=flipRoll */
 static const uint8_t k_sign_masks[] = { 0u, 1u, 2u, 3u, 4u, 7u };
@@ -137,18 +155,15 @@ static S5PhotoHandle    s_photo_h = S5_PHOTO_INVALID_HANDLE;
 
 /* User settings (persisted via UI/KV) */
 static int32_t  s_mode       = MODE_OFF;
+static int32_t  s_stroke     = STROKE_PREC_11;
 static int32_t  s_bulb_idx   = 2; /* 90s */
 static int32_t  s_margin_idx = 2; /* 85% */
 static int32_t  s_sign_idx   = 0; /* default */
 
-/* Physical travel limits (read from 0x08BEE04C at init) */
-static int32_t  s_phys_x_0p1um = PHYS_MAX_X_0P1UM;
-static int32_t  s_phys_y_0p1um = PHYS_MAX_Y_0P1UM;
-static int32_t  s_phys_r_mdeg  = PHYS_MAX_R_MDEG;
-
 /* Active exposure / tracking runtime state */
 static volatile uint32_t s_trk_state;
 static volatile uint32_t s_shot_epoch;
+static uint32_t s_want_md;
 static uint32_t s_t_open;
 static uint32_t s_t_close;
 static uint32_t s_t_mid_last;
@@ -169,6 +184,7 @@ static uint32_t       s_cal_last_seen_epoch;
 static uint32_t       s_cal_last_y_phys;
 static AstroCalResult s_cal;
 static uint32_t       s_tmax_ms;
+static uint8_t        s_tmax_axis;
 
 /* ========================= small formatting helpers ========================= */
 
@@ -223,19 +239,22 @@ static void get_safe_limits(int32_t *lx, int32_t *ly, int32_t *lr)
 {
     int32_t pct = (int32_t)k_margin_pct[(s_margin_idx >= 0 && (uint32_t)s_margin_idx < COUNT_OF(k_margin_pct))
                                         ? (uint32_t)s_margin_idx : 2u];
-    *lx = (s_phys_x_0p1um * pct) / 100;
-    *ly = (s_phys_y_0p1um * pct) / 100;
-    *lr = (s_phys_r_mdeg  * pct) / 100;
+    int32_t px = (s_stroke == STROKE_FULL_06) ? PHYS06_MAX_X : PHYS11_MAX_X;
+    int32_t py = (s_stroke == STROKE_FULL_06) ? PHYS06_MAX_Y : PHYS11_MAX_Y;
+    int32_t pr = (s_stroke == STROKE_FULL_06) ? PHYS06_MAX_R : PHYS11_MAX_R;
+    *lx = (px * pct) / 100;
+    *ly = (py * pct) / 100;
+    *lr = (pr * pct) / 100;
 }
 
 static void recompute_tmax(void)
 {
-    if (!s_cal.valid) { s_tmax_ms = 0u; return; }
+    if (!s_cal.valid) { s_tmax_ms = 0u; s_tmax_axis = ASTRO_LIM_CAP; return; }
     int32_t lx, ly, lr;
     get_safe_limits(&lx, &ly, &lr);
-    s_tmax_ms = astro_compute_tmax_ms(s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
-                                      s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
-                                      lx, ly, lr);
+    s_tmax_ms = astro_compute_tmax_detail(s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
+                                          s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
+                                          lx, ly, lr, &s_tmax_axis);
 }
 
 static void set_sel_raw(uint32_t sel)
@@ -258,10 +277,13 @@ static void apply_pose(AstroPose pose, int is_demo_raw)
     } else {
         uint8_t mask = k_sign_masks[(s_sign_idx >= 0 && (uint32_t)s_sign_idx < COUNT_OF(k_sign_masks))
                                     ? (uint32_t)s_sign_idx : 0u];
+        int32_t sx = (s_stroke == STROKE_FULL_06) ? SCALE06_X_Q8 : SCALE11_X_Q8;
+        int32_t sy = (s_stroke == STROKE_FULL_06) ? SCALE06_Y_Q8 : SCALE11_Y_Q8;
+        int32_t sr = (s_stroke == STROKE_FULL_06) ? SCALE06_R_Q8 : SCALE11_R_Q8;
         /* Default calibrated cancellation on DC-S5D: (-X, +Y, +Roll) */
-        int32_t x = -(pose.x_0p1um * SCALE_X_Q8) / 256;
-        int32_t y =  (pose.y_0p1um * SCALE_Y_Q8) / 256;
-        int32_t r =  (pose.roll_mdeg * SCALE_R_Q8) / 256;
+        int32_t x = -(pose.x_0p1um * sx) / 256;
+        int32_t y =  (pose.y_0p1um * sy) / 256;
+        int32_t r =  (pose.roll_mdeg * sr) / 256;
         if (mask & 1u) x = -x;
         if (mask & 2u) y = -y;
         if (mask & 4u) r = -r;
@@ -325,7 +347,7 @@ static void step_60hz(void)
 
     if (st == TRK_WAIT_11) {
         uint16_t md = *(const volatile uint16_t *)(uintptr_t)VA_BIS_MODE_U16;
-        if (md == 0x0011u) {
+        if (md == (uint16_t)s_want_md) {
             s_trk_state = TRK_ACTIVE;
             s_t_ramp0 = now;
             s_trk_ticks = 0u;
@@ -344,7 +366,7 @@ static void step_60hz(void)
             }
             apply_pose(p0, demo);
             set_sel_raw(1u);
-            log_msg("CONFIRMED_11", (int32_t)(now - s_t_open), (int32_t)s_span_ms, s_last_pose.x_0p1um);
+            log_msg("CONFIRMED", (int32_t)s_want_md, (int32_t)(now - s_t_open), s_last_pose.x_0p1um);
             return;
         }
         if ((now - s_t_open) > CONFIRM_TIMEOUT) {
@@ -429,13 +451,14 @@ static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
 
             if (should_track) {
                 s_trk_ticks = 0u;
+                s_want_md = (s_stroke == STROKE_FULL_06) ? 0x06u : 0x11u;
                 s_trk_state = TRK_WAIT_11;
                 /* Exact stock High-Res init ordering */
                 ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
                 set_sel_raw(1u);
                 s_next_tx(0xA9u, 0x129u, 0x129u, 0x136u);
-                log_msg("ENTER_11", s_mode, (int32_t)s_span_ms, (int32_t)s_shot_epoch);
-                return s_next_tx(0xA2u, 0x11u, 0u, 0u);
+                log_msg("ENTER", (int32_t)s_want_md, (int32_t)s_span_ms, (int32_t)s_shot_epoch);
+                return s_next_tx(0xA2u, s_want_md, 0u, 0u);
             }
         } else if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE) {
             if (a1 == 2u)
@@ -566,6 +589,15 @@ static void set_mode(void *ctx, int32_t v)
         s_api->photo_set_active(s_photo_h, (v != MODE_OFF) ? 1 : 0);
 }
 
+static int32_t get_stroke(void *ctx) { (void)ctx; return s_stroke; }
+static void set_stroke(void *ctx, int32_t v)
+{
+    (void)ctx;
+    if (s_trk_state != TRK_IDLE) return;
+    s_stroke = (v == STROKE_FULL_06) ? STROKE_FULL_06 : STROKE_PREC_11;
+    recompute_tmax();
+}
+
 static int32_t get_bulb(void *ctx) { (void)ctx; return s_bulb_idx; }
 static void set_bulb(void *ctx, int32_t v)
 {
@@ -591,6 +623,20 @@ static void set_sign(void *ctx, int32_t v)
     s_sign_idx = v;
 }
 
+/* Format signed 0.1-unit value as "+3.6" or "-1.8" */
+static char *p_dec1(char *p, char *end, int32_t v_0p1)
+{
+    if (v_0p1 >= 0 && p < end) *p++ = '+';
+    if (v_0p1 < 0) {
+        if (p < end) *p++ = '-';
+        v_0p1 = -v_0p1;
+    }
+    p = p_int(p, end, v_0p1 / 10);
+    if (p < end) *p++ = '.';
+    p = p_int(p, end, v_0p1 % 10);
+    return p;
+}
+
 static void fmt_status(void *ctx, char *dst, uint32_t cap)
 {
     (void)ctx;
@@ -607,15 +653,73 @@ static void fmt_status(void *ctx, char *dst, uint32_t cap)
     } else if (s_cal.valid) {
         p = p_str(p, end, "已校准 ");
         p = p_int(p, end, (int32_t)s_cal.inliers);
-        p = p_str(p, end, "星 上限");
-        p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
-        p = p_str(p, end, "秒");
+        p = p_str(p, end, "星 残差");
+        p = p_int(p, end, (int32_t)((s_cal.residual_q4 * 10u) / 16u) / 10);
+        if (p < end) *p++ = '.';
+        p = p_int(p, end, (int32_t)((s_cal.residual_q4 * 10u) / 16u) % 10);
+        p = p_str(p, end, "px");
     } else if (is_demo_mode(s_mode)) {
-        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? "演示就绪(X±101μm)"
-                        : (s_mode == MODE_DEMO_Y) ? "演示就绪(Y±107μm)"
-                                                  : "演示就绪(Roll±0.15°)");
+        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? "演示就绪(X轴)"
+                        : (s_mode == MODE_DEMO_Y) ? "演示就绪(Y轴)"
+                                                  : "演示就绪(Roll轴)");
     } else {
         p = p_str(p, end, "待机 (未校准)");
+    }
+    *p = '\0';
+}
+
+/* Live T_max & bottleneck readout (before calibration: 24/50mm reference estimate!) */
+static void fmt_tmax(void *ctx, char *dst, uint32_t cap)
+{
+    (void)ctx;
+    if (!dst || cap == 0u) return;
+    char *p = dst, *end = dst + cap - 1u;
+    if (s_cal.valid) {
+        static const char *const k_lim[4] = { "上限", "X受限", "Y受限", "Roll受限" };
+        p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
+        p = p_str(p, end, "秒 (");
+        p = p_str(p, end, k_lim[s_tmax_axis & 3u]);
+        p = p_str(p, end, ")");
+    } else {
+        /* Reference equatorial max exposure for 24mm (1.75 um/s) & 50mm (3.65 um/s) */
+        int32_t lx, ly, lr;
+        get_safe_limits(&lx, &ly, &lr);
+        uint32_t t24 = astro_compute_tmax_ms(18, 0, 0, lx, ly, lr) / 1000u;
+        uint32_t t50 = astro_compute_tmax_ms(37, 0, 0, lx, ly, lr) / 1000u;
+        p = p_str(p, end, "24mm:");
+        p = p_int(p, end, (int32_t)t24);
+        p = p_str(p, end, "s 50mm:");
+        p = p_int(p, end, (int32_t)t50);
+        p = p_str(p, end, "s");
+    }
+    *p = '\0';
+}
+
+/* Live calibrated drift rate OR active physical travel budget */
+static void fmt_budget(void *ctx, char *dst, uint32_t cap)
+{
+    (void)ctx;
+    if (!dst || cap == 0u) return;
+    char *p = dst, *end = dst + cap - 1u;
+    if (s_cal.valid) {
+        p = p_str(p, end, "X");
+        p = p_dec1(p, end, s_cal.vx_0p1um_s);
+        p = p_str(p, end, " Y");
+        p = p_dec1(p, end, s_cal.vy_0p1um_s);
+        p = p_str(p, end, " R");
+        p = p_int(p, end, s_cal.omega_mdeg_s);
+    } else {
+        int32_t lx, ly, lr;
+        get_safe_limits(&lx, &ly, &lr);
+        p = p_str(p, end, "±");
+        p = p_int(p, end, lx / 10);
+        p = p_str(p, end, "/");
+        p = p_int(p, end, ly / 10);
+        p = p_str(p, end, "μm ±0.");
+        int32_t r_cdeg = lr / 10; /* 0.01 deg */
+        if (r_cdeg < 10 && p < end) *p++ = '0';
+        p = p_int(p, end, r_cdeg);
+        p = p_str(p, end, "°");
     }
     *p = '\0';
 }
@@ -638,10 +742,8 @@ static int fw_verify(void)
 
 static void read_camera_limits(void)
 {
-    /* Use hardware-verified wrap-free physical half-stroke in BIS mode 0x11 */
-    s_phys_x_0p1um = PHYS_MAX_X_0P1UM;
-    s_phys_y_0p1um = PHYS_MAX_Y_0P1UM;
-    s_phys_r_mdeg  = PHYS_MAX_R_MDEG;
+    /* Limits are selected dynamically by s_stroke in get_safe_limits(). */
+    recompute_tmax();
 }
 
 static void astro_deinit(void)
@@ -732,6 +834,15 @@ int s5_plugin_init(const S5CoreApi *api)
                     "先选「2帧星点校准」间隔数秒拍 2 张，完成后自动进入「3轴星轨跟踪」",
         },
         {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 6u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST,
+            .label = "行程模式",
+            .ctx = 0, .get_val = get_stroke, .set_val = set_stroke,
+            .enum_labels = k_stroke_opts, .enum_count = (uint8_t)COUNT_OF(k_stroke_opts),
+            .help = "高精度(0x11): 串扰<0.5%，单张最长约 2-5 分钟\n"
+                    "大行程(0x06): 物理行程扩大 3.35 倍，适合长焦/超长曝光",
+        },
+        {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
             .label = "B门预设时长",
@@ -745,7 +856,7 @@ int s5_plugin_init(const S5CoreApi *api)
             .label = "行程安全余量",
             .ctx = 0, .get_val = get_margin, .set_val = set_margin,
             .enum_labels = k_margin_opts, .enum_count = (uint8_t)COUNT_OF(k_margin_opts),
-            .help = "限制 CMOS 相对出厂物理行程 (±1.27mm / ±0.95°) 的最大使用比例",
+            .help = "限制 CMOS 相对实测安全物理行程的最大使用比例",
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 4u, .kind = S5_UI_ENUM,
@@ -753,7 +864,7 @@ int s5_plugin_init(const S5CoreApi *api)
             .label = "轴向极性",
             .ctx = 0, .get_val = get_sign, .set_val = set_sign,
             .enum_labels = k_sign_opts, .enum_count = (uint8_t)COUNT_OF(k_sign_opts),
-            .help = "若实拍星点向反方向拉长，可在此快速反转对应轴向",
+            .help = "默认已按 S5D 真机实测标定 (-X/+Y/+Roll)，一般无需修改",
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 5u, .kind = S5_UI_INFO,
@@ -761,6 +872,20 @@ int s5_plugin_init(const S5CoreApi *api)
             .refresh_ms = 500u,
             .label = "状态",
             .format_val = fmt_status,
+        },
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 7u, .kind = S5_UI_INFO,
+            .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
+            .refresh_ms = 500u,
+            .label = "最长曝光",
+            .format_val = fmt_tmax,
+        },
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 8u, .kind = S5_UI_INFO,
+            .flags = S5_UI_FLAG_LIVE,
+            .refresh_ms = 500u,
+            .label = "行程/速率",
+            .format_val = fmt_budget,
         },
     };
     for (uint32_t i = 0u; i < COUNT_OF(items); i++) {

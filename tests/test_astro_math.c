@@ -107,10 +107,14 @@ int main(void)
     CHECK(astro_abs32(cal2.vy_0p1um_s - (-1455)) <= 30, "trimmed vy accuracy");
     CHECK(astro_abs32(cal2.omega_mdeg_s - 70) <= 3, "trimmed omega accuracy");
 
-    /* 3. T_max and centered pose clamping */
-    uint32_t tmax = astro_compute_tmax_ms(365, 200, 4, 10812, 11781, 807);
-    printf("T_max for 50mm sidereal (vx=36.5um/s, w=4mdeg/s): %u ms (~%u s)\n", tmax, tmax / 1000u);
-    CHECK(tmax >= 58000u && tmax <= 60000u, "T_max matches X limit ~59.2s");
+    /* 3. T_max, bottleneck axis, and centered pose clamping */
+    uint8_t lim_axis = 0u;
+    uint32_t tmax = astro_compute_tmax_detail(365, 200, 4, 10812, 11781, 807, &lim_axis);
+    printf("T_max for 50mm sidereal (vx=36.5um/s, w=4mdeg/s): %u ms (~%u s), axis=%u\n", tmax, tmax / 1000u, lim_axis);
+    CHECK(tmax >= 58000u && tmax <= 60000u && lim_axis == ASTRO_LIM_X, "T_max matches X limit ~59.2s");
+    uint8_t lim_axis_r = 0u;
+    uint32_t tmax_r = astro_compute_tmax_detail(100, 100, 40, 10812, 11781, 807, &lim_axis_r);
+    CHECK(tmax_r >= 40000u && tmax_r <= 41000u && lim_axis_r == ASTRO_LIM_ROLL, "T_max matches Roll bottleneck");
 
     AstroPose p_start = astro_eval_pose(0u, 60000u, 365, 0, 4, 10812, 11781, 807);
     AstroPose p_mid   = astro_eval_pose(30000u, 60000u, 365, 0, 4, 10812, 11781, 807);

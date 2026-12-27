@@ -434,29 +434,49 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
     return 0;
 }
 
-/* Maximum safe centered (-R -> +R) tracking duration in ms */
-static inline uint32_t astro_compute_tmax_ms(int32_t vx_0p1um_s, int32_t vy_0p1um_s,
-                                             int32_t omega_mdeg_s,
-                                             int32_t lim_x_0p1um, int32_t lim_y_0p1um,
-                                             int32_t lim_r_mdeg)
+/* Bottleneck axis codes returned by astro_compute_tmax_detail */
+enum {
+    ASTRO_LIM_CAP  = 0u, /* 6 min cap */
+    ASTRO_LIM_X    = 1u,
+    ASTRO_LIM_Y    = 2u,
+    ASTRO_LIM_ROLL = 3u,
+};
+
+/* Maximum safe centered (-R -> +R) tracking duration in ms + bottleneck axis */
+static inline uint32_t astro_compute_tmax_detail(int32_t vx_0p1um_s, int32_t vy_0p1um_s,
+                                                 int32_t omega_mdeg_s,
+                                                 int32_t lim_x_0p1um, int32_t lim_y_0p1um,
+                                                 int32_t lim_r_mdeg,
+                                                 uint8_t *out_axis)
 {
     uint32_t tmax = 360000u; /* 6 min cap */
+    uint8_t  axis = ASTRO_LIM_CAP;
     int32_t ax = astro_abs32(vx_0p1um_s);
     int32_t ay = astro_abs32(vy_0p1um_s);
     int32_t ar = astro_abs32(omega_mdeg_s);
     if (ax > 0) {
         uint32_t tx = (uint32_t)astro_udiv64((uint64_t)(2 * lim_x_0p1um) * 1000u, (uint64_t)(uint32_t)ax);
-        if (tx < tmax) tmax = tx;
+        if (tx < tmax) { tmax = tx; axis = ASTRO_LIM_X; }
     }
     if (ay > 0) {
         uint32_t ty = (uint32_t)astro_udiv64((uint64_t)(2 * lim_y_0p1um) * 1000u, (uint64_t)(uint32_t)ay);
-        if (ty < tmax) tmax = ty;
+        if (ty < tmax) { tmax = ty; axis = ASTRO_LIM_Y; }
     }
     if (ar > 0) {
         uint32_t tr = (uint32_t)astro_udiv64((uint64_t)(2 * lim_r_mdeg) * 1000u, (uint64_t)(uint32_t)ar);
-        if (tr < tmax) tmax = tr;
+        if (tr < tmax) { tmax = tr; axis = ASTRO_LIM_ROLL; }
     }
+    if (out_axis) *out_axis = axis;
     return tmax;
+}
+
+static inline uint32_t astro_compute_tmax_ms(int32_t vx_0p1um_s, int32_t vy_0p1um_s,
+                                             int32_t omega_mdeg_s,
+                                             int32_t lim_x_0p1um, int32_t lim_y_0p1um,
+                                             int32_t lim_r_mdeg)
+{
+    return astro_compute_tmax_detail(vx_0p1um_s, vy_0p1um_s, omega_mdeg_s,
+                                     lim_x_0p1um, lim_y_0p1um, lim_r_mdeg, 0);
 }
 
 /* Evaluate centered clamped 3-axis pose at elapsed time dt_ms in [0, span_ms] */
