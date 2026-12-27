@@ -1,0 +1,730 @@
+/* Pentax-style 3-Axis (X, Y, Roll) IBIS Astrotracer: astro.s5p (strict FAT32 8.3)
+ *
+ * Target: Panasonic LUMIX DC-S5 / DC-S5D (MC801 V2.90, Core ABI v3 / Plugin ABI v2)
+ *
+ * Hardware-verified BIS coprocessor control (DC-S5D live telemetry + 03_program.bin):
+ *   - Dedicated BIS coprocessor shared SRAM @ 0x7B000000 (control block 0x08A9DB90)
+ *   - Per-camera factory-calibrated 3-axis inverse kinematics:
+ *       0x0663A988(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg)
+ *     reads 0x08BEE04C (lever arms R_A1/R_A2/R_B, full-scale X/Y travel, Hall ADC mV)
+ *     and writes signed 16-bit Hall targets (A1, A2, B) to [0x7B00A528 + 0x4A..0x4E].
+ *   - Physical half-stroke limits (0x06306D8A..0x06306D94 & 0x08BEE04C):
+ *       X = ±1272 um, Y = ±1386 um, Roll = ±0.950 deg (±950 mdeg).
+ *   - Synchronous 60 Hz BIS loop hooks (3 BL call sites, zero redline conflicts):
+ *       0x06715CC2 -> 0x06639B14 (bis_ring_tx funnel: catches 0xA2(2) open & 0xA2(3) close)
+ *       0x0657C86A -> 0x0663A8B8 (selector guard: holds selector 1 during mode 0x11)
+ *       0x065865B0 -> 0x0658647A (guaranteed 60 Hz BIS tick during long exposure)
+ *   - Exact stock High-Res init sequence:
+ *       zero(0,0,0) -> selector 1 -> 0xA9(0x129,0x129,0x136) -> 0xA2(0x11)
+ *     waits for coprocessor confirmation *(u16*)0x08A9ED0E == 0x0011 (<= 250 ms),
+ *     tracks centered (-T_eff/2 -> +T_eff/2) within safety margin, and cleanly
+ *     recenters & restores normal IBIS on shutter close, timeout, or unload.
+ *
+ * Type-3 2-Frame Star-Centroid Self-Calibration (zero GPS / compass / focal length input):
+ *   - Read-only S5PhotoPass observer (S5_PHOTO_FLAG_NO_DAG_SERIAL | S5_PHOTO_FLAG_NV12)
+ *   - Extracts top 24 sub-pixel (Q4) star centroids from two untracked short frames
+ *     (JPEG or RAW+JPEG), solves 2D rigid motion (dx, dy, dtheta) / dt -> (vx, vy, omega),
+ *     computes max safe duration T_max, and auto-arms 3-axis tracking.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include "s5_plugin_abi.h"
+#include "generated/s5_redlines.h"
+#include "common/s5_common.h"
+#include "astro_inc/astro_math.h"
+
+#define FOURCC_ASTR       0x52545341u /* "ASTR" */
+#define COUNT_OF(a)       (sizeof(a) / sizeof((a)[0]))
+
+/* Firmware RAM addresses (DC-S5 / DC-S5D MC801 V2.90) */
+#define VA_BIS_GEOM       0x08BEE04Cu /* Per-camera factory BIS calibration geometry */
+#define VA_BIS_MODE_U16   0x08A9ED0Eu /* Live BIS coprocessor mode readback */
+#define VA_TICK_MS        0x08AB6394u /* RTOS 1 ms monotonic tick */
+#define VA_TV_SELECTED    0x08CC57BEu /* int16_t selected shutter speed (APEX Q8, 0x4000=Bulb) */
+#define VA_MODE_DIAL_U8   0x08CC1820u /* uint8_t mode dial (0x12 = M) */
+
+/* Firmware BL hook sites & Thumb functions */
+#define CS_RING_TX        0x06715CC2u /* bl 0x06639B14 inside bis_send_cmd */
+#define CS_SEL_WRITE      0x0657C86Au /* bl 0x0663A8B8 in 60 Hz BIS loop */
+#define CS_BIS_TICK_60HZ  0x065865B0u /* bl 0x0658647A: 60 Hz BIS task tick */
+
+#define VA_BIS_KINEMATICS 0x0663A989u /* Thumb: void(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg) */
+#define VA_BIS_SET_SEL    0x0663A8B9u /* Thumb: void(uint32_t sel) */
+
+/* Safety bounds */
+#define PHYS_MAX_X_0P1UM  12720       /* 1272.0 um */
+#define PHYS_MAX_Y_0P1UM  13860       /* 1386.0 um */
+#define PHYS_MAX_R_MDEG   950         /* 0.950 deg */
+#define CONFIRM_TIMEOUT   250u        /* ms to wait for md == 0x0011 */
+#define MAX_TRACK_MS      360000u     /* 6 min hard cap */
+#define DEMO_HALF_0P1UM   2000        /* ±200.0 um indoor demo ramp */
+#define DEMO_SPAN_MS      4000u       /* 4.0 s demo ramp */
+
+enum {
+    MODE_OFF   = 0,
+    MODE_CAL   = 1,
+    MODE_TRACK = 2,
+    MODE_DEMO  = 3,
+};
+
+enum {
+    TRK_IDLE    = 0,
+    TRK_WAIT_11 = 1,
+    TRK_ACTIVE  = 2,
+};
+
+typedef struct { uint32_t va; uint8_t n; uint16_t hw[4]; } AstroPrint;
+
+static const AstroPrint s_prints[] = {
+    { 0x06715CC2u, 4u, { 0xF723u, 0xFF27u, 0x2CA2u, 0xD002u } }, /* CS_RING_TX */
+    { 0x0657C86Au, 4u, { 0xF0BEu, 0xF825u, 0x7968u, 0xB3F0u } }, /* CS_SEL_WRITE */
+    { 0x065865B0u, 4u, { 0xF7FFu, 0xFF63u, 0xF000u, 0xFC89u } }, /* CS_BIS_TICK_60HZ */
+    { 0x0663A988u, 4u, { 0xEE00u, 0x0A10u, 0xEEB2u, 0x1A04u } }, /* VA_BIS_KINEMATICS */
+};
+
+static const char *const k_mode_opts[] = {
+    "关闭", "2帧星点校准", "3轴星轨跟踪", "室内演示(X)"
+};
+
+static const uint32_t k_bulb_sec[] = { 30u, 60u, 90u, 120u, 180u, 240u, 300u };
+static const char *const k_bulb_opts[] = {
+    "30秒", "60秒", "90秒", "120秒", "180秒", "240秒", "300秒"
+};
+
+static const uint32_t k_margin_pct[] = { 70u, 80u, 85u, 90u };
+static const char *const k_margin_opts[] = {
+    "70%", "80%", "85%", "90%"
+};
+
+/* Axis sign presets: bit0=flipX, bit1=flipY, bit2=flipRoll */
+static const uint8_t k_sign_masks[] = { 0u, 1u, 2u, 3u, 4u, 7u };
+static const char *const k_sign_opts[] = {
+    "默认(+X+Y+R)", "反转X", "反转Y", "反转XY", "反转Roll", "全反转"
+};
+
+typedef uint32_t (*bis_tx_fn)(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3);
+typedef void     (*bis_sel_fn)(uint32_t sel);
+typedef void     (*bis_kin_fn)(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg);
+typedef void     (*bis_tick_fn)(void);
+
+static const S5CoreApi *s_api;
+static uint8_t          s_fw_ok;
+static S5HookId         s_hooks[3];
+static uint32_t         s_hook_n;
+static bis_tx_fn        s_next_tx;
+static bis_sel_fn       s_next_sel;
+static bis_tick_fn      s_next_tick;
+static S5PhotoHandle    s_photo_h = S5_PHOTO_INVALID_HANDLE;
+
+/* User settings (persisted via UI/KV) */
+static int32_t  s_mode       = MODE_OFF;
+static int32_t  s_bulb_idx   = 2; /* 90s */
+static int32_t  s_margin_idx = 2; /* 85% */
+static int32_t  s_sign_idx   = 0; /* default */
+
+/* Physical travel limits (read from 0x08BEE04C at init) */
+static int32_t  s_phys_x_0p1um = PHYS_MAX_X_0P1UM;
+static int32_t  s_phys_y_0p1um = PHYS_MAX_Y_0P1UM;
+static int32_t  s_phys_r_mdeg  = PHYS_MAX_R_MDEG;
+
+/* Active exposure / tracking runtime state */
+static volatile uint32_t s_trk_state;
+static volatile uint32_t s_shot_epoch;
+static uint32_t s_t_open;
+static uint32_t s_t_close;
+static uint32_t s_t_mid_last;
+static uint32_t s_t_ramp0;
+static uint32_t s_span_ms;
+static uint32_t s_hard_timeout_ms;
+static uint32_t s_trk_ticks;
+static uint8_t  s_last_was_tracked; /* 0=none, 1=3-axis, 2=demo */
+static AstroPose s_last_pose;
+
+/* Type-3 2-frame calibration state */
+static uint8_t        s_cal_stage;    /* 0=need frame1, 1=have frame1 need frame2 */
+static uint32_t       s_cal_epoch1;
+static uint32_t       s_cal_t1_ms;
+static uint32_t       s_cal_n1;
+static AstroStar      s_cal_stars1[ASTRO_MAX_STARS];
+static uint32_t       s_cal_last_seen_epoch;
+static uint32_t       s_cal_last_y_phys;
+static AstroCalResult s_cal;
+static uint32_t       s_tmax_ms;
+
+/* ========================= small formatting helpers ========================= */
+
+static char *p_str(char *p, char *end, const char *s)
+{
+    while (*s && p < end) *p++ = *s++;
+    return p;
+}
+
+static char *p_int(char *p, char *end, int32_t v)
+{
+    char tmp[16];
+    int n = 0;
+    uint32_t u;
+    if (v < 0) {
+        if (p < end) *p++ = '-';
+        u = (uint32_t)(-(v + 1)) + 1u;
+    } else {
+        u = (uint32_t)v;
+    }
+    if (u == 0u) tmp[n++] = '0';
+    else {
+        while (u > 0u && n < 15) {
+            tmp[n++] = (char)('0' + (u % 10u));
+            u /= 10u;
+        }
+    }
+    while (n > 0 && p < end) *p++ = tmp[--n];
+    return p;
+}
+
+static void log_msg(const char *tag, int32_t a, int32_t b, int32_t c)
+{
+    if (!s_api || !s_api->log_str) return;
+    char buf[128];
+    char *p = buf, *end = buf + sizeof(buf) - 1;
+    p = p_str(p, end, "[astro] ");
+    p = p_str(p, end, tag);
+    p = p_str(p, end, " ");
+    p = p_int(p, end, a);
+    p = p_str(p, end, ",");
+    p = p_int(p, end, b);
+    p = p_str(p, end, ",");
+    p = p_int(p, end, c);
+    *p = '\0';
+    s_api->log_str(buf);
+}
+
+/* ========================= safety limits & helpers ========================= */
+
+static void get_safe_limits(int32_t *lx, int32_t *ly, int32_t *lr)
+{
+    int32_t pct = (int32_t)k_margin_pct[(s_margin_idx >= 0 && (uint32_t)s_margin_idx < COUNT_OF(k_margin_pct))
+                                        ? (uint32_t)s_margin_idx : 2u];
+    *lx = (s_phys_x_0p1um * pct) / 100;
+    *ly = (s_phys_y_0p1um * pct) / 100;
+    *lr = (s_phys_r_mdeg  * pct) / 100;
+}
+
+static void recompute_tmax(void)
+{
+    if (!s_cal.valid) { s_tmax_ms = 0u; return; }
+    int32_t lx, ly, lr;
+    get_safe_limits(&lx, &ly, &lr);
+    s_tmax_ms = astro_compute_tmax_ms(s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
+                                      s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
+                                      lx, ly, lr);
+}
+
+static void set_sel_raw(uint32_t sel)
+{
+    if (s_next_sel)
+        s_next_sel(sel);
+    else
+        ((bis_sel_fn)(uintptr_t)VA_BIS_SET_SEL)(sel);
+}
+
+static void apply_pose(AstroPose pose)
+{
+    uint8_t mask = k_sign_masks[(s_sign_idx >= 0 && (uint32_t)s_sign_idx < COUNT_OF(k_sign_masks))
+                                ? (uint32_t)s_sign_idx : 0u];
+    int32_t x = (mask & 1u) ? -pose.x_0p1um   : pose.x_0p1um;
+    int32_t y = (mask & 2u) ? -pose.y_0p1um   : pose.y_0p1um;
+    int32_t r = (mask & 4u) ? -pose.roll_mdeg : pose.roll_mdeg;
+    s_last_pose.x_0p1um   = x;
+    s_last_pose.y_0p1um   = y;
+    s_last_pose.roll_mdeg = r;
+    ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(x, y, r);
+}
+
+static void stop_and_recenter(const char *reason)
+{
+    ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
+    set_sel_raw(3u);
+    s_trk_state = TRK_IDLE;
+    log_msg(reason, (int32_t)s_trk_ticks, s_last_pose.x_0p1um, s_last_pose.roll_mdeg);
+}
+
+static uint32_t planned_exposure_ms(void)
+{
+    int16_t tv = *(const volatile int16_t *)(uintptr_t)VA_TV_SELECTED;
+    uint32_t ms = astro_tv_to_ms(tv);
+    if (ms == 0u) {
+        /* Bulb mode: use configured Bulb Target duration */
+        uint32_t idx = (s_bulb_idx >= 0 && (uint32_t)s_bulb_idx < COUNT_OF(k_bulb_sec))
+                     ? (uint32_t)s_bulb_idx : 2u;
+        ms = k_bulb_sec[idx] * 1000u;
+    }
+    if (ms > MAX_TRACK_MS) ms = MAX_TRACK_MS;
+    return ms;
+}
+
+/* ========================= 60 Hz BIS tracking hooks ========================= */
+
+static void step_60hz(void)
+{
+    uint32_t st = s_trk_state;
+    uint32_t now = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+
+    if (st == TRK_WAIT_11) {
+        uint16_t md = *(const volatile uint16_t *)(uintptr_t)VA_BIS_MODE_U16;
+        if (md == 0x0011u) {
+            s_trk_state = TRK_ACTIVE;
+            s_t_ramp0 = now;
+            s_trk_ticks = 0u;
+            /* Immediately move to pre-offset (-T_eff/2) */
+            AstroPose p0;
+            if (s_mode == MODE_DEMO) {
+                p0.x_0p1um = -DEMO_HALF_0P1UM;
+                p0.y_0p1um = 0;
+                p0.roll_mdeg = 0;
+            } else {
+                int32_t lx, ly, lr;
+                get_safe_limits(&lx, &ly, &lr);
+                p0 = astro_eval_pose(0u, s_span_ms,
+                                     s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
+                                     s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
+                                     lx, ly, lr);
+            }
+            apply_pose(p0);
+            set_sel_raw(1u);
+            log_msg("CONFIRMED_11", (int32_t)(now - s_t_open), (int32_t)s_span_ms, p0.x_0p1um);
+            return;
+        }
+        if ((now - s_t_open) > CONFIRM_TIMEOUT) {
+            stop_and_recenter("ABORT_NO_11");
+            s_next_tx(0xA2u, 2u, 0u, 0u);
+            s_next_tx(0x22u, 0u, 0u, 0u);
+            return;
+        }
+        ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
+        set_sel_raw(1u);
+        return;
+    }
+
+    if (st == TRK_ACTIVE) {
+        if ((now - s_t_open) >= s_hard_timeout_ms) {
+            stop_and_recenter("HARD_TIMEOUT");
+            s_next_tx(0xA2u, 3u, 0u, 0u);
+            s_next_tx(0x22u, 0u, 0u, 0u);
+            return;
+        }
+        uint32_t dt = now - s_t_ramp0;
+        AstroPose p;
+        if (s_mode == MODE_DEMO) {
+            if (dt > DEMO_SPAN_MS) dt = DEMO_SPAN_MS;
+            p.x_0p1um = -DEMO_HALF_0P1UM + (int32_t)((dt * (uint32_t)(2 * DEMO_HALF_0P1UM)) / DEMO_SPAN_MS);
+            p.x_0p1um = astro_clamp32(p.x_0p1um, -DEMO_HALF_0P1UM, DEMO_HALF_0P1UM);
+            p.y_0p1um = 0;
+            p.roll_mdeg = 0;
+        } else {
+            int32_t lx, ly, lr;
+            get_safe_limits(&lx, &ly, &lr);
+            p = astro_eval_pose(dt, s_span_ms,
+                                s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
+                                s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
+                                lx, ly, lr);
+        }
+        s_trk_ticks++;
+        apply_pose(p);
+        set_sel_raw(1u);
+    }
+}
+
+static void hk_bis_tick(void)
+{
+    s_next_tick();
+    if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE)
+        step_60hz();
+}
+
+static void hk_sel_write(uint32_t sel)
+{
+    if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE) {
+        s_next_sel(1u);
+        return;
+    }
+    s_next_sel(sel);
+}
+
+static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
+{
+    if (op == 0xA2u) {
+        if (a1 == 2u && s_trk_state == TRK_IDLE) {
+            uint32_t now = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+            s_t_open = now;
+            s_shot_epoch++;
+            s_last_was_tracked = 0u;
+
+            int should_track = 0;
+            if (s_mode == MODE_DEMO) {
+                should_track = 1;
+                s_span_ms = DEMO_SPAN_MS;
+                s_hard_timeout_ms = 12000u;
+                s_last_was_tracked = 2u;
+            } else if (s_mode == MODE_TRACK && s_cal.valid) {
+                uint32_t exp_ms = planned_exposure_ms();
+                if (exp_ms >= 500u) {
+                    should_track = 1;
+                    s_span_ms = (s_tmax_ms > 0u && exp_ms > s_tmax_ms) ? s_tmax_ms : exp_ms;
+                    s_hard_timeout_ms = exp_ms + 15000u;
+                    if (s_hard_timeout_ms > MAX_TRACK_MS + 15000u)
+                        s_hard_timeout_ms = MAX_TRACK_MS + 15000u;
+                    s_last_was_tracked = 1u;
+                }
+            }
+
+            if (should_track) {
+                s_trk_ticks = 0u;
+                s_trk_state = TRK_WAIT_11;
+                /* Exact stock High-Res init ordering */
+                ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
+                set_sel_raw(1u);
+                s_next_tx(0xA9u, 0x129u, 0x129u, 0x136u);
+                log_msg("ENTER_11", s_mode, (int32_t)s_span_ms, (int32_t)s_shot_epoch);
+                return s_next_tx(0xA2u, 0x11u, 0u, 0u);
+            }
+        } else if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE) {
+            if (a1 == 2u)
+                return 1u; /* suppress stock fighting back to mode 2 */
+            s_t_close = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+            s_t_mid_last = s_t_open + ((s_t_close - s_t_open) >> 1);
+            stop_and_recenter("DONE_RESTORE");
+            return s_next_tx(op, a1, a2, a3);
+        } else if (a1 == 3u && s_t_open != 0u) {
+            /* Untracked exposure end (used for calibration midpoint timing!) */
+            s_t_close = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+            s_t_mid_last = s_t_open + ((s_t_close - s_t_open) >> 1);
+        }
+    }
+    return s_next_tx(op, a1, a2, a3);
+}
+
+/* ========================= Type-3 2-Frame Star Calibrator ========================= */
+
+static void astro_on_photo(void *ctx, S5PhotoPass *pass)
+{
+    (void)ctx;
+    if (!pass || s_mode != MODE_CAL)
+        return;
+    if (pass->is_est || pass->decimated)
+        return;
+    if (pass->action != S5_PHOTO_ACT_BAKE_FULL && pass->action != S5_PHOTO_ACT_BAKE_REMAINDER)
+        return;
+    if (!pass->y_va || pass->w < 1024u || pass->h < 512u || pass->y_stride < pass->w)
+        return;
+
+    /* Independent per-shot deduplication (one CDU pass per exposure epoch) */
+    uint32_t ep = s_shot_epoch;
+    if (ep != 0u && ep == s_cal_last_seen_epoch)
+        return;
+    if (ep == 0u && pass->y_phys == s_cal_last_y_phys)
+        return;
+    s_cal_last_seen_epoch = ep;
+    s_cal_last_y_phys = pass->y_phys;
+
+    /* Ensure cache coherency before reading Y-plane when cached */
+    if (pass->y_cached && s_api->dcache_clean_inv) {
+        uint32_t bytes = pass->h * pass->y_stride;
+        s_api->dcache_clean_inv(pass->y_va, bytes);
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+
+    uint32_t step = (pass->w >= 4000u) ? 4u : 2u;
+    AstroStar cur[ASTRO_MAX_STARS];
+    uint32_t n = astro_extract_stars((const uint8_t *)(uintptr_t)pass->y_va,
+                                     pass->w, pass->h, pass->y_stride, step,
+                                     cur, ASTRO_MAX_STARS);
+    uint32_t t_mid = (s_t_mid_last != 0u) ? s_t_mid_last
+                   : *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+
+    log_msg("CAL_FRAME", (int32_t)s_cal_stage, (int32_t)n, (int32_t)t_mid);
+
+    if (n < 2u) {
+        if (s_api->ui_toast)
+            s_api->ui_toast("未检测到足够星点，请对准星空重试", 2200u);
+        return;
+    }
+
+    if (s_cal_stage == 0u) {
+        s_cal_n1 = n;
+        for (uint32_t i = 0u; i < n; i++) s_cal_stars1[i] = cur[i];
+        s_cal_t1_ms = t_mid;
+        s_cal_epoch1 = ep;
+        s_cal_stage = 1u;
+        if (s_api->ui_toast)
+            s_api->ui_toast("校准 1/2 完成，请间隔数秒拍第 2 张", 2400u);
+        return;
+    }
+
+    /* Stage 1 -> Stage 2: solve 2D rigid star motion */
+    uint32_t dt_ms = t_mid - s_cal_t1_ms;
+    AstroCalResult res;
+    int rc = astro_solve_rigid_2d(s_cal_stars1, s_cal_n1, cur, n,
+                                  pass->w, pass->h, dt_ms, &res);
+    s_cal_stage = 0u;
+    if (rc == 0 && res.valid) {
+        s_cal = res;
+        recompute_tmax();
+        s_mode = MODE_TRACK; /* Auto-arm 3-axis tracking! */
+        if (s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
+        if (s_api->ui_invalidate)     s_api->ui_invalidate();
+        log_msg("CAL_OK", s_cal.vx_0p1um_s, s_cal.vy_0p1um_s, s_cal.omega_mdeg_s);
+        if (s_api->ui_toast)
+            s_api->ui_toast("3轴星轨校准完成，已自动就绪！", 2600u);
+    } else {
+        log_msg("CAL_FAIL", rc, (int32_t)dt_ms, (int32_t)n);
+        if (s_api->ui_toast)
+            s_api->ui_toast("星点匹配失败，请保持机位稳定重拍", 2400u);
+    }
+}
+
+static void astro_on_exif(void *ctx, char *out_note, uint32_t cap)
+{
+    (void)ctx;
+    if (!out_note || cap < 16u) return;
+    if (s_last_was_tracked == 1u) {
+        char *p = p_str(out_note, out_note + cap - 1u, "Astro 3-Axis");
+        *p = '\0';
+    } else if (s_last_was_tracked == 2u) {
+        char *p = p_str(out_note, out_note + cap - 1u, "Astro X-Demo");
+        *p = '\0';
+    }
+}
+
+/* ========================= UI Callbacks ========================= */
+
+static int32_t get_mode(void *ctx) { (void)ctx; return s_mode; }
+static void set_mode(void *ctx, int32_t v)
+{
+    (void)ctx;
+    if (v < MODE_OFF || v > MODE_DEMO) v = MODE_OFF;
+    if (s_trk_state != TRK_IDLE) {
+        if (s_api->ui_toast) s_api->ui_toast("曝光结束后再切换", 1800u);
+        return;
+    }
+    if (v == MODE_TRACK && !s_cal.valid) {
+        if (s_api->ui_toast) s_api->ui_toast("请先完成「2帧星点校准」", 2000u);
+        return;
+    }
+    s_mode = v;
+    if (v == MODE_CAL) s_cal_stage = 0u;
+    if (s_photo_h >= 0 && s_api->photo_set_active)
+        s_api->photo_set_active(s_photo_h, (v == MODE_CAL || v == MODE_TRACK || v == MODE_DEMO) ? 1 : 0);
+}
+
+static int32_t get_bulb(void *ctx) { (void)ctx; return s_bulb_idx; }
+static void set_bulb(void *ctx, int32_t v)
+{
+    (void)ctx;
+    if (v < 0 || (uint32_t)v >= COUNT_OF(k_bulb_sec)) v = 2;
+    s_bulb_idx = v;
+}
+
+static int32_t get_margin(void *ctx) { (void)ctx; return s_margin_idx; }
+static void set_margin(void *ctx, int32_t v)
+{
+    (void)ctx;
+    if (v < 0 || (uint32_t)v >= COUNT_OF(k_margin_pct)) v = 2;
+    s_margin_idx = v;
+    recompute_tmax();
+}
+
+static int32_t get_sign(void *ctx) { (void)ctx; return s_sign_idx; }
+static void set_sign(void *ctx, int32_t v)
+{
+    (void)ctx;
+    if (v < 0 || (uint32_t)v >= COUNT_OF(k_sign_masks)) v = 0;
+    s_sign_idx = v;
+}
+
+static void fmt_status(void *ctx, char *dst, uint32_t cap)
+{
+    (void)ctx;
+    if (!dst || cap == 0u) return;
+    char *p = dst, *end = dst + cap - 1u;
+    if (!s_fw_ok) {
+        p = p_str(p, end, "未启用(固件不匹配)");
+    } else if (s_trk_state == TRK_ACTIVE) {
+        p = p_str(p, end, "跟踪中 ");
+        p = p_int(p, end, (int32_t)s_trk_ticks);
+        p = p_str(p, end, " 帧");
+    } else if (s_mode == MODE_CAL) {
+        p = p_str(p, end, (s_cal_stage == 0u) ? "校准中: 请拍第 1 张" : "校准中: 请拍第 2 张");
+    } else if (s_cal.valid) {
+        p = p_str(p, end, "已校准 ");
+        p = p_int(p, end, (int32_t)s_cal.inliers);
+        p = p_str(p, end, "星 上限");
+        p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
+        p = p_str(p, end, "秒");
+    } else if (s_mode == MODE_DEMO) {
+        p = p_str(p, end, "室内演示就绪(X±200μm)");
+    } else {
+        p = p_str(p, end, "待机 (未校准)");
+    }
+    *p = '\0';
+}
+
+/* ========================= Lifecycle & Fingerprints ========================= */
+
+static int fw_verify(void)
+{
+    for (uint32_t i = 0u; i < COUNT_OF(s_prints); i++) {
+        const AstroPrint *p = &s_prints[i];
+        if (s5_addr_is_protected(p->va, (uint32_t)p->n * 2u))
+            return 0;
+        const volatile uint16_t *m = (const volatile uint16_t *)(uintptr_t)p->va;
+        for (uint32_t k = 0u; k < p->n; k++) {
+            if (m[k] != p->hw[k]) return 0;
+        }
+    }
+    return 1;
+}
+
+static void read_camera_limits(void)
+{
+    int32_t fs_x = *(const volatile int32_t *)(uintptr_t)(VA_BIS_GEOM + 0x18u);
+    int32_t fs_y = *(const volatile int32_t *)(uintptr_t)(VA_BIS_GEOM + 0x1Cu);
+    if (fs_x >= 1000 && fs_x <= 3000) {
+        int32_t hx = (fs_x / 2) * 10;
+        s_phys_x_0p1um = (hx < PHYS_MAX_X_0P1UM) ? hx : PHYS_MAX_X_0P1UM;
+    }
+    if (fs_y >= 1000 && fs_y <= 3200) {
+        int32_t hy = (fs_y / 2) * 10;
+        s_phys_y_0p1um = (hy < PHYS_MAX_Y_0P1UM) ? hy : PHYS_MAX_Y_0P1UM;
+    }
+    s_phys_r_mdeg = PHYS_MAX_R_MDEG;
+}
+
+static void astro_deinit(void)
+{
+    if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE) {
+        stop_and_recenter("DEINIT_RESTORE");
+        if (s_next_tx) {
+            s_next_tx(0xA2u, 3u, 0u, 0u);
+            s_next_tx(0x22u, 0u, 0u, 0u);
+        }
+    }
+    if (s_photo_h >= 0 && s_api && s_api->photo_unregister) {
+        s_api->photo_unregister(s_photo_h);
+        s_photo_h = S5_PHOTO_INVALID_HANDLE;
+    }
+    for (uint32_t i = 0u; i < s_hook_n; i++)
+        s_api->hook_remove(s_hooks[i]);
+    s_hook_n = 0u;
+}
+
+__attribute__((section(".text.s5_plugin_init")))
+int s5_plugin_init(const S5CoreApi *api)
+{
+    if (!api || api->abi_major != S5_PLUGIN_ABI_MAJOR ||
+        api->struct_size < (uint32_t)(offsetof(S5CoreApi, photo_register) + sizeof(api->photo_register)) ||
+        !api->register_deinit || !api->hook_bl || !api->hook_remove)
+        return -1;
+
+    s_api = api;
+    s_hook_n = 0u;
+    s_trk_state = TRK_IDLE;
+    s_shot_epoch = 0u;
+    s_cal_stage = 0u;
+    s_cal.valid = 0u;
+    s_tmax_ms = 0u;
+    s_last_was_tracked = 0u;
+    s_photo_h = S5_PHOTO_INVALID_HANDLE;
+
+    s_fw_ok = fw_verify() ? 1u : 0u;
+    if (api->register_deinit(astro_deinit) != 0)
+        return -2;
+
+    if (s_fw_ok) {
+        read_camera_limits();
+        S5HookId id0 = 0u, id1 = 0u, id2 = 0u;
+        if (api->hook_bl(CS_RING_TX, (void *)hk_ring_tx, &id0, (void **)&s_next_tx) != S5_HOOK_OK) {
+            astro_deinit(); s_fw_ok = 0u;
+        } else {
+            s_hooks[s_hook_n++] = id0;
+            if (api->hook_bl(CS_SEL_WRITE, (void *)hk_sel_write, &id1, (void **)&s_next_sel) != S5_HOOK_OK) {
+                astro_deinit(); s_fw_ok = 0u;
+            } else {
+                s_hooks[s_hook_n++] = id1;
+                if (api->hook_bl(CS_BIS_TICK_60HZ, (void *)hk_bis_tick, &id2, (void **)&s_next_tick) != S5_HOOK_OK) {
+                    astro_deinit(); s_fw_ok = 0u;
+                } else {
+                    s_hooks[s_hook_n++] = id2;
+                }
+            }
+        }
+    }
+
+    if (s_fw_ok && api->photo_register) {
+        S5PhotoEffectSpec pspec;
+        pspec.plugin_fourcc = FOURCC_ASTR;
+        pspec.flags         = S5_PHOTO_FLAG_NO_DAG_SERIAL | S5_PHOTO_FLAG_NV12;
+        pspec.min_w         = 1024u;
+        pspec.min_h         = 512u;
+        pspec.ctx           = 0;
+        pspec.process       = astro_on_photo;
+        pspec.on_exif       = astro_on_exif;
+        s_photo_h = api->photo_register(&pspec);
+        if (s_photo_h >= 0 && api->photo_set_active)
+            api->photo_set_active(s_photo_h, 0);
+    }
+
+    S5UiHandle l1 = api->ui_add_l1_tab("赤道仪", FOURCC_ASTR);
+    if (l1 < 0) return -10;
+
+    static const S5UiItemSpec items[] = {
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 1u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "运行模式",
+            .ctx = 0, .get_val = get_mode, .set_val = set_mode,
+            .enum_labels = k_mode_opts, .enum_count = (uint8_t)COUNT_OF(k_mode_opts),
+            .help = "宾得式 3 轴 (X/Y/Roll) 机身防抖赤道仪（免 GPS/指南针）\n"
+                    "先选「2帧星点校准」间隔数秒拍 2 张，完成后自动进入「3轴星轨跟踪」",
+        },
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 2u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST,
+            .label = "B门预设时长",
+            .ctx = 0, .get_val = get_bulb, .set_val = set_bulb,
+            .enum_labels = k_bulb_opts, .enum_count = (uint8_t)COUNT_OF(k_bulb_opts),
+            .help = "仅在 B 门下用于计算居中预偏移（普通 M 档自动读取机身快门）",
+        },
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 3u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST,
+            .label = "行程安全余量",
+            .ctx = 0, .get_val = get_margin, .set_val = set_margin,
+            .enum_labels = k_margin_opts, .enum_count = (uint8_t)COUNT_OF(k_margin_opts),
+            .help = "限制 CMOS 相对出厂物理行程 (±1.27mm / ±0.95°) 的最大使用比例",
+        },
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 4u, .kind = S5_UI_ENUM,
+            .flags = S5_UI_FLAG_PERSIST,
+            .label = "轴向极性",
+            .ctx = 0, .get_val = get_sign, .set_val = set_sign,
+            .enum_labels = k_sign_opts, .enum_count = (uint8_t)COUNT_OF(k_sign_opts),
+            .help = "若实拍星点向反方向拉长，可在此快速反转对应轴向",
+        },
+        {
+            .plugin_fourcc = FOURCC_ASTR, .item_id = 5u, .kind = S5_UI_INFO,
+            .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
+            .refresh_ms = 500u,
+            .label = "状态",
+            .format_val = fmt_status,
+        },
+    };
+    for (uint32_t i = 0u; i < COUNT_OF(items); i++) {
+        if (api->ui_register_item(l1, &items[i]) < 0)
+            return -11;
+    }
+
+    api->trace_push('A');
+    api->log_str(s_fw_ok ? "[astro] 3-axis IBIS Astrotracer ready\n"
+                         : "[astro] fingerprint mismatch: inactive\n");
+    return 0;
+}
