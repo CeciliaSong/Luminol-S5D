@@ -93,6 +93,20 @@ int main(void)
     CHECK(astro_abs32(cal.vy_0p1um_s - (-1455)) <= 30, "vy accuracy within 2%");
     CHECK(astro_abs32(cal.omega_mdeg_s - 70) <= 3, "omega accuracy within 3 mdeg/s");
 
+    /* 2b. Outlier rejection test: corrupt 2 matched stars in f2 by +10 px (satellite/airplane) */
+    AstroStar f2_corrupt[ASTRO_MAX_STARS];
+    memcpy(f2_corrupt, f2, sizeof(f2));
+    f2_corrupt[0].x_q4 += 10 * 16;
+    f2_corrupt[1].y_q4 -= 11 * 16;
+    AstroCalResult cal2;
+    int rc2 = astro_solve_rigid_2d(f1, n1, f2_corrupt, n2, W, H, 5000u, &cal2);
+    printf("Outlier-trimmed Cal rc=%d inliers=%u vx=%d vy=%d omega=%d res_q4=%u\n",
+           rc2, cal2.inliers, cal2.vx_0p1um_s, cal2.vy_0p1um_s, cal2.omega_mdeg_s, cal2.residual_q4);
+    CHECK(rc2 == 0 && cal2.valid == 1u && cal2.inliers >= 6u && cal2.inliers <= 8u, "2-pass trim rejected outliers");
+    CHECK(astro_abs32(cal2.vx_0p1um_s - 2198) <= 30, "trimmed vx accuracy");
+    CHECK(astro_abs32(cal2.vy_0p1um_s - (-1455)) <= 30, "trimmed vy accuracy");
+    CHECK(astro_abs32(cal2.omega_mdeg_s - 70) <= 3, "trimmed omega accuracy");
+
     /* 3. T_max and centered pose clamping */
     uint32_t tmax = astro_compute_tmax_ms(365, 200, 4, 10812, 11781, 807);
     printf("T_max for 50mm sidereal (vx=36.5um/s, w=4mdeg/s): %u ms (~%u s)\n", tmax, tmax / 1000u);

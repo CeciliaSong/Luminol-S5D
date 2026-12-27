@@ -51,20 +51,38 @@
 #define VA_BIS_KINEMATICS 0x0663A989u /* Thumb: void(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg) */
 #define VA_BIS_SET_SEL    0x0663A8B9u /* Thumb: void(uint32_t sel) */
 
-/* Safety bounds */
-#define PHYS_MAX_X_0P1UM  12720       /* 1272.0 um */
-#define PHYS_MAX_Y_0P1UM  13860       /* 1386.0 um */
-#define PHYS_MAX_R_MDEG   950         /* 0.950 deg */
+/* Hardware-verified BIS mode 0x11 calibration (measured on DC-S5D P1190913..P1190917):
+ *   +4000 X cmd -> +17.00 px (+101.0 um)  => scale = 3.96x (Q8 = 1014), cancel sign = -X
+ *   +4000 Y cmd -> -18.00 px (-106.9 um)  => scale = 3.74x (Q8 =  958), cancel sign = +Y
+ *   +600  R cmd -> -0.153 deg (-153 mdeg) => scale = 3.93x (Q8 = 1006), cancel sign = +Roll
+ * Combined 3-axis int16 Hall wrap-free physical half-stroke (verified Hall <= ±27141/32767):
+ *   X_cmd <= ±10800 -> physical ±272.7 um (±2727 [0.1 um])
+ *   Y_cmd <= ±11700 -> physical ±312.8 um (±3128 [0.1 um])
+ *   R_cmd <= ±800   -> physical ±203.6 mdeg (±0.204 deg)
+ */
+#define SCALE_X_Q8        1014        /* 3.961x physical 0.1um -> 0x0663A988 X cmd */
+#define SCALE_Y_Q8        958         /* 3.742x physical 0.1um -> 0x0663A988 Y cmd */
+#define SCALE_R_Q8        1006        /* 3.930x physical mdeg  -> 0x0663A988 R cmd */
+#define CMD_MAX_X         10800
+#define CMD_MAX_Y         11700
+#define CMD_MAX_R         800
+#define PHYS_MAX_X_0P1UM  2727        /* 272.7 um verified wrap-free half-stroke in mode 0x11 */
+#define PHYS_MAX_Y_0P1UM  3128        /* 312.8 um verified wrap-free half-stroke in mode 0x11 */
+#define PHYS_MAX_R_MDEG   204         /* 0.204 deg verified wrap-free half-stroke in mode 0x11 */
 #define CONFIRM_TIMEOUT   250u        /* ms to wait for md == 0x0011 */
 #define MAX_TRACK_MS      360000u     /* 6 min hard cap */
-#define DEMO_HALF_0P1UM   2000        /* ±200.0 um indoor demo ramp */
+#define DEMO_HALF_X       4000        /* ±101 um (±17 px) indoor X demo */
+#define DEMO_HALF_Y       4000        /* ±107 um (±18 px) indoor Y demo */
+#define DEMO_HALF_R       600         /* ±0.153 deg indoor Roll demo */
 #define DEMO_SPAN_MS      4000u       /* 4.0 s demo ramp */
 
 enum {
-    MODE_OFF   = 0,
-    MODE_CAL   = 1,
-    MODE_TRACK = 2,
-    MODE_DEMO  = 3,
+    MODE_OFF       = 0,
+    MODE_CAL       = 1,
+    MODE_TRACK     = 2,
+    MODE_DEMO_X    = 3,
+    MODE_DEMO_Y    = 4,
+    MODE_DEMO_ROLL = 5,
 };
 
 enum {
@@ -83,7 +101,7 @@ static const AstroPrint s_prints[] = {
 };
 
 static const char *const k_mode_opts[] = {
-    "关闭", "2帧星点校准", "3轴星轨跟踪", "室内演示(X)"
+    "关闭", "2帧星点校准", "3轴星轨跟踪", "演示: X轴", "演示: Y轴", "演示: Roll轴"
 };
 
 static const uint32_t k_bulb_sec[] = { 30u, 60u, 90u, 120u, 180u, 240u, 300u };
@@ -91,15 +109,16 @@ static const char *const k_bulb_opts[] = {
     "30秒", "60秒", "90秒", "120秒", "180秒", "240秒", "300秒"
 };
 
-static const uint32_t k_margin_pct[] = { 70u, 80u, 85u, 90u };
+static const uint32_t k_margin_pct[] = { 70u, 80u, 85u, 95u };
 static const char *const k_margin_opts[] = {
-    "70%", "80%", "85%", "90%"
+    "70%", "80%", "85%", "95%"
 };
 
-/* Axis sign presets: bit0=flipX, bit1=flipY, bit2=flipRoll */
+/* Axis sign presets relative to DC-S5D hardware-calibrated cancellation (-X, +Y, +Roll):
+ * bit0=flipX, bit1=flipY, bit2=flipRoll */
 static const uint8_t k_sign_masks[] = { 0u, 1u, 2u, 3u, 4u, 7u };
 static const char *const k_sign_opts[] = {
-    "默认(+X+Y+R)", "反转X", "反转Y", "反转XY", "反转Roll", "全反转"
+    "默认(S5已标定)", "反转X", "反转Y", "反转XY", "反转Roll", "全反转"
 };
 
 typedef uint32_t (*bis_tx_fn)(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3);
@@ -227,17 +246,33 @@ static void set_sel_raw(uint32_t sel)
         ((bis_sel_fn)(uintptr_t)VA_BIS_SET_SEL)(sel);
 }
 
-static void apply_pose(AstroPose pose)
+/* Convert physical sensor pose (0.1 um, mdeg) into hardware-calibrated 0x0663A988
+ * command units with verified DC-S5D cancellation signs (-X, +Y, +Roll) and hard clamps. */
+static void apply_pose(AstroPose pose, int is_demo_raw)
 {
-    uint8_t mask = k_sign_masks[(s_sign_idx >= 0 && (uint32_t)s_sign_idx < COUNT_OF(k_sign_masks))
-                                ? (uint32_t)s_sign_idx : 0u];
-    int32_t x = (mask & 1u) ? -pose.x_0p1um   : pose.x_0p1um;
-    int32_t y = (mask & 2u) ? -pose.y_0p1um   : pose.y_0p1um;
-    int32_t r = (mask & 4u) ? -pose.roll_mdeg : pose.roll_mdeg;
-    s_last_pose.x_0p1um   = x;
-    s_last_pose.y_0p1um   = y;
-    s_last_pose.roll_mdeg = r;
-    ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(x, y, r);
+    int32_t xc, yc, rc;
+    if (is_demo_raw) {
+        xc = astro_clamp32(pose.x_0p1um, -CMD_MAX_X, CMD_MAX_X);
+        yc = astro_clamp32(pose.y_0p1um, -CMD_MAX_Y, CMD_MAX_Y);
+        rc = astro_clamp32(pose.roll_mdeg, -CMD_MAX_R, CMD_MAX_R);
+    } else {
+        uint8_t mask = k_sign_masks[(s_sign_idx >= 0 && (uint32_t)s_sign_idx < COUNT_OF(k_sign_masks))
+                                    ? (uint32_t)s_sign_idx : 0u];
+        /* Default calibrated cancellation on DC-S5D: (-X, +Y, +Roll) */
+        int32_t x = -(pose.x_0p1um * SCALE_X_Q8) / 256;
+        int32_t y =  (pose.y_0p1um * SCALE_Y_Q8) / 256;
+        int32_t r =  (pose.roll_mdeg * SCALE_R_Q8) / 256;
+        if (mask & 1u) x = -x;
+        if (mask & 2u) y = -y;
+        if (mask & 4u) r = -r;
+        xc = astro_clamp32(x, -CMD_MAX_X, CMD_MAX_X);
+        yc = astro_clamp32(y, -CMD_MAX_Y, CMD_MAX_Y);
+        rc = astro_clamp32(r, -CMD_MAX_R, CMD_MAX_R);
+    }
+    s_last_pose.x_0p1um   = xc;
+    s_last_pose.y_0p1um   = yc;
+    s_last_pose.roll_mdeg = rc;
+    ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(xc, yc, rc);
 }
 
 static void stop_and_recenter(const char *reason)
@@ -264,6 +299,25 @@ static uint32_t planned_exposure_ms(void)
 
 /* ========================= 60 Hz BIS tracking hooks ========================= */
 
+static int is_demo_mode(int32_t m)
+{
+    return (m == MODE_DEMO_X || m == MODE_DEMO_Y || m == MODE_DEMO_ROLL);
+}
+
+static AstroPose eval_demo_pose(uint32_t dt_ms)
+{
+    AstroPose p = { 0, 0, 0 };
+    if (dt_ms > DEMO_SPAN_MS) dt_ms = DEMO_SPAN_MS;
+    if (s_mode == MODE_DEMO_X) {
+        p.x_0p1um = -DEMO_HALF_X + (int32_t)((dt_ms * (uint32_t)(2 * DEMO_HALF_X)) / DEMO_SPAN_MS);
+    } else if (s_mode == MODE_DEMO_Y) {
+        p.y_0p1um = -DEMO_HALF_Y + (int32_t)((dt_ms * (uint32_t)(2 * DEMO_HALF_Y)) / DEMO_SPAN_MS);
+    } else if (s_mode == MODE_DEMO_ROLL) {
+        p.roll_mdeg = -DEMO_HALF_R + (int32_t)((dt_ms * (uint32_t)(2 * DEMO_HALF_R)) / DEMO_SPAN_MS);
+    }
+    return p;
+}
+
 static void step_60hz(void)
 {
     uint32_t st = s_trk_state;
@@ -276,11 +330,10 @@ static void step_60hz(void)
             s_t_ramp0 = now;
             s_trk_ticks = 0u;
             /* Immediately move to pre-offset (-T_eff/2) */
+            int demo = is_demo_mode(s_mode);
             AstroPose p0;
-            if (s_mode == MODE_DEMO) {
-                p0.x_0p1um = -DEMO_HALF_0P1UM;
-                p0.y_0p1um = 0;
-                p0.roll_mdeg = 0;
+            if (demo) {
+                p0 = eval_demo_pose(0u);
             } else {
                 int32_t lx, ly, lr;
                 get_safe_limits(&lx, &ly, &lr);
@@ -289,9 +342,9 @@ static void step_60hz(void)
                                      s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
                                      lx, ly, lr);
             }
-            apply_pose(p0);
+            apply_pose(p0, demo);
             set_sel_raw(1u);
-            log_msg("CONFIRMED_11", (int32_t)(now - s_t_open), (int32_t)s_span_ms, p0.x_0p1um);
+            log_msg("CONFIRMED_11", (int32_t)(now - s_t_open), (int32_t)s_span_ms, s_last_pose.x_0p1um);
             return;
         }
         if ((now - s_t_open) > CONFIRM_TIMEOUT) {
@@ -313,13 +366,10 @@ static void step_60hz(void)
             return;
         }
         uint32_t dt = now - s_t_ramp0;
+        int demo = is_demo_mode(s_mode);
         AstroPose p;
-        if (s_mode == MODE_DEMO) {
-            if (dt > DEMO_SPAN_MS) dt = DEMO_SPAN_MS;
-            p.x_0p1um = -DEMO_HALF_0P1UM + (int32_t)((dt * (uint32_t)(2 * DEMO_HALF_0P1UM)) / DEMO_SPAN_MS);
-            p.x_0p1um = astro_clamp32(p.x_0p1um, -DEMO_HALF_0P1UM, DEMO_HALF_0P1UM);
-            p.y_0p1um = 0;
-            p.roll_mdeg = 0;
+        if (demo) {
+            p = eval_demo_pose(dt);
         } else {
             int32_t lx, ly, lr;
             get_safe_limits(&lx, &ly, &lr);
@@ -329,7 +379,7 @@ static void step_60hz(void)
                                 lx, ly, lr);
         }
         s_trk_ticks++;
-        apply_pose(p);
+        apply_pose(p, demo);
         set_sel_raw(1u);
     }
 }
@@ -360,7 +410,7 @@ static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
             s_last_was_tracked = 0u;
 
             int should_track = 0;
-            if (s_mode == MODE_DEMO) {
+            if (is_demo_mode(s_mode)) {
                 should_track = 1;
                 s_span_ms = DEMO_SPAN_MS;
                 s_hard_timeout_ms = 12000u;
@@ -501,7 +551,7 @@ static int32_t get_mode(void *ctx) { (void)ctx; return s_mode; }
 static void set_mode(void *ctx, int32_t v)
 {
     (void)ctx;
-    if (v < MODE_OFF || v > MODE_DEMO) v = MODE_OFF;
+    if (v < MODE_OFF || v > MODE_DEMO_ROLL) v = MODE_OFF;
     if (s_trk_state != TRK_IDLE) {
         if (s_api->ui_toast) s_api->ui_toast("曝光结束后再切换", 1800u);
         return;
@@ -513,7 +563,7 @@ static void set_mode(void *ctx, int32_t v)
     s_mode = v;
     if (v == MODE_CAL) s_cal_stage = 0u;
     if (s_photo_h >= 0 && s_api->photo_set_active)
-        s_api->photo_set_active(s_photo_h, (v == MODE_CAL || v == MODE_TRACK || v == MODE_DEMO) ? 1 : 0);
+        s_api->photo_set_active(s_photo_h, (v != MODE_OFF) ? 1 : 0);
 }
 
 static int32_t get_bulb(void *ctx) { (void)ctx; return s_bulb_idx; }
@@ -560,8 +610,10 @@ static void fmt_status(void *ctx, char *dst, uint32_t cap)
         p = p_str(p, end, "星 上限");
         p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
         p = p_str(p, end, "秒");
-    } else if (s_mode == MODE_DEMO) {
-        p = p_str(p, end, "室内演示就绪(X±200μm)");
+    } else if (is_demo_mode(s_mode)) {
+        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? "演示就绪(X±101μm)"
+                        : (s_mode == MODE_DEMO_Y) ? "演示就绪(Y±107μm)"
+                                                  : "演示就绪(Roll±0.15°)");
     } else {
         p = p_str(p, end, "待机 (未校准)");
     }
@@ -586,17 +638,10 @@ static int fw_verify(void)
 
 static void read_camera_limits(void)
 {
-    int32_t fs_x = *(const volatile int32_t *)(uintptr_t)(VA_BIS_GEOM + 0x18u);
-    int32_t fs_y = *(const volatile int32_t *)(uintptr_t)(VA_BIS_GEOM + 0x1Cu);
-    if (fs_x >= 1000 && fs_x <= 3000) {
-        int32_t hx = (fs_x / 2) * 10;
-        s_phys_x_0p1um = (hx < PHYS_MAX_X_0P1UM) ? hx : PHYS_MAX_X_0P1UM;
-    }
-    if (fs_y >= 1000 && fs_y <= 3200) {
-        int32_t hy = (fs_y / 2) * 10;
-        s_phys_y_0p1um = (hy < PHYS_MAX_Y_0P1UM) ? hy : PHYS_MAX_Y_0P1UM;
-    }
-    s_phys_r_mdeg = PHYS_MAX_R_MDEG;
+    /* Use hardware-verified wrap-free physical half-stroke in BIS mode 0x11 */
+    s_phys_x_0p1um = PHYS_MAX_X_0P1UM;
+    s_phys_y_0p1um = PHYS_MAX_Y_0P1UM;
+    s_phys_r_mdeg  = PHYS_MAX_R_MDEG;
 }
 
 static void astro_deinit(void)

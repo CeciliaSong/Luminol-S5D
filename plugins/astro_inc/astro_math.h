@@ -338,56 +338,83 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
     if (m < 2u)
         return -3;
 
-    /* Step 3: Exact 2D rigid small-angle Procrustes around image center (cx, cy) */
+    /* Step 3: 2-pass trimmed 2D rigid small-angle Procrustes around image center (cx, cy).
+     * Pass 2 rejects outlier pairs (airplanes/satellites/branches) with residual > 3.0 px (48 Q4).
+     */
     int32_t cx_q4 = (int32_t)(w << 3); /* (w/2) * 16 */
     int32_t cy_q4 = (int32_t)(h << 3);
-
-    int64_t m1x = 0, m1y = 0, m2x = 0, m2y = 0;
-    for (uint32_t k = 0u; k < m; k++) {
-        m1x += p1x[k]; m1y += p1y[k];
-        m2x += p2x[k]; m2y += p2y[k];
-    }
-    m1x = astro_sdiv64(m1x, (int64_t)m);
-    m1y = astro_sdiv64(m1y, (int64_t)m);
-    m2x = astro_sdiv64(m2x, (int64_t)m);
-    m2y = astro_sdiv64(m2y, (int64_t)m);
-
-    int64_t s_cross = 0, s_dot = 0;
-    for (uint32_t k = 0u; k < m; k++) {
-        int64_t u1 = p1x[k] - m1x;
-        int64_t v1 = p1y[k] - m1y;
-        int64_t u2 = p2x[k] - m2x;
-        int64_t v2 = p2y[k] - m2y;
-        s_cross += u1 * v2 - v1 * u2;
-        s_dot   += u1 * u2 + v1 * v2;
-    }
+    uint8_t keep[ASTRO_MAX_STARS];
+    for (uint32_t k = 0u; k < m; k++) keep[k] = 1u;
 
     int32_t dtheta_mdeg = 0;
-    if (m >= 3u && s_dot > 10000) {
-        /* 1 rad = 57295.78 mdeg */
-        dtheta_mdeg = (int32_t)astro_sdiv64(s_cross * 57296, s_dot);
-        out->has_roll = 1u;
-    }
-
-    /* Translation at image center (cx_q4, cy_q4):
-     * p2_center - p1_center = (m2 - m1) + R_diff * (center - m1)
-     * For small angle theta (rad = dtheta_mdeg / 57296):
-     *   dx_c = (m2x - m1x) - theta * (cy - m1y)
-     *   dy_c = (m2y - m1y) + theta * (cx - m1x)
-     */
-    int64_t dx_c_q4 = (m2x - m1x) - astro_sdiv64((int64_t)dtheta_mdeg * (cy_q4 - m1y), 57296);
-    int64_t dy_c_q4 = (m2y - m1y) + astro_sdiv64((int64_t)dtheta_mdeg * (cx_q4 - m1x), 57296);
-
-    /* Compute mean residual in Q4 */
+    int64_t dx_c_q4 = 0, dy_c_q4 = 0;
+    uint32_t active_m = m;
     uint64_t res_sum = 0u;
-    for (uint32_t k = 0u; k < m; k++) {
-        int64_t rx = p1x[k] - cx_q4;
-        int64_t ry = p1y[k] - cy_q4;
-        int64_t pred_x = p1x[k] + dx_c_q4 - astro_sdiv64((int64_t)dtheta_mdeg * ry, 57296);
-        int64_t pred_y = p1y[k] + dy_c_q4 + astro_sdiv64((int64_t)dtheta_mdeg * rx, 57296);
-        int64_t ex = p2x[k] - pred_x;
-        int64_t ey = p2y[k] - pred_y;
-        res_sum += (uint64_t)(astro_abs32((int32_t)ex) + astro_abs32((int32_t)ey));
+
+    for (int pass = 0; pass < 2; pass++) {
+        int64_t m1x = 0, m1y = 0, m2x = 0, m2y = 0;
+        uint32_t cnt = 0u;
+        for (uint32_t k = 0u; k < m; k++) {
+            if (!keep[k]) continue;
+            m1x += p1x[k]; m1y += p1y[k];
+            m2x += p2x[k]; m2y += p2y[k];
+            cnt++;
+        }
+        if (cnt < 2u) break;
+        active_m = cnt;
+        m1x = astro_sdiv64(m1x, (int64_t)cnt);
+        m1y = astro_sdiv64(m1y, (int64_t)cnt);
+        m2x = astro_sdiv64(m2x, (int64_t)cnt);
+        m2y = astro_sdiv64(m2y, (int64_t)cnt);
+
+        int64_t s_cross = 0, s_dot = 0;
+        for (uint32_t k = 0u; k < m; k++) {
+            if (!keep[k]) continue;
+            int64_t u1 = p1x[k] - m1x;
+            int64_t v1 = p1y[k] - m1y;
+            int64_t u2 = p2x[k] - m2x;
+            int64_t v2 = p2y[k] - m2y;
+            s_cross += u1 * v2 - v1 * u2;
+            s_dot   += u1 * u2 + v1 * v2;
+        }
+
+        dtheta_mdeg = 0;
+        out->has_roll = 0u;
+        if (cnt >= 3u && s_dot > 10000) {
+            /* 1 rad = 57295.78 mdeg */
+            dtheta_mdeg = (int32_t)astro_sdiv64(s_cross * 57296, s_dot);
+            out->has_roll = 1u;
+        }
+
+        dx_c_q4 = (m2x - m1x) - astro_sdiv64((int64_t)dtheta_mdeg * (cy_q4 - m1y), 57296);
+        dy_c_q4 = (m2y - m1y) + astro_sdiv64((int64_t)dtheta_mdeg * (cx_q4 - m1x), 57296);
+
+        res_sum = 0u;
+        uint32_t kept_next = 0u;
+        for (uint32_t k = 0u; k < m; k++) {
+            if (!keep[k]) continue;
+            int64_t rx = p1x[k] - cx_q4;
+            int64_t ry = p1y[k] - cy_q4;
+            int64_t pred_x = p1x[k] + dx_c_q4 - astro_sdiv64((int64_t)dtheta_mdeg * ry, 57296);
+            int64_t pred_y = p1y[k] + dy_c_q4 + astro_sdiv64((int64_t)dtheta_mdeg * rx, 57296);
+            int32_t err = astro_abs32((int32_t)(p2x[k] - pred_x)) + astro_abs32((int32_t)(p2y[k] - pred_y));
+            res_sum += (uint64_t)err;
+            if (pass == 0 && err <= 48) kept_next++;
+        }
+        /* Only trim on pass 0 if >= 3 clean inliers survive */
+        if (pass == 0 && kept_next >= 3u && kept_next < cnt) {
+            for (uint32_t k = 0u; k < m; k++) {
+                if (!keep[k]) continue;
+                int64_t rx = p1x[k] - cx_q4;
+                int64_t ry = p1y[k] - cy_q4;
+                int64_t pred_x = p1x[k] + dx_c_q4 - astro_sdiv64((int64_t)dtheta_mdeg * ry, 57296);
+                int64_t pred_y = p1y[k] + dy_c_q4 + astro_sdiv64((int64_t)dtheta_mdeg * rx, 57296);
+                int32_t err = astro_abs32((int32_t)(p2x[k] - pred_x)) + astro_abs32((int32_t)(p2y[k] - pred_y));
+                if (err > 48) keep[k] = 0u;
+            }
+        } else {
+            break;
+        }
     }
 
     /* Convert Q4 pixels to 0.1 um:
@@ -401,8 +428,8 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
     out->vx_0p1um_s   = (int32_t)astro_sdiv64(dx_0p1um * 1000, (int64_t)dt_ms);
     out->vy_0p1um_s   = (int32_t)astro_sdiv64(dy_0p1um * 1000, (int64_t)dt_ms);
     out->omega_mdeg_s = (int32_t)astro_sdiv64((int64_t)dtheta_mdeg * 1000, (int64_t)dt_ms);
-    out->inliers      = m;
-    out->residual_q4  = (uint32_t)astro_udiv64(res_sum, (uint64_t)m);
+    out->inliers      = active_m;
+    out->residual_q4  = (uint32_t)astro_udiv64(res_sum, (uint64_t)active_m);
     out->valid        = 1u;
     return 0;
 }
