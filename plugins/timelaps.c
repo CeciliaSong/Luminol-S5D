@@ -525,8 +525,9 @@ static void load_saved_settings(const S5CoreApi *api)
         const S5UiItemSpec *item = &s_items[i];
         if (!(item->flags & S5_UI_FLAG_PERSIST))
             continue;
-        char key[12] = "_ui.";
-        uint32_t pos = sizeof("_ui.") - 1u;
+        char key[12];
+        key[0] = '_'; key[1] = 'u'; key[2] = 'i'; key[3] = '.'; key[4] = '\0';
+        uint32_t pos = 4u;
         int32_t value;
         s5_str_append_u32(key, &pos, sizeof(key), item->item_id);
         if (api->kv_get_i32(cfg, key, &value) == S5_KV_OK)

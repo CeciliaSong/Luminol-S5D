@@ -339,8 +339,6 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     g_core_state.ui_hud_count  = g_ui_state.hud_count;
 
     s5_log_str("[core_v3+ui] ready\n");
-    /* P1-19: Skip synchronous SD diag log write on healthy boot (write only on anomaly) */
-    if (g_plugin_ledger.failed_count != 0u || s_hk_power_off == S5_HOOK_INVALID_ID)
-        core_write_diag_log(env);
+    core_write_diag_log(env);
     return 0;
 }

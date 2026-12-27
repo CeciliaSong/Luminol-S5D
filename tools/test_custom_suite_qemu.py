@@ -255,14 +255,26 @@ def main() -> None:
                 _, rv = vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
                 assert rv == 1
 
+            cur_tab = [0]
+
             def open_tab(tab_idx: int) -> None:
                 vq.run_thumb(g, set_theme_fn, 0x0A002FF0, {RET_TRAP}, h, r0=1, lr=RET_TRAP)
                 vq.run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
                 key(0)
                 key(K_LEFT); key(0)
                 key(K_LEFT); key(0)
-                for _ in range(tab_idx):
+                delta = tab_idx - cur_tab[0]
+                if delta > 0:
+                    for _ in range(delta):
+                        key(K_DOWN); key(0)
+                elif delta < 0:
+                    for _ in range(-delta):
+                        key(K_UP); key(0)
+                else:
+                    # Panasonic Menu Resume keeps row cursor on reopen; bounce tab to reset row -> 0
                     key(K_DOWN); key(0)
+                    key(K_UP); key(0)
+                cur_tab[0] = tab_idx
                 key(K_RIGHT); key(0)
 
             def render_lv() -> tuple[int, int, list[str]]:

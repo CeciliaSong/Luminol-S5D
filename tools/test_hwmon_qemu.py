@@ -56,8 +56,8 @@ def elf_sym_offset(elf_path: Path, sym_name: str, thumb: bool = True) -> int:
 
 
 def model_pct(v10: int) -> int:
-    mv = [840, 830, 822, 816, 804, 796, 790, 782, 774, 770, 768, 764, 760, 758, 754, 750, 746, 742, 738, 722, 680]
-    pc = [100, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 10, 5, 0]
+    mv = [840, 822, 804, 788, 773, 757, 742, 727, 712, 694, 676, 656]
+    pc = [100,  90,  80,  70,  60,  50,  40,  30,  20,  12,   5,   0]
     v16 = v10 * 16
     if v16 >= mv[0] * 16:
         return 100
@@ -134,17 +134,17 @@ def main() -> None:
                 s = call(fn_pct)
                 return None if s == "--" else int(s.replace("约 ", "").rstrip("%"))
 
-            # 2. curve points: a 31 s gap before each read restarts from the raw value
-            for v10, want in ((840, 100), (850, 100), (768, 50), (738, 10), (680, 0), (660, 0)):
+            # 2. curve points (ROM 0x063194C0): a 31 s gap before each read restarts from the raw value
+            for v10, want in ((840, 100), (850, 100), (804, 80), (773, 60), (757, 50), (742, 40), (712, 20), (676, 5), (656, 0), (640, 0)):
                 setv(v10); adv(31000)
                 assert pct() == want, (v10, want)
-            for v10 in range(670, 860, 3):
+            for v10 in range(650, 860, 3):
                 setv(v10); adv(31000)
                 assert pct() == model_pct(v10), (v10, model_pct(v10))
             setv(829); adv(31000)
             assert call(fn_volt) == "8.29 V", call(fn_volt)
             n_pass += 1
-            print("[PASS] Test 2 (curve: 8.40 V 100 %, 7.68 V 50 %, 7.38 V 10 %, 6.80 V 0 %, interpolated; 8.29 V)")
+            print("[PASS] Test 2 (ROM 0x063194C0 curve: 8.40V 100%, 8.04V 80%, 7.73V 60%, 7.42V 40%, 7.12V 20%, 6.76V 5%, 6.56V 0%; 8.29 V)")
 
             # 3. out of range
             setv(0); adv(1000)
@@ -172,22 +172,22 @@ def main() -> None:
             n_pass += 1
             print("[PASS] Test 4 (smoothing 1/8 per 1 s sample; no resample within the same second)")
 
-            # 5. hysteresis
-            setv(774); adv(31000)
+            # 5. hysteresis (ROM 0x063194C0: 773 -> 60%, 776 -> 62%, 781 -> 65%)
+            setv(773); adv(31000)
             assert pct() == 60
-            setv(777)
+            setv(776)
             for _ in range(40):
                 adv(1000); p = pct()
             assert p == 60, f"rise of 2 % must not show, got {p}"
-            setv(782)
+            setv(781)
             for _ in range(40):
                 adv(1000); p = pct()
             assert 63 <= p <= 65, f"rise of 3 % or more must show (within 2 % of 65), got {p}"
-            setv(770)                       # drops follow the smoothed voltage with no extra hold
+            setv(765)                       # drops follow the smoothed voltage with no extra hold
             seen = []
             for _ in range(40):
                 adv(1000); seen.append(pct())
-            assert seen[-1] == model_pct(770), seen
+            assert seen[-1] == model_pct(765), seen
             assert all(b <= a for a, b in zip([p] + seen, seen)), seen
             n_pass += 1
             print("[PASS] Test 5 (drops follow the smoothed voltage; rises below 3 % ignored, then steps up)")

@@ -891,7 +891,11 @@ void s5_ui_close(int save_cfg) {
         (void)s5_ui_cfg_save();
     g_ui_state.visible = 0u;
     s5_ui_diag_event("CLOS", (uint32_t)save_cfg, g_ui_state.render_count, g_ui_state.vg_err_cnt);
-    /* P1-19: Keep diagnostics in RAM ring on menu close so shutter half-press is instant! */
+#ifndef S5_HOST_TEST
+    /* P1-19: Skip synchronous SD diag flush on shutter/REC instant-close (save_cfg == 2) */
+    if (save_cfg != 2)
+        s5_ui_flush_diag_log();
+#endif
     ui_commit_now(1);
 }
 
@@ -1347,7 +1351,7 @@ int s5_ui_handle_key(uint32_t key) {
 
     g_ui_state.key_events++;
     if (ui_is_shutter_key(key)) {
-        s5_ui_close(1);
+        s5_ui_close(2);
         return 1;
     }
     s_touch_epoch++;
@@ -2933,7 +2937,7 @@ static int __attribute__((used, noinline)) ui_hook_phys_gate_with_pkt(uint32_t *
          * or Movie Rec (0x0800) immediately closes Luminol and passes through to stock firmware
          * so the camera returns straight to Live View shooting! */
         if ((pkt[1] & 0x00000B00u) != 0u) {
-            s5_ui_close(1);
+            s5_ui_close(2);
             return s_next_phys_gate ? s_next_phys_gate() : 0;
         }
         /* KEY_LCD_EVF (pkt[1]/pkt[3] bit 14 = 0x4000, verified @ 0x06F100C0):
@@ -3055,7 +3059,7 @@ static int ui_intercept_phys_pkt(uint32_t *pkt) {
         if (ui_is_shutter_key(key) || (pkt[1] & 0x00000800u) != 0u) {
             if (s_last_consumed_seq != s_poll_seq) {
                 s_last_consumed_seq = s_poll_seq;
-                s5_ui_close(1);
+                s5_ui_close(2);
             }
             return 0; /* Pass Shutter/Movie straight through to stock Live View exit */
         }
