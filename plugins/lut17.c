@@ -23,6 +23,8 @@
 #include <arm_neon.h>
 
 #define ADDR_LIVE_CLOCK        0x08AA047Au /* Verified 0x06795EBE: u16 yr, u8 mon,day,hr,min,sec */
+#define LUT17_VA_TV_SELECTED   0x08CC57BEu /* int16 APEX Q8 selected shutter speed (0x4000 = Bulb) */
+#define LUT17_LONGEXP_TV_MAX   (-512)      /* <= -512 (>= 4 s): disable JPEG dither to protect rate-control cap */
 
 #define FOURCC_LUT17           0x3731544Cu /* "LT17" */
 
@@ -4142,8 +4144,21 @@ static void lut17_on_photo_pass(void *ctx, S5PhotoPass *pass) {
         rec->grid = s_lut_grid;
         int dith_mode = LUT_DITHER_OFF;
         if (s_dither) {
-            dith_mode = s5_photo_style_is_vlog(pass->photo_style)
-                        ? LUT_DITHER_STRONG : LUT_DITHER_STD;
+            /* Long exposures (>= 4 s, or Bulb) disable Bayer dither:
+             * on a near-lossless JPEG table (q=1..3) a dark flat frame after the
+             * LUT sits near an integer output level; 4x4 dither turns that into
+             * a full-frame +/-1 LSB high-frequency pattern. The pure-JPEG
+             * rate-control pass sizes the final bitstream buffer from a 6000x1334
+             * strided estimate (limit = align512(est_bytes*k + 64 KiB) @ 0x0654BF2C),
+             * and the inflated full frame overruns that cap, truncating the main
+             * image into trailing gray rows. Skip dither for long exposures so the
+             * full JPEG always stays within the firmware's estimated buffer. */
+            int16_t tv = *(const volatile int16_t *)(uintptr_t)LUT17_VA_TV_SELECTED;
+            int long_exp = (tv == (int16_t)0x4000) || (tv <= (int16_t)LUT17_LONGEXP_TV_MAX);
+            if (!long_exp) {
+                dith_mode = s5_photo_style_is_vlog(pass->photo_style)
+                            ? LUT_DITHER_STRONG : LUT_DITHER_STD;
+            }
         }
         apply_lut17_pass_slices(pass, dith_mode, &s_cur_prof);
     }
