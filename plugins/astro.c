@@ -47,6 +47,9 @@
 #define CS_RING_TX        0x06715CC2u /* bl 0x06639B14 inside bis_send_cmd */
 #define CS_SEL_WRITE      0x0657C86Au /* bl 0x0663A8B8 in 60 Hz BIS loop */
 #define CS_BIS_TICK_60HZ  0x065865B0u /* bl 0x0658647A: 60 Hz BIS task tick */
+#define CS_LVC_SEL        0x067C3D5Au /* bl 0x0681901A: LVC shot-mode (0x0801=dark, 0x0800=run) */
+#define SHOT_LVC_DARK     0x0801u
+#define SHOT_LVC_RUN      0x0800u
 
 #define VA_BIS_KINEMATICS 0x0663A989u /* Thumb: void(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg) */
 #define VA_BIS_SET_SEL    0x0663A8B9u /* Thumb: void(uint32_t sel) */
@@ -81,11 +84,12 @@
 #define CMD_MAX_Y         12000
 #define CMD_MAX_R         1000
 #define CONFIRM_TIMEOUT   250u        /* ms to wait for md == target */
-#define MAX_TRACK_MS      360000u     /* 6 min hard cap */
-#define DEMO_HALF_X       4000        /* ±106 um (±18 px) in 0x11 */
-#define DEMO_HALF_Y       4000        /* ±107 um (±18 px) in 0x11 */
-#define DEMO_HALF_R       600         /* ±0.15 deg in 0x11 */
-#define DEMO_SPAN_MS      4000u       /* 4.0 s demo ramp */
+#define MAX_TRACK_MS      1800000u    /* 30 min watchdog (matches S5 Bulb hardware limit) */
+#define DEMO_HALF_X       4000        /* ±380 um in 0x06 / ±105 um in 0x11 */
+#define DEMO_HALF_Y       4000        /* ±363 um in 0x06 / ±106 um in 0x11 */
+#define DEMO_HALF_R       600         /* ±0.53 deg in 0x06 / ±0.15 deg in 0x11 */
+#define DEMO_SPAN_MS      4000u       /* 4.0 s single-shot demo ramp */
+#define DEMO_LVC_SPAN_MS  15000u      /* 15.0 s continuous multi-frame LVC demo ramp */
 
 enum {
     MODE_OFF       = 0,
@@ -114,15 +118,16 @@ static const AstroPrint s_prints[] = {
     { 0x0657C86Au, 4u, { 0xF0BEu, 0xF825u, 0x7968u, 0xB3F0u } }, /* CS_SEL_WRITE */
     { 0x065865B0u, 4u, { 0xF7FFu, 0xFF63u, 0xF000u, 0xFC89u } }, /* CS_BIS_TICK_60HZ */
     { 0x0663A988u, 4u, { 0xEE00u, 0x0A10u, 0xEEB2u, 0x1A04u } }, /* VA_BIS_KINEMATICS */
+    { 0x067C3D5Eu, 2u, { 0xE000u, 0x4630u, 0x0000u, 0x0000u } }, /* post-CS_LVC_SEL (immune to lvcnd hook) */
 };
 
 static const char *const k_mode_opts[] = {
     "关闭", "2帧星点校准", "3轴星轨跟踪", "演示: X轴", "演示: Y轴", "演示: Roll轴"
 };
 
-static const uint32_t k_bulb_sec[] = { 30u, 60u, 90u, 120u, 180u, 240u, 300u };
+static const uint32_t k_bulb_sec[] = { 30u, 60u, 90u, 120u, 180u, 240u, 300u, 420u, 600u, 900u };
 static const char *const k_bulb_opts[] = {
-    "30秒", "60秒", "90秒", "120秒", "180秒", "240秒", "300秒"
+    "30秒", "60秒", "90秒", "120秒", "180秒", "240秒", "300秒", "420秒", "600秒", "900秒"
 };
 
 static const uint32_t k_margin_pct[] = { 70u, 80u, 85u, 95u };
@@ -145,15 +150,23 @@ typedef uint32_t (*bis_tx_fn)(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3
 typedef void     (*bis_sel_fn)(uint32_t sel);
 typedef void     (*bis_kin_fn)(int32_t x_0p1um, int32_t y_0p1um, int32_t roll_mdeg);
 typedef void     (*bis_tick_fn)(void);
+typedef uint32_t (*lvc_sel_fn)(uint32_t a, uint32_t b, uint32_t c, uint32_t d);
 
 static const S5CoreApi *s_api;
 static uint8_t          s_fw_ok;
-static S5HookId         s_hooks[3];
+static S5HookId         s_hooks[4];
 static uint32_t         s_hook_n;
 static bis_tx_fn        s_next_tx;
 static bis_sel_fn       s_next_sel;
 static bis_tick_fn      s_next_tick;
+static lvc_sel_fn       s_next_lvc_sel;
 static S5PhotoHandle    s_photo_h = S5_PHOTO_INVALID_HANDLE;
+
+/* LVC (Live View Composite / Live ND) state observed via CS_LVC_SEL */
+static volatile uint32_t s_lvc_mode;
+static volatile uint32_t s_lvc_tick;
+static volatile uint8_t  s_in_lvc;
+static volatile uint32_t s_lvc_subframes;
 
 /* User settings (persisted via UI/KV) */
 static int32_t  s_mode       = MODE_OFF;
@@ -331,13 +344,14 @@ static int is_demo_mode(int32_t m)
 static AstroPose eval_demo_pose(uint32_t dt_ms)
 {
     AstroPose p = { 0, 0, 0 };
-    if (dt_ms > DEMO_SPAN_MS) dt_ms = DEMO_SPAN_MS;
+    uint32_t span = (s_span_ms > 0u) ? s_span_ms : DEMO_SPAN_MS;
+    if (dt_ms > span) dt_ms = span;
     if (s_mode == MODE_DEMO_X) {
-        p.x_0p1um = -DEMO_HALF_X + (int32_t)((dt_ms * (uint32_t)(2 * DEMO_HALF_X)) / DEMO_SPAN_MS);
+        p.x_0p1um = -DEMO_HALF_X + (int32_t)astro_udiv64((uint64_t)dt_ms * (uint64_t)(2 * DEMO_HALF_X), span);
     } else if (s_mode == MODE_DEMO_Y) {
-        p.y_0p1um = -DEMO_HALF_Y + (int32_t)((dt_ms * (uint32_t)(2 * DEMO_HALF_Y)) / DEMO_SPAN_MS);
+        p.y_0p1um = -DEMO_HALF_Y + (int32_t)astro_udiv64((uint64_t)dt_ms * (uint64_t)(2 * DEMO_HALF_Y), span);
     } else if (s_mode == MODE_DEMO_ROLL) {
-        p.roll_mdeg = -DEMO_HALF_R + (int32_t)((dt_ms * (uint32_t)(2 * DEMO_HALF_R)) / DEMO_SPAN_MS);
+        p.roll_mdeg = -DEMO_HALF_R + (int32_t)astro_udiv64((uint64_t)dt_ms * (uint64_t)(2 * DEMO_HALF_R), span);
     }
     return p;
 }
@@ -424,6 +438,16 @@ static void hk_sel_write(uint32_t sel)
     s_next_sel(sel);
 }
 
+static uint32_t hk_lvc_sel(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t r = s_next_lvc_sel(a, b, c, d);
+    if (r == SHOT_LVC_DARK || r == SHOT_LVC_RUN) {
+        s_lvc_mode = r;
+        s_lvc_tick = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+    }
+    return r;
+}
+
 static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     if (op == 0xA2u) {
@@ -432,42 +456,70 @@ static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
             s_t_open = now;
             s_shot_epoch++;
             s_last_was_tracked = 0u;
+            s_in_lvc = 0u;
+            s_lvc_subframes = 0u;
+
+            /* Detect Live View Composite (LVC / Live ND):
+             *   SHOT_LVC_DARK (0x0801) = dark noise-reduction frame -> NEVER move IBIS!
+             *   SHOT_LVC_RUN  (0x0800) = continuous electronic-shutter stack -> hold 0x06 across all frames! */
+            int lvc_recent = (s_lvc_tick != 0u && (now - s_lvc_tick) < 5000u);
+            if (lvc_recent && s_lvc_mode == SHOT_LVC_DARK) {
+                log_msg("LVC_DARK_SKIP", 0, 0, (int32_t)s_shot_epoch);
+                return s_next_tx(op, a1, a2, a3);
+            }
+            int lvc_run = (lvc_recent && s_lvc_mode == SHOT_LVC_RUN);
 
             int should_track = 0;
             if (is_demo_mode(s_mode)) {
                 should_track = 1;
-                s_span_ms = DEMO_SPAN_MS;
-                s_hard_timeout_ms = 12000u;
+                s_in_lvc = (uint8_t)lvc_run;
+                s_span_ms = lvc_run ? DEMO_LVC_SPAN_MS : DEMO_SPAN_MS;
+                s_hard_timeout_ms = s_span_ms + 15000u;
                 s_last_was_tracked = 2u;
             } else if (s_mode == MODE_TRACK && s_cal.valid) {
-                uint32_t exp_ms = planned_exposure_ms();
+                uint32_t exp_ms;
+                if (lvc_run) {
+                    /* In LVC, track continuously over full safe T_max (up to MAX_TRACK_MS) */
+                    uint32_t bidx = (s_bulb_idx >= 0 && (uint32_t)s_bulb_idx < COUNT_OF(k_bulb_sec))
+                                  ? (uint32_t)s_bulb_idx : 2u;
+                    exp_ms = (s_tmax_ms > 0u) ? s_tmax_ms : (k_bulb_sec[bidx] * 1000u);
+                    if (exp_ms > MAX_TRACK_MS) exp_ms = MAX_TRACK_MS;
+                } else {
+                    exp_ms = planned_exposure_ms();
+                }
                 if (exp_ms >= 500u) {
                     should_track = 1;
+                    s_in_lvc = (uint8_t)lvc_run;
                     s_span_ms = (s_tmax_ms > 0u && exp_ms > s_tmax_ms) ? s_tmax_ms : exp_ms;
-                    s_hard_timeout_ms = exp_ms + 15000u;
-                    if (s_hard_timeout_ms > MAX_TRACK_MS + 15000u)
-                        s_hard_timeout_ms = MAX_TRACK_MS + 15000u;
+                    s_hard_timeout_ms = s_span_ms + 30000u;
+                    if (s_hard_timeout_ms > MAX_TRACK_MS + 30000u)
+                        s_hard_timeout_ms = MAX_TRACK_MS + 30000u;
                     s_last_was_tracked = 1u;
                 }
             }
 
             if (should_track) {
                 s_trk_ticks = 0u;
+                s_lvc_subframes = lvc_run ? 1u : 0u;
                 s_want_md = (s_stroke == STROKE_FULL_06) ? 0x06u : 0x11u;
                 s_trk_state = TRK_WAIT_11;
                 /* Exact stock High-Res init ordering */
                 ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
                 set_sel_raw(1u);
                 s_next_tx(0xA9u, 0x129u, 0x129u, 0x136u);
-                log_msg("ENTER", (int32_t)s_want_md, (int32_t)s_span_ms, (int32_t)s_shot_epoch);
+                log_msg(lvc_run ? "ENTER_LVC" : "ENTER", (int32_t)s_want_md, (int32_t)s_span_ms, (int32_t)s_shot_epoch);
                 return s_next_tx(0xA2u, s_want_md, 0u, 0u);
             }
         } else if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE) {
-            if (a1 == 2u)
-                return 1u; /* suppress stock fighting back to mode 2 */
+            if (a1 == 2u) {
+                /* LVC electronic-shutter sub-frame boundary: keep tracking continuously without reset! */
+                if (s_in_lvc) s_lvc_subframes++;
+                return 1u;
+            }
             s_t_close = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
             s_t_mid_last = s_t_open + ((s_t_close - s_t_open) >> 1);
-            stop_and_recenter("DONE_RESTORE");
+            stop_and_recenter(s_in_lvc ? "DONE_LVC_RESTORE" : "DONE_RESTORE");
+            s_in_lvc = 0u;
             return s_next_tx(op, a1, a2, a3);
         } else if (a1 == 3u && s_t_open != 0u) {
             /* Untracked exposure end (used for calibration midpoint timing!) */
@@ -801,7 +853,7 @@ int s5_plugin_init(const S5CoreApi *api)
 
     if (s_fw_ok) {
         read_camera_limits();
-        S5HookId id0 = 0u, id1 = 0u, id2 = 0u;
+        S5HookId id0 = 0u, id1 = 0u, id2 = 0u, id3 = 0u;
         if (api->hook_bl(CS_RING_TX, (void *)hk_ring_tx, &id0, (void **)&s_next_tx) != S5_HOOK_OK) {
             astro_deinit(); s_fw_ok = 0u;
         } else {
@@ -814,6 +866,11 @@ int s5_plugin_init(const S5CoreApi *api)
                     astro_deinit(); s_fw_ok = 0u;
                 } else {
                     s_hooks[s_hook_n++] = id2;
+                    if (api->hook_bl(CS_LVC_SEL, (void *)hk_lvc_sel, &id3, (void **)&s_next_lvc_sel) != S5_HOOK_OK) {
+                        astro_deinit(); s_fw_ok = 0u;
+                    } else {
+                        s_hooks[s_hook_n++] = id3;
+                    }
                 }
             }
         }
