@@ -461,8 +461,8 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
         uint32_t kept_next = 0u;
         for (uint32_t k = 0u; k < m; k++) {
             if (!keep[k]) continue;
-            int64_t rx_q8 = ((int64_t)p1x[k] - cx_q4) << 4;
-            int64_t ry_q8 = ((int64_t)p1y[k] - cy_q4) << 4;
+            int64_t rx_q8 = ((int64_t)p1x[k] - cx_q4) * 16;
+            int64_t ry_q8 = ((int64_t)p1y[k] - cy_q4) * 16;
             int64_t pred_x_q8 = ((int64_t)p1x[k] << 4) + dx_c_q8 - astro_sdiv64_round(dtheta_udeg * ry_q8, 57295780ll);
             int64_t pred_y_q8 = ((int64_t)p1y[k] << 4) + dy_c_q8 + astro_sdiv64_round(dtheta_udeg * rx_q8, 57295780ll);
             int32_t err_q4 = (int32_t)(astro_abs32((int32_t)((((int64_t)p2x[k] << 4) - pred_x_q8) >> 4)) +
@@ -475,8 +475,8 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
                 return -5; /* Too many outliers: reject contaminated fit instead of keeping it! */
             for (uint32_t k = 0u; k < m; k++) {
                 if (!keep[k]) continue;
-                int64_t rx_q8 = ((int64_t)p1x[k] - cx_q4) << 4;
-                int64_t ry_q8 = ((int64_t)p1y[k] - cy_q4) << 4;
+                int64_t rx_q8 = ((int64_t)p1x[k] - cx_q4) * 16;
+                int64_t ry_q8 = ((int64_t)p1y[k] - cy_q4) * 16;
                 int64_t pred_x_q8 = ((int64_t)p1x[k] << 4) + dx_c_q8 - astro_sdiv64_round(dtheta_udeg * ry_q8, 57295780ll);
                 int64_t pred_y_q8 = ((int64_t)p1y[k] << 4) + dy_c_q8 + astro_sdiv64_round(dtheta_udeg * rx_q8, 57295780ll);
                 int32_t err_q4 = (int32_t)(astro_abs32((int32_t)((((int64_t)p2x[k] << 4) - pred_x_q8) >> 4)) +
@@ -536,13 +536,14 @@ enum {
 /* Maximum safe centered (-R -> +R) tracking duration in ms + bottleneck axis.
  * lim_x_0p1um / lim_y_0p1um in 0.1 um (= 100 nm); lim_r_mdeg in 0.001 deg (= 1000 udeg).
  */
-static inline uint32_t astro_compute_tmax_detail(int32_t vx_nm_s, int32_t vy_nm_s,
+static inline uint32_t astro_stroke_duration(int32_t vx_nm_s, int32_t vy_nm_s,
                                                  int32_t omega_udeg_s,
                                                  int32_t lim_x_0p1um, int32_t lim_y_0p1um,
                                                  int32_t lim_r_mdeg,
                                                  uint8_t *out_axis)
 {
-    uint32_t tmax = ASTRO_MAX_TRACK_MS;
+    /* Preserve the physical limiting axis even if the 30-minute policy wins. */
+    uint32_t tmax = UINT32_MAX;
     uint8_t  axis = ASTRO_LIM_CAP;
     uint64_t ax = (uint64_t)(uint32_t)astro_abs32(vx_nm_s);
     uint64_t ay = (uint64_t)(uint32_t)astro_abs32(vy_nm_s);
@@ -563,6 +564,38 @@ static inline uint32_t astro_compute_tmax_detail(int32_t vx_nm_s, int32_t vy_nm_
     }
     if (out_axis) *out_axis = axis;
     return tmax;
+}
+
+static inline uint32_t astro_compute_tmax_detail(int32_t vx_nm_s, int32_t vy_nm_s,
+                                                 int32_t omega_udeg_s,
+                                                 int32_t lx, int32_t ly, int32_t lr,
+                                                 uint8_t *out_axis)
+{
+    uint32_t ms = astro_stroke_duration(vx_nm_s, vy_nm_s, omega_udeg_s, lx, ly, lr, out_axis);
+    if (ms < ASTRO_MAX_TRACK_MS) return ms;
+    if (out_axis) *out_axis = ASTRO_LIM_CAP;
+    return ASTRO_MAX_TRACK_MS;
+}
+
+/* A centered exposure starts half a planned span before the middle of the rail.
+ * The time to the forward stop therefore differs from both the shutter timer
+ * and the full end-to-end duration. A completed ramp holds its last pose. */
+static inline uint32_t astro_travel_left_ms(uint32_t stroke, uint32_t span, uint32_t dt)
+{
+    if (span > stroke) span = stroke;
+    if (dt >= span || dt >= ASTRO_MAX_TRACK_MS) return 0u;
+    uint32_t end = stroke / 2u + span / 2u;
+    if (end > ASTRO_MAX_TRACK_MS) end = ASTRO_MAX_TRACK_MS;
+    return end > dt ? end - dt : 0u;
+}
+
+/* Signed position in thousandths of the safe half-stroke, from the last
+ * actuator command. The command already includes polarity and Q8 scaling. */
+static inline int32_t astro_travel_position(int32_t cmd, int32_t limit, int32_t scale_q8)
+{
+    int32_t full = (limit * scale_q8 + 128) / 256;
+    if (full <= 0) return 0;
+    return astro_clamp32(cmd * 1000 / full, -1000, 1000);
 }
 
 static inline uint32_t astro_compute_tmax_ms(int32_t vx_nm_s, int32_t vy_nm_s,
@@ -594,6 +627,44 @@ static inline AstroPose astro_eval_pose(uint32_t dt_ms, uint32_t span_ms,
     p.y_0p1um   = astro_clamp32(y, -lim_y_0p1um, lim_y_0p1um);
     p.roll_mdeg = astro_clamp32(r, -lim_r_mdeg,  lim_r_mdeg);
     return p;
+}
+
+/* Causal expanding-window OLS accumulator through the origin (zero-FPU 64-bit).
+ * Refines (vx_nm_s, vy_nm_s, omega_udeg_s) as each new frame arrives after the anchor frame. */
+typedef struct {
+    int64_t  sum_t2;   /* sum(tau_ms^2) */
+    int64_t  sum_tx;   /* sum(tau_ms * dx_nm) */
+    int64_t  sum_ty;   /* sum(tau_ms * dy_nm) */
+    int64_t  sum_tr;   /* sum(tau_ms * dtheta_udeg) */
+    uint32_t samples;  /* number of frames accumulated after anchor */
+} AstroDynOls;
+
+static inline void astro_dyn_ols_reset(AstroDynOls *ols)
+{
+    if (!ols) return;
+    ols->sum_t2  = 0;
+    ols->sum_tx  = 0;
+    ols->sum_ty  = 0;
+    ols->sum_tr  = 0;
+    ols->samples = 0u;
+}
+
+static inline int astro_dyn_ols_add(AstroDynOls *ols, uint32_t tau_ms,
+                                    int64_t dx_nm, int64_t dy_nm, int64_t dtheta_udeg,
+                                    int32_t *out_vx, int32_t *out_vy, int32_t *out_omega)
+{
+    if (!ols || tau_ms < 200u || tau_ms > 180000u) return -1;
+    int64_t t = (int64_t)tau_ms;
+    ols->sum_t2 += t * t;
+    ols->sum_tx += t * dx_nm;
+    ols->sum_ty += t * dy_nm;
+    ols->sum_tr += t * dtheta_udeg;
+    ols->samples++;
+    if (ols->sum_t2 <= 0) return -2;
+    if (out_vx)    *out_vx    = (int32_t)astro_sdiv64_round(ols->sum_tx * 1000ll, ols->sum_t2);
+    if (out_vy)    *out_vy    = (int32_t)astro_sdiv64_round(ols->sum_ty * 1000ll, ols->sum_t2);
+    if (out_omega) *out_omega = (int32_t)astro_sdiv64_round(ols->sum_tr * 1000ll, ols->sum_t2);
+    return 0;
 }
 
 #endif /* S5_ASTRO_MATH_H */

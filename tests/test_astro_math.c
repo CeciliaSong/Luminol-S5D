@@ -175,6 +175,28 @@ int main(void)
     assert(fabs(dx_um - exp_dx_um) < 0.25);   /* < 0.04 px! */
     assert(fabs(dr_mdeg - exp_dr_mdeg) < 2.0); /* < 0.02 px at corner! */
 
+    /* The 60" setting commands 64 s, centered within a much longer stroke. */
+    uint32_t stroke = astro_stroke_duration(5049, -1697, 1305, 9690, 9690, 756, &lim_ax);
+    assert(lim_ax == ASTRO_LIM_X && stroke == 383838u);
+    assert(astro_travel_left_ms(stroke, t60, 0) == stroke / 2 + t60 / 2);
+    assert(astro_travel_left_ms(stroke, t60, t60 / 2) == stroke / 2);
+    assert(astro_travel_left_ms(stroke, t60, t60) == 0u);
+    assert(astro_travel_left_ms(stroke, stroke, 13000u) == stroke - 13000u);
+    assert(astro_travel_left_ms(UINT32_MAX, 1800000u, 100u) == 1799900u);
+    assert(astro_travel_position(1698, 9690, 269) == 166);
+    assert(astro_travel_position(-1698, 9690, 269) == -166);
+    assert(astro_travel_position(1000, 756, 288) == 1000);
+    assert(astro_travel_position(-1000, 256, 1000) == -1000);
+    assert(astro_travel_position(0, 0, 256) == 0);
+    assert(astro_stroke_duration(0, -500, 0, 9690, 9690, 756, &lim_ax) == 3876000u);
+    assert(lim_ax == ASTRO_LIM_Y);
+    assert(astro_compute_tmax_detail(0, -500, 0, 9690, 9690, 756, &lim_ax) == ASTRO_MAX_TRACK_MS);
+    assert(lim_ax == ASTRO_LIM_CAP);
+    assert(astro_stroke_duration(0, 0, -5000, 9690, 9690, 756, &lim_ax) == 302400u);
+    assert(lim_ax == ASTRO_LIM_ROLL);
+    assert(astro_compute_tmax_detail(0, 0, 0, 9690, 9690, 756, &lim_ax) == ASTRO_MAX_TRACK_MS);
+    assert(lim_ax == ASTRO_LIM_CAP);
+
     free(f1);
     free(f2);
     printf("[PASS] All astro_math unit & Codex regression tests passed!\n");
