@@ -66,7 +66,7 @@ typedef struct { uint32_t va; uint8_t n; uint16_t hw[6]; } LvPrint;
 static const LvPrint s_prints[] = {
     { CS_LEAF,      4u, { 0xF7FFu, 0xFF34u, 0xF89Au, 0x0000u } },
     { CS_DISPATCH,  4u, { 0xF000u, 0xF908u, 0xF106u, 0x0018u } },
-    { CS_SEL_A,     4u, { 0xF055u, 0xF95Eu, 0xE000u, 0x4630u } },
+    { CS_SEL_A + 4u, 2u, { 0xE000u, 0x4630u } }, /* post-BL: load-order independent with astro.s5p */
     { CS_SEL_B,     4u, { 0xF055u, 0xF82Bu, 0xE000u, 0x4640u } },
     { VA_LEAF,      6u, { 0xB5F0u, 0x2300u, 0x8804u, 0xF3C4u, 0x050Du, 0x880Cu } },  /* 14-bit fields */
     { VA_LEAF_LOOP, 6u, { 0x3010u, 0x3110u, 0x3210u, 0x2B08u, 0xF4FFu, 0xAF4Du } },  /* 8 x 16 B */

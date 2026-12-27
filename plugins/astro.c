@@ -42,6 +42,9 @@
 #define VA_TICK_MS        0x08AB6394u /* RTOS 1 ms monotonic tick */
 #define VA_TV_SELECTED    0x08CC57BEu /* int16_t selected shutter speed (APEX Q8, 0x4000=Bulb) */
 #define VA_MODE_DIAL_U8   0x08CC1820u /* uint8_t mode dial (0x12 = M) */
+#define VA_VA_MODE_U8     0x08AA0CA7u /* 1=Rec/LV, 2=Playback */
+#define VA_OSD_BASE       0x0B392E90u
+#define VA_OSD_SCR_ID     0x0B392E98u /* 0x1001=LiveView */
 
 /* Firmware BL hook sites & Thumb functions */
 #define CS_RING_TX        0x06715CC2u /* bl 0x06639B14 inside bis_send_cmd */
@@ -77,19 +80,20 @@
 #define SCALE06_Y_Q8      282         /* 1.102x */
 #define SCALE06_R_Q8      288         /* 1.125x */
 #define PHYS06_MAX_X      11400       /* ±1140.0 um */
-#define PHYS06_MAX_Y      11560       /* ±1156.0 um */
+#define PHYS06_MAX_Y      11400       /* ±1140.0 um (95% * 282/256 = 11929 <= CMD_MAX_Y) */
 #define PHYS06_MAX_R      890         /* ±0.890 deg */
 
 #define CMD_MAX_X         11500
 #define CMD_MAX_Y         12000
 #define CMD_MAX_R         1000
 #define CONFIRM_TIMEOUT   250u        /* ms to wait for md == target */
-#define MAX_TRACK_MS      1800000u    /* 30 min watchdog (matches S5 Bulb hardware limit) */
+#define MAX_TRACK_MS      ASTRO_MAX_TRACK_MS /* Unified 30 min cap (1800 s) */
 #define DEMO_HALF_X       4000        /* ±380 um in 0x06 / ±105 um in 0x11 */
 #define DEMO_HALF_Y       4000        /* ±363 um in 0x06 / ±106 um in 0x11 */
 #define DEMO_HALF_R       600         /* ±0.53 deg in 0x06 / ±0.15 deg in 0x11 */
 #define DEMO_SPAN_MS      4000u       /* 4.0 s single-shot demo ramp */
 #define DEMO_LVC_SPAN_MS  15000u      /* 15.0 s continuous multi-frame LVC demo ramp */
+#define LVC_FRESH_MS      12000u      /* Covers Panasonic LVC shutter delay up to 8 s */
 
 enum {
     MODE_OFF       = 0,
@@ -106,9 +110,10 @@ enum {
 };
 
 enum {
-    TRK_IDLE    = 0,
-    TRK_WAIT_11 = 1,
-    TRK_ACTIVE  = 2,
+    TRK_IDLE     = 0,
+    TRK_WAIT_11  = 1,
+    TRK_ACTIVE   = 2,
+    TRK_STOPPING = 3,
 };
 
 typedef struct { uint32_t va; uint8_t n; uint16_t hw[4]; } AstroPrint;
@@ -161,6 +166,7 @@ static bis_sel_fn       s_next_sel;
 static bis_tick_fn      s_next_tick;
 static lvc_sel_fn       s_next_lvc_sel;
 static S5PhotoHandle    s_photo_h = S5_PHOTO_INVALID_HANDLE;
+static S5UiHandle       s_hud_h   = S5_UI_INVALID_HANDLE;
 
 /* LVC (Live View Composite / Live ND) state observed via CS_LVC_SEL */
 static volatile uint32_t s_lvc_mode;
@@ -175,26 +181,44 @@ static int32_t  s_bulb_idx   = 2; /* 90s */
 static int32_t  s_margin_idx = 2; /* 85% */
 static int32_t  s_sign_idx   = 0; /* default */
 
+/* Immutable per-exposure snapshot (prevents mid-exposure UI mutation & races) */
+typedef struct {
+    int32_t  mode;
+    int32_t  stroke;
+    uint8_t  sign_mask;
+    uint8_t  in_lvc;
+    uint8_t  demo;
+    uint8_t  has_roll;
+    uint32_t want_md;
+    int32_t  lx, ly, lr;
+    int32_t  vx_nm_s, vy_nm_s, omega_udeg_s;
+    uint32_t span_ms;
+    uint32_t hard_timeout_ms;
+} AstroRunSnap;
+
 /* Active exposure / tracking runtime state */
 static volatile uint32_t s_trk_state;
+static volatile uint32_t s_active_gen;
+static volatile uint32_t s_bis_lock; /* P0-03: atomic lock serializing actuator writes & recenter */
 static volatile uint32_t s_shot_epoch;
-static uint32_t s_want_md;
+static AstroRunSnap      s_run;
 static uint32_t s_t_open;
 static uint32_t s_t_close;
 static uint32_t s_t_mid_last;
 static uint32_t s_t_ramp0;
-static uint32_t s_span_ms;
-static uint32_t s_hard_timeout_ms;
 static uint32_t s_trk_ticks;
-static uint8_t  s_last_was_tracked; /* 0=none, 1=3-axis, 2=demo */
+static uint8_t  s_last_was_tracked; /* 0=none, 1=3-axis, 2=2-axis, 3=demo */
 static AstroPose s_last_pose;
 
-/* Type-3 2-frame calibration state */
+/* Type-3 2-frame calibration state (static scratch keeps stack < 250 B!) */
 static uint8_t        s_cal_stage;    /* 0=need frame1, 1=have frame1 need frame2 */
 static uint32_t       s_cal_epoch1;
 static uint32_t       s_cal_t1_ms;
+static uint32_t       s_cal_w1;
+static uint32_t       s_cal_h1;
 static uint32_t       s_cal_n1;
 static AstroStar      s_cal_stars1[ASTRO_MAX_STARS];
+static AstroStar      s_cal_cur[ASTRO_MAX_STARS];
 static uint32_t       s_cal_last_seen_epoch;
 static uint32_t       s_cal_last_y_phys;
 static AstroCalResult s_cal;
@@ -267,8 +291,8 @@ static void recompute_tmax(void)
     if (!s_cal.valid) { s_tmax_ms = 0u; s_tmax_axis = ASTRO_LIM_CAP; return; }
     int32_t lx, ly, lr;
     get_safe_limits(&lx, &ly, &lr);
-    s_tmax_ms = astro_compute_tmax_detail(s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
-                                          s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
+    s_tmax_ms = astro_compute_tmax_detail(s_cal.vx_nm_s, s_cal.vy_nm_s,
+                                          s_cal.has_roll ? s_cal.omega_udeg_s : 0,
                                           lx, ly, lr, &s_tmax_axis);
 }
 
@@ -281,24 +305,23 @@ static void set_sel_raw(uint32_t sel)
 }
 
 /* Convert physical sensor pose (0.1 um, mdeg) into hardware-calibrated 0x0663A988
- * command units with verified DC-S5D cancellation signs (-X, +Y, +Roll) and hard clamps. */
-static void apply_pose(AstroPose pose, int is_demo_raw)
+ * command units using the immutable per-exposure snapshot s_run. */
+static void apply_pose(AstroPose pose, const AstroRunSnap *run)
 {
     int32_t xc, yc, rc;
-    if (is_demo_raw) {
+    if (run->demo) {
         xc = astro_clamp32(pose.x_0p1um, -CMD_MAX_X, CMD_MAX_X);
         yc = astro_clamp32(pose.y_0p1um, -CMD_MAX_Y, CMD_MAX_Y);
         rc = astro_clamp32(pose.roll_mdeg, -CMD_MAX_R, CMD_MAX_R);
     } else {
-        uint8_t mask = k_sign_masks[(s_sign_idx >= 0 && (uint32_t)s_sign_idx < COUNT_OF(k_sign_masks))
-                                    ? (uint32_t)s_sign_idx : 0u];
-        int32_t sx = (s_stroke == STROKE_FULL_06) ? SCALE06_X_Q8 : SCALE11_X_Q8;
-        int32_t sy = (s_stroke == STROKE_FULL_06) ? SCALE06_Y_Q8 : SCALE11_Y_Q8;
-        int32_t sr = (s_stroke == STROKE_FULL_06) ? SCALE06_R_Q8 : SCALE11_R_Q8;
-        /* Default calibrated cancellation on DC-S5D: (-X, +Y, +Roll) */
-        int32_t x = -(pose.x_0p1um * sx) / 256;
-        int32_t y =  (pose.y_0p1um * sy) / 256;
-        int32_t r =  (pose.roll_mdeg * sr) / 256;
+        uint8_t mask = run->sign_mask;
+        int32_t sx = (run->stroke == STROKE_FULL_06) ? SCALE06_X_Q8 : SCALE11_X_Q8;
+        int32_t sy = (run->stroke == STROKE_FULL_06) ? SCALE06_Y_Q8 : SCALE11_Y_Q8;
+        int32_t sr = (run->stroke == STROKE_FULL_06) ? SCALE06_R_Q8 : SCALE11_R_Q8;
+        /* Default calibrated cancellation on DC-S5D: (-X, +Y, +Roll), rounded */
+        int32_t x = -(int32_t)astro_sdiv64_round((int64_t)pose.x_0p1um * sx, 256ll);
+        int32_t y =  (int32_t)astro_sdiv64_round((int64_t)pose.y_0p1um * sy, 256ll);
+        int32_t r =  (int32_t)astro_sdiv64_round((int64_t)pose.roll_mdeg * sr, 256ll);
         if (mask & 1u) x = -x;
         if (mask & 2u) y = -y;
         if (mask & 4u) r = -r;
@@ -314,9 +337,16 @@ static void apply_pose(AstroPose pose, int is_demo_raw)
 
 static void stop_and_recenter(const char *reason)
 {
+    s_trk_state = TRK_STOPPING;
+    s_active_gen++;
+    __sync_synchronize();
+    /* P0-03: Wait for any in-flight 60 Hz actuator write to finish before recentering */
+    for (uint32_t spin = 0u; __sync_lock_test_and_set(&s_bis_lock, 1u) != 0u && spin < 20000u; spin++)
+        __asm__ volatile("nop");
     ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
     set_sel_raw(3u);
     s_trk_state = TRK_IDLE;
+    __sync_lock_release(&s_bis_lock);
     log_msg(reason, (int32_t)s_trk_ticks, s_last_pose.x_0p1um, s_last_pose.roll_mdeg);
 }
 
@@ -341,16 +371,16 @@ static int is_demo_mode(int32_t m)
     return (m == MODE_DEMO_X || m == MODE_DEMO_Y || m == MODE_DEMO_ROLL);
 }
 
-static AstroPose eval_demo_pose(uint32_t dt_ms)
+static AstroPose eval_demo_pose(uint32_t dt_ms, const AstroRunSnap *run)
 {
     AstroPose p = { 0, 0, 0 };
-    uint32_t span = (s_span_ms > 0u) ? s_span_ms : DEMO_SPAN_MS;
+    uint32_t span = (run->span_ms > 0u) ? run->span_ms : DEMO_SPAN_MS;
     if (dt_ms > span) dt_ms = span;
-    if (s_mode == MODE_DEMO_X) {
+    if (run->mode == MODE_DEMO_X) {
         p.x_0p1um = -DEMO_HALF_X + (int32_t)astro_udiv64((uint64_t)dt_ms * (uint64_t)(2 * DEMO_HALF_X), span);
-    } else if (s_mode == MODE_DEMO_Y) {
+    } else if (run->mode == MODE_DEMO_Y) {
         p.y_0p1um = -DEMO_HALF_Y + (int32_t)astro_udiv64((uint64_t)dt_ms * (uint64_t)(2 * DEMO_HALF_Y), span);
-    } else if (s_mode == MODE_DEMO_ROLL) {
+    } else if (run->mode == MODE_DEMO_ROLL) {
         p.roll_mdeg = -DEMO_HALF_R + (int32_t)astro_udiv64((uint64_t)dt_ms * (uint64_t)(2 * DEMO_HALF_R), span);
     }
     return p;
@@ -358,68 +388,85 @@ static AstroPose eval_demo_pose(uint32_t dt_ms)
 
 static void step_60hz(void)
 {
-    uint32_t st = s_trk_state;
+    /* P0-03: Non-blocking acquire — if stop_and_recenter holds s_bis_lock, skip tick cleanly */
+    if (__sync_lock_test_and_set(&s_bis_lock, 1u) != 0u) return;
+
+    uint32_t gen = s_active_gen;
+    uint32_t st  = s_trk_state;
+    if (st != TRK_WAIT_11 && st != TRK_ACTIVE) {
+        __sync_lock_release(&s_bis_lock);
+        return;
+    }
+    const AstroRunSnap run = s_run;
     uint32_t now = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
 
     if (st == TRK_WAIT_11) {
         uint16_t md = *(const volatile uint16_t *)(uintptr_t)VA_BIS_MODE_U16;
-        if (md == (uint16_t)s_want_md) {
-            s_trk_state = TRK_ACTIVE;
+        if (md == (uint16_t)run.want_md) {
+            if (s_trk_state != TRK_WAIT_11 || s_active_gen != gen) {
+                __sync_lock_release(&s_bis_lock);
+                return;
+            }
             s_t_ramp0 = now;
             s_trk_ticks = 0u;
-            /* Immediately move to pre-offset (-T_eff/2) */
-            int demo = is_demo_mode(s_mode);
-            AstroPose p0;
-            if (demo) {
-                p0 = eval_demo_pose(0u);
-            } else {
-                int32_t lx, ly, lr;
-                get_safe_limits(&lx, &ly, &lr);
-                p0 = astro_eval_pose(0u, s_span_ms,
-                                     s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
-                                     s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
-                                     lx, ly, lr);
-            }
-            apply_pose(p0, demo);
+            s_last_was_tracked = run.demo ? 3u : (run.has_roll ? 1u : 2u);
+            s_trk_state = TRK_ACTIVE;
+            AstroPose p0 = run.demo
+                ? eval_demo_pose(0u, &run)
+                : astro_eval_pose(0u, run.span_ms,
+                                  run.vx_nm_s, run.vy_nm_s,
+                                  run.has_roll ? run.omega_udeg_s : 0,
+                                  run.lx, run.ly, run.lr);
+            apply_pose(p0, &run);
             set_sel_raw(1u);
-            log_msg("CONFIRMED", (int32_t)s_want_md, (int32_t)(now - s_t_open), s_last_pose.x_0p1um);
+            __sync_lock_release(&s_bis_lock);
+            log_msg("CONFIRMED", (int32_t)run.want_md, (int32_t)(now - s_t_open), s_last_pose.x_0p1um);
             return;
         }
         if ((now - s_t_open) > CONFIRM_TIMEOUT) {
-            stop_and_recenter("ABORT_NO_11");
-            s_next_tx(0xA2u, 2u, 0u, 0u);
-            s_next_tx(0x22u, 0u, 0u, 0u);
+            __sync_lock_release(&s_bis_lock);
+            if (s_trk_state == TRK_WAIT_11 && s_active_gen == gen) {
+                stop_and_recenter("ABORT_NO_11");
+                s_next_tx(0xA2u, 2u, 0u, 0u);
+                s_next_tx(0x22u, 0u, 0u, 0u);
+            }
             return;
         }
         ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
         set_sel_raw(1u);
+        __sync_lock_release(&s_bis_lock);
         return;
     }
 
     if (st == TRK_ACTIVE) {
-        if ((now - s_t_open) >= s_hard_timeout_ms) {
-            stop_and_recenter("HARD_TIMEOUT");
-            s_next_tx(0xA2u, 3u, 0u, 0u);
-            s_next_tx(0x22u, 0u, 0u, 0u);
+        uint16_t md = *(const volatile uint16_t *)(uintptr_t)VA_BIS_MODE_U16;
+        if (md != (uint16_t)run.want_md) {
+            __sync_lock_release(&s_bis_lock);
+            if (s_trk_state == TRK_ACTIVE && s_active_gen == gen)
+                stop_and_recenter("MODE_LOST");
+            return;
+        }
+        if ((now - s_t_open) >= run.hard_timeout_ms) {
+            __sync_lock_release(&s_bis_lock);
+            if (s_trk_state == TRK_ACTIVE && s_active_gen == gen) {
+                stop_and_recenter("HARD_TIMEOUT");
+                s_next_tx(0xA2u, 3u, 0u, 0u);
+                s_next_tx(0x22u, 0u, 0u, 0u);
+            }
             return;
         }
         uint32_t dt = now - s_t_ramp0;
-        int demo = is_demo_mode(s_mode);
-        AstroPose p;
-        if (demo) {
-            p = eval_demo_pose(dt);
-        } else {
-            int32_t lx, ly, lr;
-            get_safe_limits(&lx, &ly, &lr);
-            p = astro_eval_pose(dt, s_span_ms,
-                                s_cal.vx_0p1um_s, s_cal.vy_0p1um_s,
-                                s_cal.has_roll ? s_cal.omega_mdeg_s : 0,
-                                lx, ly, lr);
-        }
+        AstroPose p = run.demo
+            ? eval_demo_pose(dt, &run)
+            : astro_eval_pose(dt, run.span_ms,
+                              run.vx_nm_s, run.vy_nm_s,
+                              run.has_roll ? run.omega_udeg_s : 0,
+                              run.lx, run.ly, run.lr);
         s_trk_ticks++;
-        apply_pose(p, demo);
+        apply_pose(p, &run);
         set_sel_raw(1u);
     }
+    __sync_lock_release(&s_bis_lock);
 }
 
 static void hk_bis_tick(void)
@@ -441,9 +488,12 @@ static void hk_sel_write(uint32_t sel)
 static uint32_t hk_lvc_sel(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
     uint32_t r = s_next_lvc_sel(a, b, c, d);
-    if (r == SHOT_LVC_DARK || r == SHOT_LVC_RUN) {
-        s_lvc_mode = r;
+    uint32_t lo = r & 0xFFFFu;
+    if (lo == SHOT_LVC_DARK || lo == SHOT_LVC_RUN) {
+        s_lvc_mode = lo;
         s_lvc_tick = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+    } else {
+        s_lvc_mode = 0u;
     }
     return r;
 }
@@ -454,32 +504,45 @@ static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
         if (a1 == 2u && s_trk_state == TRK_IDLE) {
             uint32_t now = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
             s_t_open = now;
-            s_shot_epoch++;
             s_last_was_tracked = 0u;
             s_in_lvc = 0u;
             s_lvc_subframes = 0u;
 
             /* Detect Live View Composite (LVC / Live ND):
-             *   SHOT_LVC_DARK (0x0801) = dark noise-reduction frame -> NEVER move IBIS!
+             *   SHOT_LVC_DARK (0x0801) = dark noise-reduction frame -> NEVER move IBIS or bump cal epoch!
              *   SHOT_LVC_RUN  (0x0800) = continuous electronic-shutter stack -> hold 0x06 across all frames! */
-            int lvc_recent = (s_lvc_tick != 0u && (now - s_lvc_tick) < 5000u);
+            int lvc_recent = (s_lvc_tick != 0u && (now - s_lvc_tick) < LVC_FRESH_MS);
             if (lvc_recent && s_lvc_mode == SHOT_LVC_DARK) {
                 log_msg("LVC_DARK_SKIP", 0, 0, (int32_t)s_shot_epoch);
                 return s_next_tx(op, a1, a2, a3);
             }
+            s_shot_epoch++;
             int lvc_run = (lvc_recent && s_lvc_mode == SHOT_LVC_RUN);
 
             int should_track = 0;
-            if (is_demo_mode(s_mode)) {
+            AstroRunSnap snap;
+            snap.mode         = s_mode;
+            snap.stroke       = s_stroke;
+            snap.sign_mask    = k_sign_masks[(s_sign_idx >= 0 && (uint32_t)s_sign_idx < COUNT_OF(k_sign_masks))
+                                             ? (uint32_t)s_sign_idx : 0u];
+            snap.in_lvc       = (uint8_t)lvc_run;
+            snap.demo         = (uint8_t)(is_demo_mode(s_mode) ? 1u : 0u);
+            snap.has_roll     = s_cal.has_roll;
+            snap.want_md      = (s_stroke == STROKE_FULL_06) ? 0x06u : 0x11u;
+            get_safe_limits(&snap.lx, &snap.ly, &snap.lr);
+            snap.vx_nm_s      = s_cal.vx_nm_s;
+            snap.vy_nm_s      = s_cal.vy_nm_s;
+            snap.omega_udeg_s = s_cal.omega_udeg_s;
+            snap.span_ms      = 0u;
+            snap.hard_timeout_ms = 0u;
+
+            if (snap.demo) {
                 should_track = 1;
-                s_in_lvc = (uint8_t)lvc_run;
-                s_span_ms = lvc_run ? DEMO_LVC_SPAN_MS : DEMO_SPAN_MS;
-                s_hard_timeout_ms = s_span_ms + 15000u;
-                s_last_was_tracked = 2u;
+                snap.span_ms = lvc_run ? DEMO_LVC_SPAN_MS : DEMO_SPAN_MS;
+                snap.hard_timeout_ms = snap.span_ms + 20000u;
             } else if (s_mode == MODE_TRACK && s_cal.valid) {
                 uint32_t exp_ms;
                 if (lvc_run) {
-                    /* In LVC, track continuously over full safe T_max (up to MAX_TRACK_MS) */
                     uint32_t bidx = (s_bulb_idx >= 0 && (uint32_t)s_bulb_idx < COUNT_OF(k_bulb_sec))
                                   ? (uint32_t)s_bulb_idx : 2u;
                     exp_ms = (s_tmax_ms > 0u) ? s_tmax_ms : (k_bulb_sec[bidx] * 1000u);
@@ -489,37 +552,45 @@ static uint32_t hk_ring_tx(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3)
                 }
                 if (exp_ms >= 500u) {
                     should_track = 1;
-                    s_in_lvc = (uint8_t)lvc_run;
-                    s_span_ms = (s_tmax_ms > 0u && exp_ms > s_tmax_ms) ? s_tmax_ms : exp_ms;
-                    s_hard_timeout_ms = s_span_ms + 30000u;
-                    if (s_hard_timeout_ms > MAX_TRACK_MS + 30000u)
-                        s_hard_timeout_ms = MAX_TRACK_MS + 30000u;
-                    s_last_was_tracked = 1u;
+                    snap.span_ms = (s_tmax_ms > 0u && exp_ms > s_tmax_ms) ? s_tmax_ms : exp_ms;
+                    /* Exposure-safe watchdog: never recenter while planned shutter is still open! */
+                    snap.hard_timeout_ms = exp_ms + 30000u;
+                    if (snap.hard_timeout_ms > MAX_TRACK_MS + 30000u)
+                        snap.hard_timeout_ms = MAX_TRACK_MS + 30000u;
                 }
             }
 
             if (should_track) {
+                s_run = snap;
                 s_trk_ticks = 0u;
+                s_in_lvc = (uint8_t)lvc_run;
                 s_lvc_subframes = lvc_run ? 1u : 0u;
-                s_want_md = (s_stroke == STROKE_FULL_06) ? 0x06u : 0x11u;
-                s_trk_state = TRK_WAIT_11;
-                /* Exact stock High-Res init ordering */
+                s_active_gen++;
+                /* Exact stock High-Res init ordering BEFORE publishing TRK_WAIT_11 */
                 ((bis_kin_fn)(uintptr_t)VA_BIS_KINEMATICS)(0, 0, 0);
                 set_sel_raw(1u);
                 s_next_tx(0xA9u, 0x129u, 0x129u, 0x136u);
-                log_msg(lvc_run ? "ENTER_LVC" : "ENTER", (int32_t)s_want_md, (int32_t)s_span_ms, (int32_t)s_shot_epoch);
-                return s_next_tx(0xA2u, s_want_md, 0u, 0u);
+                uint32_t rc = s_next_tx(0xA2u, snap.want_md, 0u, 0u);
+                __sync_synchronize();
+                s_trk_state = TRK_WAIT_11;
+                log_msg(lvc_run ? "ENTER_LVC" : "ENTER", (int32_t)snap.want_md, (int32_t)snap.span_ms, (int32_t)s_shot_epoch);
+                return rc;
             }
         } else if (s_trk_state == TRK_WAIT_11 || s_trk_state == TRK_ACTIVE) {
             if (a1 == 2u) {
-                /* LVC electronic-shutter sub-frame boundary: keep tracking continuously without reset! */
-                if (s_in_lvc) s_lvc_subframes++;
+                /* Only suppress repeated 0xA2(2) during LVC electronic-shutter sub-frames */
+                if (s_run.in_lvc) {
+                    s_lvc_subframes++;
+                    return 1u;
+                }
                 return 1u;
             }
-            s_t_close = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
-            s_t_mid_last = s_t_open + ((s_t_close - s_t_open) >> 1);
-            stop_and_recenter(s_in_lvc ? "DONE_LVC_RESTORE" : "DONE_RESTORE");
-            s_in_lvc = 0u;
+            if (a1 == 3u) {
+                s_t_close = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+                s_t_mid_last = s_t_open + ((s_t_close - s_t_open) >> 1);
+                stop_and_recenter(s_in_lvc ? "DONE_LVC_RESTORE" : "DONE_RESTORE");
+                s_in_lvc = 0u;
+            }
             return s_next_tx(op, a1, a2, a3);
         } else if (a1 == 3u && s_t_open != 0u) {
             /* Untracked exposure end (used for calibration midpoint timing!) */
@@ -553,18 +624,17 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
     s_cal_last_seen_epoch = ep;
     s_cal_last_y_phys = pass->y_phys;
 
-    /* Ensure cache coherency before reading Y-plane when cached */
+    /* Ensure cache coherency over exact validated span before reading Y-plane */
     if (pass->y_cached && s_api->dcache_clean_inv) {
-        uint32_t bytes = pass->h * pass->y_stride;
+        uint32_t bytes = (pass->h - 1u) * pass->y_stride + pass->w;
         s_api->dcache_clean_inv(pass->y_va, bytes);
         __asm__ volatile("dsb sy" ::: "memory");
     }
 
-    uint32_t step = (pass->w >= 4000u) ? 4u : 2u;
-    AstroStar cur[ASTRO_MAX_STARS];
+    uint32_t step = (pass->w >= 2400u) ? 2u : 1u;
     uint32_t n = astro_extract_stars((const uint8_t *)(uintptr_t)pass->y_va,
                                      pass->w, pass->h, pass->y_stride, step,
-                                     cur, ASTRO_MAX_STARS);
+                                     s_cal_cur, ASTRO_MAX_STARS);
     uint32_t t_mid = (s_t_mid_last != 0u) ? s_t_mid_last
                    : *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
 
@@ -576,11 +646,13 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
         return;
     }
 
-    if (s_cal_stage == 0u) {
+    if (s_cal_stage == 0u || s_cal_w1 != pass->w || s_cal_h1 != pass->h) {
         s_cal_n1 = n;
-        for (uint32_t i = 0u; i < n; i++) s_cal_stars1[i] = cur[i];
+        for (uint32_t i = 0u; i < n; i++) s_cal_stars1[i] = s_cal_cur[i];
         s_cal_t1_ms = t_mid;
         s_cal_epoch1 = ep;
+        s_cal_w1 = pass->w;
+        s_cal_h1 = pass->h;
         s_cal_stage = 1u;
         if (s_api->ui_toast)
             s_api->ui_toast("校准 1/2 完成，请间隔数秒拍第 2 张", 2400u);
@@ -590,16 +662,16 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
     /* Stage 1 -> Stage 2: solve 2D rigid star motion */
     uint32_t dt_ms = t_mid - s_cal_t1_ms;
     AstroCalResult res;
-    int rc = astro_solve_rigid_2d(s_cal_stars1, s_cal_n1, cur, n,
+    int rc = astro_solve_rigid_2d(s_cal_stars1, s_cal_n1, s_cal_cur, n,
                                   pass->w, pass->h, dt_ms, &res);
     s_cal_stage = 0u;
-    if (rc == 0 && res.valid) {
+    if (rc == 0 && res.valid && s_mode == MODE_CAL) {
         s_cal = res;
         recompute_tmax();
         s_mode = MODE_TRACK; /* Auto-arm 3-axis tracking! */
         if (s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
         if (s_api->ui_invalidate)     s_api->ui_invalidate();
-        log_msg("CAL_OK", s_cal.vx_0p1um_s, s_cal.vy_0p1um_s, s_cal.omega_mdeg_s);
+        log_msg("CAL_OK", s_cal.vx_nm_s, s_cal.vy_nm_s, s_cal.omega_udeg_s);
         if (s_api->ui_toast)
             s_api->ui_toast("3轴星轨校准完成，已自动就绪！", 2600u);
     } else {
@@ -617,7 +689,10 @@ static void astro_on_exif(void *ctx, char *out_note, uint32_t cap)
         char *p = p_str(out_note, out_note + cap - 1u, "Astro 3-Axis");
         *p = '\0';
     } else if (s_last_was_tracked == 2u) {
-        char *p = p_str(out_note, out_note + cap - 1u, "Astro X-Demo");
+        char *p = p_str(out_note, out_note + cap - 1u, "Astro 2-Axis");
+        *p = '\0';
+    } else if (s_last_was_tracked == 3u) {
+        char *p = p_str(out_note, out_note + cap - 1u, "Astro Demo");
         *p = '\0';
     }
 }
@@ -638,9 +713,15 @@ static void set_mode(void *ctx, int32_t v)
         return;
     }
     s_mode = v;
-    if (v == MODE_CAL) s_cal_stage = 0u;
+    if (v == MODE_CAL) {
+        s_cal_stage = 0u;
+        s_cal.valid = 0u;
+        recompute_tmax();
+    }
     if (s_photo_h >= 0 && s_api->photo_set_active)
         s_api->photo_set_active(s_photo_h, (v != MODE_OFF) ? 1 : 0);
+    if (s_hud_h >= 0 && s_api->ui_set_hud_visible)
+        (void)s_api->ui_set_hud_visible(s_hud_h, (v != MODE_OFF) ? 1 : 0);
 }
 
 static int32_t get_stroke(void *ctx) { (void)ctx; return s_stroke; }
@@ -699,9 +780,14 @@ static void fmt_status(void *ctx, char *dst, uint32_t cap)
     if (!s_fw_ok) {
         p = p_str(p, end, "未启用(固件不匹配)");
     } else if (s_trk_state == TRK_ACTIVE) {
-        p = p_str(p, end, "跟踪中 ");
-        p = p_int(p, end, (int32_t)s_trk_ticks);
-        p = p_str(p, end, " 帧");
+        uint32_t elap_s = (*(const volatile uint32_t *)(uintptr_t)VA_TICK_MS - s_t_ramp0) / 1000u;
+        p = p_str(p, end, s_in_lvc ? "LVC跟踪 " : "跟踪中 ");
+        p = p_int(p, end, (int32_t)elap_s);
+        p = p_str(p, end, "s");
+        if (s_in_lvc && s_lvc_subframes > 0u) {
+            p = p_str(p, end, " x");
+            p = p_int(p, end, (int32_t)s_lvc_subframes);
+        }
     } else if (s_mode == MODE_CAL) {
         p = p_str(p, end, (s_cal_stage == 0u) ? "校准中: 请拍第 1 张" : "校准中: 请拍第 2 张");
     } else if (s_cal.valid) {
@@ -736,20 +822,20 @@ static void fmt_tmax(void *ctx, char *dst, uint32_t cap)
         p = p_str(p, end, ")");
     } else {
         /* Reference equatorial max exposure (celestial equator: v = f * 7.292e-5 rad/s):
-         *   24mm: 1.75 um/s (18), 50mm: 3.65 um/s (37), 135mm: 9.84 um/s (98) */
+         *   24mm: 1750 nm/s, 50mm: 3646 nm/s, 135mm: 9844 nm/s */
         int32_t lx, ly, lr;
         get_safe_limits(&lx, &ly, &lr);
         if (s_stroke == STROKE_FULL_06) {
-            uint32_t t50  = astro_compute_tmax_ms(37, 0, 0, lx, ly, lr) / 1000u;
-            uint32_t t135 = astro_compute_tmax_ms(98, 0, 0, lx, ly, lr) / 1000u;
+            uint32_t t50  = astro_compute_tmax_ms(3646, 0, 0, lx, ly, lr) / 1000u;
+            uint32_t t135 = astro_compute_tmax_ms(9844, 0, 0, lx, ly, lr) / 1000u;
             p = p_str(p, end, "50mm:");
             p = p_int(p, end, (int32_t)t50);
             p = p_str(p, end, "s 135mm:");
             p = p_int(p, end, (int32_t)t135);
             p = p_str(p, end, "s");
         } else {
-            uint32_t t24 = astro_compute_tmax_ms(18, 0, 0, lx, ly, lr) / 1000u;
-            uint32_t t50 = astro_compute_tmax_ms(37, 0, 0, lx, ly, lr) / 1000u;
+            uint32_t t24 = astro_compute_tmax_ms(1750, 0, 0, lx, ly, lr) / 1000u;
+            uint32_t t50 = astro_compute_tmax_ms(3646, 0, 0, lx, ly, lr) / 1000u;
             p = p_str(p, end, "24mm:");
             p = p_int(p, end, (int32_t)t24);
             p = p_str(p, end, "s 50mm:");
@@ -768,11 +854,11 @@ static void fmt_budget(void *ctx, char *dst, uint32_t cap)
     char *p = dst, *end = dst + cap - 1u;
     if (s_cal.valid) {
         p = p_str(p, end, "X");
-        p = p_dec1(p, end, s_cal.vx_0p1um_s);
+        p = p_dec1(p, end, (int32_t)astro_sdiv64_round(s_cal.vx_nm_s, 100ll));
         p = p_str(p, end, " Y");
-        p = p_dec1(p, end, s_cal.vy_0p1um_s);
+        p = p_dec1(p, end, (int32_t)astro_sdiv64_round(s_cal.vy_nm_s, 100ll));
         p = p_str(p, end, " R");
-        p = p_int(p, end, s_cal.omega_mdeg_s);
+        p = p_dec1(p, end, (int32_t)astro_sdiv64_round(s_cal.omega_udeg_s, 100ll));
     } else {
         int32_t lx, ly, lr;
         get_safe_limits(&lx, &ly, &lr);
@@ -787,6 +873,96 @@ static void fmt_budget(void *ctx, char *dst, uint32_t cap)
         p = p_str(p, end, "°");
     }
     *p = '\0';
+}
+
+/* ========================= Live View Step-by-Step Guidance HUD ========================= */
+
+static inline uint8_t as_rd8(uint32_t va) { return *(const volatile uint8_t *)(uintptr_t)va; }
+static inline uint16_t as_rd16(uint32_t va) { return *(const volatile uint16_t *)(uintptr_t)va; }
+
+static int astro_is_clean_lv(void)
+{
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) return 0;
+    if (as_rd8(VA_VA_MODE_U8) == 2u) return 0;
+    if (as_rd16(VA_OSD_SCR_ID) != 0x1001u) return 0;
+    if (as_rd8(VA_OSD_BASE + 0u) != 0u || as_rd8(VA_OSD_BASE + 1u) != 0u ||
+        as_rd8(VA_OSD_BASE + 2u) != 0u) return 0;
+    if (as_rd16(VA_OSD_BASE + 4u) != 0u) return 0;
+    if (as_rd8(VA_OSD_BASE + 0x43u) != 0u || as_rd8(VA_OSD_BASE + 0x44u) != 0u) return 0;
+    return 1;
+}
+
+static void astro_draw_outlined(int32_t x, int32_t y, uint32_t col, const char *s)
+{
+    /* P1-17: Single-path FDL outlined OSD text (88.9% fewer FDL path constructions!) */
+    if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, gfx_draw_native) + sizeof(s_api->gfx_draw_native)) &&
+        s_api->gfx_draw_native) {
+        s_api->gfx_draw_native(S5_GFX_NATIVE_OSD_TEXT, x, y, 1, (int32_t)col, (uint32_t)(uintptr_t)s);
+    } else {
+        s_api->gfx_draw_text(x, y, 1u, col, s);
+    }
+}
+
+static void astro_hud_render(void *ctx, int32_t vp_w, int32_t vp_h)
+{
+    (void)ctx;
+    if (!s_fw_ok || s_mode == MODE_OFF || !s_api || !s_api->gfx_draw_text)
+        return;
+    if (vp_w < 320 || vp_h < 240 || !astro_is_clean_lv())
+        return;
+
+    char line[96];
+    char *p = line, *end = line + sizeof(line) - 1u;
+    uint32_t tx_col = S5_UI_COL_WHITE;
+    uint32_t now = *(const volatile uint32_t *)(uintptr_t)VA_TICK_MS;
+
+    if (s_trk_state == TRK_ACTIVE) {
+        uint32_t elap = (now - s_t_ramp0) / 1000u;
+        uint32_t tot  = s_run.span_ms / 1000u;
+        tx_col = S5_UI_COL_AMBER; /* Panasonic active yellow accent */
+        p = p_str(p, end, s_in_lvc ? "ASTRO LVC  " : "ASTRO  ");
+        p = p_int(p, end, (int32_t)elap);
+        p = p_str(p, end, "/");
+        p = p_int(p, end, (int32_t)tot);
+        p = p_str(p, end, "s");
+        if (s_in_lvc && s_lvc_subframes > 0u) {
+            p = p_str(p, end, " x");
+            p = p_int(p, end, (int32_t)s_lvc_subframes);
+        }
+    } else if (s_mode == MODE_CAL) {
+        if (s_cal_stage == 0u) {
+            p = p_str(p, end, "ASTRO  校准 1/2 · 对准星空拍第 1 张");
+        } else {
+            uint32_t dt_s = (now - s_cal_t1_ms) / 1000u;
+            if (dt_s < 5u) {
+                p = p_str(p, end, "ASTRO  校准 2/2 · 勿动机位 等5s (");
+                p = p_int(p, end, (int32_t)dt_s);
+                p = p_str(p, end, "s)");
+            } else {
+                tx_col = S5_UI_COL_AMBER;
+                p = p_str(p, end, "ASTRO  校准 2/2 · 可拍第 2 张 (");
+                p = p_int(p, end, (int32_t)dt_s);
+                p = p_str(p, end, "s)");
+            }
+        }
+    } else if (s_mode == MODE_TRACK && s_cal.valid) {
+        static const char *const k_lim[4] = { "上限", "X", "Y", "Roll" };
+        p = p_str(p, end, "ASTRO  就绪 · 最长");
+        p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
+        p = p_str(p, end, "s (");
+        p = p_str(p, end, k_lim[s_tmax_axis & 3u]);
+        p = p_str(p, end, ")");
+    } else if (is_demo_mode(s_mode)) {
+        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? "ASTRO  演示: X轴"
+                        : (s_mode == MODE_DEMO_Y) ? "ASTRO  演示: Y轴"
+                                                  : "ASTRO  演示: Roll轴");
+    } else {
+        return;
+    }
+    *p = '\0';
+
+    /* Aligned directly with Panasonic's top-left OSD text column (under LUT Film S-Curve) */
+    astro_draw_outlined(160, 88, tx_col, line);
 }
 
 /* ========================= Lifecycle & Fingerprints ========================= */
@@ -820,6 +996,10 @@ static void astro_deinit(void)
             s_next_tx(0x22u, 0u, 0u, 0u);
         }
     }
+    if (s_hud_h >= 0 && s_api && s_api->ui_set_hud_visible) {
+        (void)s_api->ui_set_hud_visible(s_hud_h, 0);
+        s_hud_h = S5_UI_INVALID_HANDLE;
+    }
     if (s_photo_h >= 0 && s_api && s_api->photo_unregister) {
         s_api->photo_unregister(s_photo_h);
         s_photo_h = S5_PHOTO_INVALID_HANDLE;
@@ -846,6 +1026,7 @@ int s5_plugin_init(const S5CoreApi *api)
     s_tmax_ms = 0u;
     s_last_was_tracked = 0u;
     s_photo_h = S5_PHOTO_INVALID_HANDLE;
+    s_hud_h   = S5_UI_INVALID_HANDLE;
 
     s_fw_ok = fw_verify() ? 1u : 0u;
     if (api->register_deinit(astro_deinit) != 0)
@@ -890,6 +1071,20 @@ int s5_plugin_init(const S5CoreApi *api)
             api->photo_set_active(s_photo_h, 0);
     }
 
+    if (s_fw_ok && api->ui_register_hud) {
+        static const S5UiHudSpec hud_spec = {
+            .plugin_fourcc = FOURCC_ASTR,
+            .name          = "Astrotracer Guidance HUD",
+            .refresh_ms    = 1000u, /* P1-16: 1 Hz countdown/timer when active, 0 Hz when OFF */
+            .ctx           = 0,
+            .on_render     = astro_hud_render,
+            .on_key        = 0,
+        };
+        s_hud_h = api->ui_register_hud(&hud_spec);
+        if (s_hud_h >= 0 && api->ui_set_hud_visible)
+            (void)api->ui_set_hud_visible(s_hud_h, 0);
+    }
+
     S5UiHandle l1 = api->ui_add_l1_tab("赤道仪", FOURCC_ASTR);
     if (l1 < 0) return -10;
 
@@ -909,8 +1104,8 @@ int s5_plugin_init(const S5CoreApi *api)
             .label = "行程模式",
             .ctx = 0, .get_val = get_stroke, .set_val = set_stroke,
             .enum_labels = k_stroke_opts, .enum_count = (uint8_t)COUNT_OF(k_stroke_opts),
-            .help = "高精度(0x11): 串扰<0.5%，单张最长约 2-5 分钟\n"
-                    "大行程(0x06): 物理行程扩大 3.35 倍，适合长焦/超长曝光",
+            .help = "大行程(0x06，默认): 中心串扰<0.15%，3.6倍大行程(±1.14mm/±0.89°)，适合中长焦与LVC\n"
+                    "高精度(0x11): 1/4微步行程(±0.30mm/±0.26°)，适合广角精细微步",
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 2u, .kind = S5_UI_ENUM,
