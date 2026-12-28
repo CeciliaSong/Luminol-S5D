@@ -1,4 +1,4 @@
-/* Zero-FPU integer math core for Pentax-style 3-Axis IBIS Astrotracer (astro.s5p).
+/* Subpixel calibration and integer actuator math for Pentax-style 3-Axis IBIS Astrotracer (astro.s5p).
  *
  * Host-testable (included by both plugins/astro.c and host/QEMU unit tests):
  *   1. APEX Q8 Tv -> exposure duration (ms)
@@ -6,8 +6,7 @@
  *      extended-object/plateau rejection
  *   3. Robust pairwise-consensus + 2-pass outlier-trimmed 2D rigid Procrustes solver
  *      with strict residual, inlier-fraction, non-stationary & rate-plausibility gates
- *   4. High-precision fixed-point velocities (nm/s & udeg/s) -> < 0.05 px numerical
- *      error over 30-minute exposures
+ *   4. Double-precision rigid fit and multi-frame OLS, rounded at the actuator boundary
  *   5. Unified T_max duration cap (ASTRO_MAX_TRACK_MS) & rounded centered pose evaluator
  */
 #ifndef S5_ASTRO_MATH_H
@@ -15,6 +14,7 @@
 
 #include <stdint.h>
 
+#define ASTRO_SUBPX           4096 /* Q12 pixels for integer matching */
 #define ASTRO_MAX_STARS       24u
 #define ASTRO_TV_BULB         0x4000    /* Firmware Bulb sentinel at 0x08CC57BE */
 #define ASTRO_S5_PITCH_NM     5940u     /* DC-S5 full-frame 24MP pitch = 5.94 um/px */
@@ -22,8 +22,8 @@
 #define ASTRO_MAX_TRACK_MS    1800000u  /* Unified 30 min cap (matches S5 Bulb hardware limit) */
 
 typedef struct {
-    int32_t  x_q4;   /* Sub-pixel X in 1/16 px (Q4) */
-    int32_t  y_q4;   /* Sub-pixel Y in 1/16 px (Q4) */
+    int32_t  x_q12;   /* Sub-pixel X in 1/4096 px (Q12) */
+    int32_t  y_q12;   /* Sub-pixel Y in 1/4096 px (Q12) */
     uint32_t flux;   /* Local-background-subtracted 5x5 integrated flux */
 } AstroStar;
 
@@ -68,16 +68,6 @@ static inline uint64_t astro_udiv64(uint64_t num, uint64_t den)
         }
     }
     return q;
-}
-
-static inline int64_t astro_sdiv64(int64_t num, int64_t den)
-{
-    if (den == 0) return 0;
-    int neg = ((num < 0) ^ (den < 0));
-    uint64_t un = (num < 0) ? ((uint64_t)(-(num + 1)) + 1u) : (uint64_t)num;
-    uint64_t ud = (den < 0) ? ((uint64_t)(-(den + 1)) + 1u) : (uint64_t)den;
-    uint64_t q = astro_udiv64(un, ud);
-    return neg ? -(int64_t)q : (int64_t)q;
 }
 
 /* Round-half-away-from-zero 64-bit signed division (eliminates truncation drift) */
@@ -131,7 +121,7 @@ static inline uint32_t astro_tv_to_ms(int16_t tv_q8)
  *     focused stars are never skipped between grid lines.
  *   - Computes local 7x7 outer-ring background (24 border pixels) around every peak:
  *     rejects bright plateaus/squares/Moon/clouds (where outer ring is also bright)
- *     and eliminates urban/moonlight gradient bias in the 5x5 Q4 centroid.
+ *     and eliminates urban/moonlight gradient bias in the 5x5 Q12 centroid.
  *   - Rejects single-pixel hot pixels (requires >= 2 bright neighbors in 3x3).
  */
 static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, uint32_t h,
@@ -181,7 +171,7 @@ static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, u
     if (y1 > h - 8u) y1 = h - 8u;
 
     uint32_t n = 0u;
-    uint32_t min_sep_q4 = 32u * 16u; /* 32 px minimum separation */
+    uint32_t min_sep = 32u * ASTRO_SUBPX; /* 32 px minimum separation */
 
     for (uint32_t y = y0; y < y1; y += step) {
         const uint8_t *row = y_plane + y * stride;
@@ -258,7 +248,7 @@ static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, u
             }
             if (nb_ok < 2u) continue;
 
-            /* 5x5 local-background-subtracted sub-pixel centroid in Q4 */
+            /* 5x5 local-background-subtracted sub-pixel centroid in Q12 */
             int32_t sx = 0, sy = 0;
             uint32_t flux = 0u;
             for (int32_t dy = -2; dy <= 2; dy++) {
@@ -273,17 +263,21 @@ static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, u
                 }
             }
             if (flux == 0u) continue;
-            int32_t cx_q4 = (int32_t)(px << 4) + (int32_t)astro_sdiv64_round((int64_t)sx * 16, (int64_t)flux);
-            int32_t cy_q4 = (int32_t)(py << 4) + (int32_t)astro_sdiv64_round((int64_t)sy * 16, (int64_t)flux);
+            /* |sx|, |sy| <= 2 * flux <= 12750, so Q12 fits a signed word. */
+            int32_t half = (int32_t)(flux / 2u);
+            int32_t cx_q12 = (int32_t)px * ASTRO_SUBPX +
+                (sx * ASTRO_SUBPX + (sx < 0 ? -half : half)) / (int32_t)flux;
+            int32_t cy_q12 = (int32_t)py * ASTRO_SUBPX +
+                (sy * ASTRO_SUBPX + (sy < 0 ? -half : half)) / (int32_t)flux;
 
             /* Merge with existing nearby star or insert into top-K list */
             int merged = 0;
             for (uint32_t k = 0u; k < n; k++) {
-                if ((uint32_t)astro_abs32(out[k].x_q4 - cx_q4) < min_sep_q4 &&
-                    (uint32_t)astro_abs32(out[k].y_q4 - cy_q4) < min_sep_q4) {
+                if ((uint32_t)astro_abs32(out[k].x_q12 - cx_q12) < min_sep &&
+                    (uint32_t)astro_abs32(out[k].y_q12 - cy_q12) < min_sep) {
                     if (flux > out[k].flux) {
-                        out[k].x_q4 = cx_q4;
-                        out[k].y_q4 = cy_q4;
+                        out[k].x_q12 = cx_q12;
+                        out[k].y_q12 = cy_q12;
                         out[k].flux = flux;
                     }
                     merged = 1;
@@ -293,8 +287,8 @@ static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, u
             if (merged) continue;
 
             if (n < max_stars) {
-                out[n].x_q4 = cx_q4;
-                out[n].y_q4 = cy_q4;
+                out[n].x_q12 = cx_q12;
+                out[n].y_q12 = cy_q12;
                 out[n].flux = flux;
                 n++;
             } else {
@@ -303,8 +297,8 @@ static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, u
                     if (out[k].flux < out[min_i].flux) min_i = k;
                 }
                 if (flux > out[min_i].flux) {
-                    out[min_i].x_q4 = cx_q4;
-                    out[min_i].y_q4 = cy_q4;
+                    out[min_i].x_q12 = cx_q12;
+                    out[min_i].y_q12 = cy_q12;
                     out[min_i].flux = flux;
                 }
             }
@@ -313,14 +307,39 @@ static inline uint32_t astro_extract_stars(const uint8_t *y_plane, uint32_t w, u
     return n;
 }
 
+/* Preserve sub-command resolution until all frames have been fitted. */
+typedef struct {
+    double dx_nm, dy_nm, dtheta_udeg;
+} AstroMotion;
+
+static inline int32_t astro_round_i32(double v)
+{
+    return (int32_t)(v + (v < 0 ? -0.5 : 0.5));
+}
+
+/* Freestanding ARM GCC can lower even __builtin_sqrt to a libm call.
+ * This input is a sum of squares and the dot product has already passed
+ * the spread check. The host path uses the normal compiler intrinsic. */
+static inline double astro_norm(double dot, double cross)
+{
+    double squared = dot * dot + cross * cross;
+#if defined(__arm__) && defined(__ARM_FP) && (__ARM_FP & 8)
+    double norm;
+    __asm__("vsqrt.f64 %P0, %P1" : "=w"(norm) : "w"(squared));
+    return norm;
+#else
+    return __builtin_sqrt(squared);
+#endif
+}
+
 /* Solve 2D rigid motion (dx, dy, dtheta) from two star lists separated by dt_ms.
- * Outputs high-precision physical drift (vx_nm_s, vy_nm_s, omega_udeg_s).
+ * Returns rounded command rates and optional unrounded displacement for OLS.
  * Strict acceptance gates reject stationary scenes, contradictory pairs, and high residuals.
  */
 static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
                                        const AstroStar *f2, uint32_t n2,
                                        uint32_t w, uint32_t h, uint32_t dt_ms,
-                                       AstroCalResult *out)
+                                       AstroCalResult *out, AstroMotion *motion)
 {
     out->vx_nm_s = 0;
     out->vy_nm_s = 0;
@@ -330,30 +349,31 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
     out->valid = 0u;
     out->has_roll = 0u;
 
-    if (!f1 || !f2 || n1 < 2u || n2 < 2u || dt_ms < 200u || dt_ms > 180000u || w == 0u || h == 0u)
+    /* Use the same minimum image size as extraction to bound the nm/s conversion. */
+    if (!f1 || !f2 || n1 < 2u || n2 < 2u || dt_ms < 200u || dt_ms > 180000u || w < 64u || h < 64u)
         return -1;
     if (n1 > ASTRO_MAX_STARS) n1 = ASTRO_MAX_STARS;
     if (n2 > ASTRO_MAX_STARS) n2 = ASTRO_MAX_STARS;
 
     /* Step 1: Consensus translation vote (radius <= 300 px, cluster tol ±16 px) */
-    const int32_t max_d_q4 = 300 * 16;
-    const int32_t tol_q4   = 16 * 16;
+    const int32_t max_d = 300 * ASTRO_SUBPX;
+    const int32_t tol   = 16 * ASTRO_SUBPX;
     int32_t best_dx = 0, best_dy = 0;
     uint32_t best_votes = 0u;
 
     for (uint32_t i = 0u; i < n1; i++) {
         for (uint32_t j = 0u; j < n2; j++) {
-            int32_t dx = f2[j].x_q4 - f1[i].x_q4;
-            int32_t dy = f2[j].y_q4 - f1[i].y_q4;
-            if (astro_abs32(dx) > max_d_q4 || astro_abs32(dy) > max_d_q4)
+            int32_t dx = f2[j].x_q12 - f1[i].x_q12;
+            int32_t dy = f2[j].y_q12 - f1[i].y_q12;
+            if (astro_abs32(dx) > max_d || astro_abs32(dy) > max_d)
                 continue;
             uint32_t votes = 0u;
             for (uint32_t a = 0u; a < n1; a++) {
-                int32_t ex = f1[a].x_q4 + dx;
-                int32_t ey = f1[a].y_q4 + dy;
+                int32_t ex = f1[a].x_q12 + dx;
+                int32_t ey = f1[a].y_q12 + dy;
                 for (uint32_t b = 0u; b < n2; b++) {
-                    if (astro_abs32(f2[b].x_q4 - ex) <= tol_q4 &&
-                        astro_abs32(f2[b].y_q4 - ey) <= tol_q4) {
+                    if (astro_abs32(f2[b].x_q12 - ex) <= tol &&
+                        astro_abs32(f2[b].y_q12 - ey) <= tol) {
                         votes++;
                         break;
                     }
@@ -369,159 +389,123 @@ static inline int astro_solve_rigid_2d(const AstroStar *f1, uint32_t n1,
     if (best_votes < 2u)
         return -2;
 
-    /* Step 2: Build matched pairs (one-to-one nearest within tol_q4) */
-    int32_t p1x[ASTRO_MAX_STARS], p1y[ASTRO_MAX_STARS];
-    int32_t p2x[ASTRO_MAX_STARS], p2y[ASTRO_MAX_STARS];
+    /* Step 2: Build matched pairs (one-to-one nearest within tol) */
+    uint8_t left[ASTRO_MAX_STARS], right[ASTRO_MAX_STARS];
     uint8_t used2[ASTRO_MAX_STARS];
     for (uint32_t j = 0u; j < n2; j++) used2[j] = 0u;
 
     uint32_t m = 0u;
     for (uint32_t i = 0u; i < n1 && m < ASTRO_MAX_STARS; i++) {
-        int32_t ex = f1[i].x_q4 + best_dx;
-        int32_t ey = f1[i].y_q4 + best_dy;
-        int32_t best_dist = tol_q4 * 2 + 1;
+        int32_t ex = f1[i].x_q12 + best_dx;
+        int32_t ey = f1[i].y_q12 + best_dy;
+        int32_t best_dist = tol * 2 + 1;
         int32_t best_j = -1;
         for (uint32_t j = 0u; j < n2; j++) {
             if (used2[j]) continue;
-            int32_t dist = astro_abs32(f2[j].x_q4 - ex) + astro_abs32(f2[j].y_q4 - ey);
+            int32_t dist = astro_abs32(f2[j].x_q12 - ex) + astro_abs32(f2[j].y_q12 - ey);
             if (dist < best_dist &&
-                astro_abs32(f2[j].x_q4 - ex) <= tol_q4 &&
-                astro_abs32(f2[j].y_q4 - ey) <= tol_q4) {
+                astro_abs32(f2[j].x_q12 - ex) <= tol &&
+                astro_abs32(f2[j].y_q12 - ey) <= tol) {
                 best_dist = dist;
                 best_j = (int32_t)j;
             }
         }
         if (best_j >= 0) {
             used2[best_j] = 1u;
-            p1x[m] = f1[i].x_q4;
-            p1y[m] = f1[i].y_q4;
-            p2x[m] = f2[best_j].x_q4;
-            p2y[m] = f2[best_j].y_q4;
+            left[m] = (uint8_t)i;
+            right[m] = (uint8_t)best_j;
             m++;
         }
     }
     if (m < 2u)
         return -3;
 
-    /* Step 3: 2-pass trimmed 2D rigid small-angle Procrustes around image center (cx, cy).
-     * Uses microdegree precision (1 rad = 57,295,780 udeg).
-     */
-    int32_t cx_q4 = (int32_t)(w << 3);
-    int32_t cy_q4 = (int32_t)(h << 3);
-    uint8_t keep[ASTRO_MAX_STARS];
-    for (uint32_t k = 0u; k < m; k++) keep[k] = 1u;
-
-    int64_t dtheta_udeg = 0;
-    int64_t dx_c_q4 = 0, dy_c_q4 = 0;
-    uint32_t active_m = m;
-    uint64_t res_sum = 0u;
-
-    for (int pass = 0; pass < 2; pass++) {
-        int64_t m1x = 0, m1y = 0, m2x = 0, m2y = 0;
-        uint32_t cnt = 0u;
-        for (uint32_t k = 0u; k < m; k++) {
-            if (!keep[k]) continue;
-            m1x += p1x[k]; m1y += p1y[k];
-            m2x += p2x[k]; m2y += p2y[k];
-            cnt++;
+    /* Step 3: fit R and translation in pixel units. Store only the matched
+     * indices so the second pass can reuse the original subpixel positions. */
+    const double cx = w * 0.5, cy = h * 0.5;
+    double dx = 0, dy = 0, angle_udeg = 0, mean_err = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        double ax = 0, ay = 0, bx = 0, by = 0;
+        for (uint32_t k = 0; k < m; ++k) {
+            ax += f1[left[k]].x_q12;
+            ay += f1[left[k]].y_q12;
+            bx += f2[right[k]].x_q12;
+            by += f2[right[k]].y_q12;
         }
-        if (cnt < 2u) return -4;
-        active_m = cnt;
-        /* Keep centroids in Q8 (4x finer than Q4) to avoid rounding noise */
-        int64_t m1x_q8 = astro_sdiv64_round(m1x * 16, (int64_t)cnt);
-        int64_t m1y_q8 = astro_sdiv64_round(m1y * 16, (int64_t)cnt);
-        int64_t m2x_q8 = astro_sdiv64_round(m2x * 16, (int64_t)cnt);
-        int64_t m2y_q8 = astro_sdiv64_round(m2y * 16, (int64_t)cnt);
+        const double scale = 1.0 / (m * ASTRO_SUBPX);
+        ax *= scale; ay *= scale;
+        bx *= scale; by *= scale;
 
-        int64_t s_cross = 0, s_dot = 0;
-        for (uint32_t k = 0u; k < m; k++) {
-            if (!keep[k]) continue;
-            int64_t u1 = ((int64_t)p1x[k] << 4) - m1x_q8;
-            int64_t v1 = ((int64_t)p1y[k] << 4) - m1y_q8;
-            int64_t u2 = ((int64_t)p2x[k] << 4) - m2x_q8;
-            int64_t v2 = ((int64_t)p2y[k] << 4) - m2y_q8;
-            s_cross += (u1 * v2 - v1 * u2) >> 8;
-            s_dot   += (u1 * u2 + v1 * v2) >> 8;
+        double cross = 0, dot = 0;
+        for (uint32_t k = 0; k < m; ++k) {
+            double x = f1[left[k]].x_q12 / (double)ASTRO_SUBPX - ax;
+            double y = f1[left[k]].y_q12 / (double)ASTRO_SUBPX - ay;
+            double u = f2[right[k]].x_q12 / (double)ASTRO_SUBPX - bx;
+            double v = f2[right[k]].y_q12 / (double)ASTRO_SUBPX - by;
+            cross += x * v - y * u;
+            dot   += x * u + y * v;
         }
 
-        dtheta_udeg = 0;
-        out->has_roll = 0u;
-        if (cnt >= 3u && s_dot > 10000) {
-            dtheta_udeg = astro_sdiv64_round(s_cross * 57295780ll, s_dot);
-            out->has_roll = 1u;
+        double c = 1.0, s = 0.0;
+        angle_udeg = 0.0;
+        out->has_roll = (m >= 3u && dot > 10000.0 / 256.0);
+        if (out->has_roll) {
+            /* The maximum allowed 0.1 deg/s over 180 s is 18 degrees.
+             * Normalize the dot/cross pair for an exact rotation matrix.
+             * atan2(cross,dot) = 2 atan(s/(1+c)). For |t| < 0.163 the
+             * first omitted term 2*t^11/11 is below 0.023 microdegrees. */
+            if (__builtin_fabs(cross) > dot * 0.33) return -8;
+            double norm = astro_norm(dot, cross);
+            c = dot / norm;
+            s = cross / norm;
+            double t = s / (1.0 + c), z = t * t;
+            double atan_t = t * (1.0 - z * (1.0 / 3 - z * (1.0 / 5 - z * (1.0 / 7 - z / 9))));
+            angle_udeg = 2.0 * 57295779.51308232 * atan_t;
         }
 
-        /* Compute optical-center shift in Q8 then convert to Q4 for residuals, keep Q8 for velocity */
-        int64_t dx_c_q8 = (m2x_q8 - m1x_q8) - astro_sdiv64_round(dtheta_udeg * (((int64_t)cy_q4 << 4) - m1y_q8), 57295780ll);
-        int64_t dy_c_q8 = (m2y_q8 - m1y_q8) + astro_sdiv64_round(dtheta_udeg * (((int64_t)cx_q4 << 4) - m1x_q8), 57295780ll);
-        dx_c_q4 = dx_c_q8; /* actually Q8! named dx_c_q4 below -> keep exact Q8 */
-        dy_c_q4 = dy_c_q8;
-
-        res_sum = 0u;
-        uint32_t kept_next = 0u;
-        for (uint32_t k = 0u; k < m; k++) {
-            if (!keep[k]) continue;
-            int64_t rx_q8 = ((int64_t)p1x[k] - cx_q4) * 16;
-            int64_t ry_q8 = ((int64_t)p1y[k] - cy_q4) * 16;
-            int64_t pred_x_q8 = ((int64_t)p1x[k] << 4) + dx_c_q8 - astro_sdiv64_round(dtheta_udeg * ry_q8, 57295780ll);
-            int64_t pred_y_q8 = ((int64_t)p1y[k] << 4) + dy_c_q8 + astro_sdiv64_round(dtheta_udeg * rx_q8, 57295780ll);
-            int32_t err_q4 = (int32_t)(astro_abs32((int32_t)((((int64_t)p2x[k] << 4) - pred_x_q8) >> 4)) +
-                                       astro_abs32((int32_t)((((int64_t)p2y[k] << 4) - pred_y_q8) >> 4)));
-            res_sum += (uint64_t)err_q4;
-            if (pass == 0 && err_q4 <= 32) kept_next++; /* <= 2.0 px */
-        }
-        if (pass == 0 && kept_next < cnt) {
-            if (kept_next < 2u || kept_next * 2u < m)
-                return -5; /* Too many outliers: reject contaminated fit instead of keeping it! */
-            for (uint32_t k = 0u; k < m; k++) {
-                if (!keep[k]) continue;
-                int64_t rx_q8 = ((int64_t)p1x[k] - cx_q4) * 16;
-                int64_t ry_q8 = ((int64_t)p1y[k] - cy_q4) * 16;
-                int64_t pred_x_q8 = ((int64_t)p1x[k] << 4) + dx_c_q8 - astro_sdiv64_round(dtheta_udeg * ry_q8, 57295780ll);
-                int64_t pred_y_q8 = ((int64_t)p1y[k] << 4) + dy_c_q8 + astro_sdiv64_round(dtheta_udeg * rx_q8, 57295780ll);
-                int32_t err_q4 = (int32_t)(astro_abs32((int32_t)((((int64_t)p2x[k] << 4) - pred_x_q8) >> 4)) +
-                                           astro_abs32((int32_t)((((int64_t)p2y[k] << 4) - pred_y_q8) >> 4)));
-                if (err_q4 > 32) keep[k] = 0u;
+        /* Solve for translation at the optical center, even for a lopsided
+         * star distribution. The (1-c) terms matter on longer baselines. */
+        dx = bx - cx - c * (ax - cx) + s * (ay - cy);
+        dy = by - cy - s * (ax - cx) - c * (ay - cy);
+        double sum_err = 0;
+        uint32_t kept = 0;
+        for (uint32_t k = 0; k < m; ++k) {
+            double x = f1[left[k]].x_q12 / (double)ASTRO_SUBPX - ax;
+            double y = f1[left[k]].y_q12 / (double)ASTRO_SUBPX - ay;
+            double u = f2[right[k]].x_q12 / (double)ASTRO_SUBPX - bx;
+            double v = f2[right[k]].y_q12 / (double)ASTRO_SUBPX - by;
+            double err = __builtin_fabs(u - (c * x - s * y)) + __builtin_fabs(v - (s * x + c * y));
+            sum_err += err;
+            if (!pass && err <= 2.0) {
+                left[kept] = left[k];
+                right[kept++] = right[k];
             }
-        } else {
-            break;
         }
+        mean_err = sum_err / m;
+        if (pass || kept == m) break;
+        if (kept < 2u || kept * 2u < m) return -5;
+        m = kept;
     }
 
-    /* Step 4: Strict confidence gates */
-    uint32_t mean_res_q4 = (uint32_t)astro_udiv64(res_sum, (uint64_t)active_m);
-    if (mean_res_q4 > 24u) /* > 1.5 px mean residual -> reject! */
-        return -6;
+    /* Step 4: test unrounded residuals and rates before publishing commands. */
+    if (mean_err > 1.5) return -6;
+    if (__builtin_fabs(dx) + __builtin_fabs(dy) < 1.5 &&
+        __builtin_fabs(angle_udeg) < 15000.0) return -7;
+    if (__builtin_fabs(angle_udeg) > 100.0 * dt_ms) return -8;
 
-    /* Non-stationary gate: require >= 1.5 px translation (384 in Q8) OR >= 0.015 deg rotation (15000 udeg) */
-    int64_t abs_dx_q8 = (dx_c_q4 < 0) ? -dx_c_q4 : dx_c_q4;
-    int64_t abs_dy_q8 = (dy_c_q4 < 0) ? -dy_c_q4 : dy_c_q4;
-    int64_t abs_th    = (dtheta_udeg < 0) ? -dtheta_udeg : dtheta_udeg;
-    if ((abs_dx_q8 + abs_dy_q8) < 384ll && abs_th < 15000ll)
-        return -7; /* Stationary scene / foreground */
-
-    /* Convert Q8 pixels to nanometers:
-     * 1 px at width w = (5940 * 6000 / w) nm = 35,640,000 / w nm
-     * dx_nm = (dx_c_q8 * 35,640,000) / (w * 256) = (dx_c_q8 * 139218.75) / w
-     * Exact integer: (dx_c_q8 * 556875) / (w * 4)
-     */
-    int64_t dx_nm = astro_sdiv64_round(dx_c_q4 * 556875ll, (int64_t)w * 4ll);
-    int64_t dy_nm = astro_sdiv64_round(dy_c_q4 * 556875ll, (int64_t)w * 4ll);
-
-    int64_t vx_nm_s = astro_sdiv64_round(dx_nm * 1000ll, (int64_t)dt_ms);
-    int64_t vy_nm_s = astro_sdiv64_round(dy_nm * 1000ll, (int64_t)dt_ms);
-    int64_t om_udeg = astro_sdiv64_round(dtheta_udeg * 1000ll, (int64_t)dt_ms);
-
-    /* Plausible angular velocity gate: <= 0.10 deg/s (100,000 udeg/s) */
-    if (om_udeg > 100000ll || om_udeg < -100000ll)
-        return -8;
-
-    out->vx_nm_s      = (int32_t)vx_nm_s;
-    out->vy_nm_s      = (int32_t)vy_nm_s;
-    out->omega_udeg_s = (int32_t)om_udeg;
-    out->inliers      = active_m;
-    out->residual_q4  = mean_res_q4;
-    out->valid        = 1u;
+    const double nm_per_px = (double)ASTRO_S5_PITCH_NM * ASTRO_S5_FULL_W / w;
+    const double per_sec = 1000.0 / dt_ms;
+    if (motion) {
+        motion->dx_nm = dx * nm_per_px;
+        motion->dy_nm = dy * nm_per_px;
+        motion->dtheta_udeg = angle_udeg;
+    }
+    out->vx_nm_s = astro_round_i32(dx * nm_per_px * per_sec);
+    out->vy_nm_s = astro_round_i32(dy * nm_per_px * per_sec);
+    out->omega_udeg_s = astro_round_i32(angle_udeg * per_sec);
+    out->inliers = m;
+    out->residual_q4 = (uint32_t)(mean_err * 16.0 + 0.5);
+    out->valid = 1u;
     return 0;
 }
 
@@ -629,13 +613,13 @@ static inline AstroPose astro_eval_pose(uint32_t dt_ms, uint32_t span_ms,
     return p;
 }
 
-/* Causal expanding-window OLS accumulator through the origin (zero-FPU 64-bit).
+/* Causal expanding-window OLS accumulator through the origin.
  * Refines (vx_nm_s, vy_nm_s, omega_udeg_s) as each new frame arrives after the anchor frame. */
 typedef struct {
-    int64_t  sum_t2;   /* sum(tau_ms^2) */
-    int64_t  sum_tx;   /* sum(tau_ms * dx_nm) */
-    int64_t  sum_ty;   /* sum(tau_ms * dy_nm) */
-    int64_t  sum_tr;   /* sum(tau_ms * dtheta_udeg) */
+    double   sum_t2;   /* sum(tau_ms^2) */
+    double   sum_tx;   /* sum(tau_ms * dx_nm) */
+    double   sum_ty;   /* sum(tau_ms * dy_nm) */
+    double   sum_tr;   /* sum(tau_ms * dtheta_udeg) */
     uint32_t samples;  /* number of frames accumulated after anchor */
 } AstroDynOls;
 
@@ -650,20 +634,20 @@ static inline void astro_dyn_ols_reset(AstroDynOls *ols)
 }
 
 static inline int astro_dyn_ols_add(AstroDynOls *ols, uint32_t tau_ms,
-                                    int64_t dx_nm, int64_t dy_nm, int64_t dtheta_udeg,
+                                    double dx_nm, double dy_nm, double dtheta_udeg,
                                     int32_t *out_vx, int32_t *out_vy, int32_t *out_omega)
 {
     if (!ols || tau_ms < 200u || tau_ms > 180000u) return -1;
-    int64_t t = (int64_t)tau_ms;
+    double t = tau_ms;
     ols->sum_t2 += t * t;
     ols->sum_tx += t * dx_nm;
     ols->sum_ty += t * dy_nm;
     ols->sum_tr += t * dtheta_udeg;
     ols->samples++;
-    if (ols->sum_t2 <= 0) return -2;
-    if (out_vx)    *out_vx    = (int32_t)astro_sdiv64_round(ols->sum_tx * 1000ll, ols->sum_t2);
-    if (out_vy)    *out_vy    = (int32_t)astro_sdiv64_round(ols->sum_ty * 1000ll, ols->sum_t2);
-    if (out_omega) *out_omega = (int32_t)astro_sdiv64_round(ols->sum_tr * 1000ll, ols->sum_t2);
+    double rate = 1000.0 / ols->sum_t2;
+    if (out_vx)    *out_vx    = astro_round_i32(ols->sum_tx * rate);
+    if (out_vy)    *out_vy    = astro_round_i32(ols->sum_ty * rate);
+    if (out_omega) *out_omega = astro_round_i32(ols->sum_tr * rate);
     return 0;
 }
 

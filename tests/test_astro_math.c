@@ -1,7 +1,7 @@
-/* Host unit tests for Zero-FPU 3-Axis IBIS Astrotracer math core (astro_math.h).
+/* Host unit tests for 3-Axis IBIS Astrotracer math core (astro_math.h).
  * Covers APEX Tv, star extraction (hot pixels, narrow PSF, saturated square rejection),
  * 2D rigid Procrustes (high-precision nm/s & udeg/s, outlier trimming, stationary &
- * contradictory rejection), unified 30-min T_max, and long-exposure numerical accuracy.
+ * contradictory rejection), multi-frame OLS, unified 30-min T_max, and pose accuracy.
  */
 #include <assert.h>
 #include <math.h>
@@ -27,8 +27,78 @@ static void draw_gaussian_star(uint8_t *img, int w, int h, double cx, double cy,
     }
 }
 
+static AstroStar star_at(double x, double y)
+{
+    return (AstroStar){ (int32_t)llround(x * ASTRO_SUBPX),
+                        (int32_t)llround(y * ASTRO_SUBPX), 1000 };
+}
+
+static void test_fractional_centroid(void)
+{
+    uint8_t pixels[64 * 64] = {0};
+    pixels[32 * 64 + 32] = 120;
+    pixels[31 * 64 + 32] = 44;
+    pixels[32 * 64 + 33] = 36;
+    AstroStar stars[2];
+    assert(astro_extract_stars(pixels, 64, 64, 64, 2, stars, 2) == 1);
+    assert(stars[0].flux == 200);
+    assert(fabs(stars[0].x_q12 / (double)ASTRO_SUBPX - 32.18) <= 0.5 / ASTRO_SUBPX);
+    assert(fabs(stars[0].y_q12 / (double)ASTRO_SUBPX - 31.78) <= 0.5 / ASTRO_SUBPX);
+}
+
+/* Off-axis stars couple rotation into translation if the fit drops 1-cos(theta). */
+static void test_off_axis_rotation(void)
+{
+    AstroStar a[8], b[8];
+    for (int sign = -1; sign <= 1; sign += 2) {
+        double theta = sign * 0.48 * M_PI / 180.0;
+        for (int i = 0; i < 8; ++i) {
+            double x = 1650.0 + (i % 4) * 240.0;
+            double y = 600.0 + (i / 4) * 480.0;
+            a[i] = star_at(3000 + x, 2000 + y);
+            b[i] = star_at(3000 + x * cos(theta) - y * sin(theta) + 31.25,
+                           2000 + x * sin(theta) + y * cos(theta) - 23.5);
+        }
+        AstroCalResult cal;
+        AstroMotion motion;
+        assert(astro_solve_rigid_2d(a, 8, b, 8, 6000, 4000, 120000, &cal, &motion) == 0);
+        assert(cal.valid && cal.has_roll && cal.inliers == 8);
+        assert(fabs(motion.dx_nm / 5940.0 - 31.25) < 0.001);
+        assert(fabs(motion.dy_nm / 5940.0 + 23.5) < 0.001);
+        assert(abs(cal.omega_udeg_s - sign * 4000) <= 1);
+        assert(astro_solve_rigid_2d(a, 8, b, 8, 6000, 4000, 2000, &cal, NULL) == -8);
+        assert(!cal.valid);
+    }
+}
+
+static void test_dynamic_fit(void)
+{
+    AstroDynOls fit;
+    astro_dyn_ols_reset(&fit);
+    int32_t vx, vy, om;
+    /* With t = 1, 2 seconds, the second rate has four times the weight.
+     * Rounding the individual rates first would give 10 instead of 11. */
+    assert(astro_dyn_ols_add(&fit, 1000, 11.4, -11.4, 2000, NULL, NULL, NULL) == 0);
+    assert(astro_dyn_ols_add(&fit, 2000, 20.8, -20.8, 4010, &vx, &vy, &om) == 0);
+    assert(vx == 11 && vy == -11 && om == 2004);
+    assert(astro_dyn_ols_add(&fit, 180001, 1, 1, 1, &vx, &vy, &om) < 0);
+    assert(fit.samples == 2);
+    astro_dyn_ols_reset(&fit);
+    assert(fit.samples == 0 && fit.sum_t2 == 0);
+    for (int i = 0; i < 512; ++i) {
+        uint32_t ms = 120000u + 100u * i;
+        double t = ms / 1000.0;
+        assert(astro_dyn_ols_add(&fit, ms, t * 7500, -t * 1200, t * 4178, &vx, &vy, &om) == 0);
+        assert(vx == 7500 && vy == -1200 && om == 4178);
+    }
+}
+
 int main(void)
 {
+    test_fractional_centroid();
+    test_off_axis_rotation();
+    test_dynamic_fit();
+
     /* 1. APEX Q8 Tv -> ms */
     uint32_t t5  = astro_tv_to_ms(-597);
     uint32_t t30 = astro_tv_to_ms(-1280);
@@ -82,7 +152,7 @@ int main(void)
     assert(n1 == 10 && n2 == 10);
 
     AstroCalResult cal;
-    int rc = astro_solve_rigid_2d(st1, n1, st2, n2, W, H, 10000u, &cal);
+    int rc = astro_solve_rigid_2d(st1, n1, st2, n2, W, H, 10000u, &cal, NULL);
     printf("Sidereal Cal rc=%d valid=%u inliers=%u vx=%d nm/s vy=%d nm/s om=%d udeg/s res_q4=%u\n",
            rc, cal.valid, cal.inliers, cal.vx_nm_s, cal.vy_nm_s, cal.omega_udeg_s, cal.residual_q4);
     assert(rc == 0 && cal.valid == 1 && cal.has_roll == 1 && cal.inliers == 10);
@@ -97,14 +167,21 @@ int main(void)
         double x1 = 3000.0 + rx, y1 = 2000.0 + ry;
         double x2 = 3000.0 + rx * cos(pth) - ry * sin(pth) + 6.0;
         double y2 = 2000.0 + rx * sin(pth) + ry * cos(pth) - 3.0;
-        pf1[i] = (AstroStar){ (int32_t)llround(x1 * 16.0), (int32_t)llround(y1 * 16.0), 1000 };
-        pf2[i] = (AstroStar){ (int32_t)llround(x2 * 16.0), (int32_t)llround(y2 * 16.0), 1000 };
+        pf1[i] = star_at(x1, y1);
+        pf2[i] = star_at(x2, y2);
     }
     AstroCalResult pcal;
-    int prc = astro_solve_rigid_2d(pf1, 8u, pf2, 8u, 6000u, 4000u, 10000u, &pcal);
+    int prc = astro_solve_rigid_2d(pf1, 8u, pf2, 8u, 6000u, 4000u, 10000u, &pcal, NULL);
     printf("6000x4000 Polar Sidereal rc=%d vx=%d nm/s (true 3564) om=%d udeg/s (true 4178)\n",
            prc, pcal.vx_nm_s, pcal.omega_udeg_s);
-    assert(prc == 0 && pcal.valid == 1 && abs(pcal.vx_nm_s - 3564) <= 15 && abs(pcal.omega_udeg_s - 4178) <= 30);
+    assert(prc == 0 && pcal.valid == 1 && abs(pcal.vx_nm_s - 3564) <= 1 && abs(pcal.omega_udeg_s - 4178) <= 1);
+
+    /* A two-star fit supplies translation only. */
+    AstroStar a2[] = { star_at(150, 150), star_at(400, 250) };
+    AstroStar b2[] = { star_at(152, 149), star_at(402, 249) };
+    assert(astro_solve_rigid_2d(a2, 2, b2, 2, W, H, 10000, &pcal, NULL) == 0);
+    assert(pcal.valid && !pcal.has_roll && pcal.omega_udeg_s == 0);
+    assert(pcal.vx_nm_s == 11880 && pcal.vy_nm_s == -5940);
 
     /* 3. Outlier trimming test (6 true stars + 2 airplane/satellite outliers) */
     AstroStar o1[8], o2[8];
@@ -112,27 +189,26 @@ int main(void)
         o1[i] = st1[i];
         o2[i] = st2[i];
     }
-    o1[6] = (AstroStar){ 200 * 16, 150 * 16, 500 };
-    o2[6] = (AstroStar){ (200 + 26) * 16, (150 - 6) * 16, 500 };
-    o1[7] = (AstroStar){ 380 * 16, 260 * 16, 500 };
-    o2[7] = (AstroStar){ (380 + 10) * 16, (260 - 20) * 16, 500 };
+    o1[6] = star_at(200, 150);
+    o2[6] = star_at(226, 144);
+    o1[7] = star_at(380, 260);
+    o2[7] = star_at(390, 240);
     AstroCalResult cal_o;
-    int rc_o = astro_solve_rigid_2d(o1, 8u, o2, 8u, W, H, 10000u, &cal_o);
+    int rc_o = astro_solve_rigid_2d(o1, 8u, o2, 8u, W, H, 10000u, &cal_o, NULL);
     printf("Outlier-trimmed Cal rc=%d inliers=%u vx=%d vy=%d om=%d res_q4=%u\n",
            rc_o, cal_o.inliers, cal_o.vx_nm_s, cal_o.vy_nm_s, cal_o.omega_udeg_s, cal_o.residual_q4);
     assert(rc_o == 0 && cal_o.valid == 1 && cal_o.inliers == 6 && cal_o.residual_q4 <= 4);
 
     /* 4. Codex P0: Stationary foreground MUST be rejected */
     AstroCalResult cal_stat;
-    int rc_stat = astro_solve_rigid_2d(st1, 6u, st1, 6u, W, H, 10000u, &cal_stat);
+    int rc_stat = astro_solve_rigid_2d(st1, 6u, st1, 6u, W, H, 10000u, &cal_stat, NULL);
     printf("Stationary rejection rc=%d valid=%u\n", rc_stat, cal_stat.valid);
     assert(rc_stat != 0 && cal_stat.valid == 0);
 
     /* 5. Codex P0: Contradictory 0px vs +16px pairs MUST be rejected */
-    AstroStar c1[2] = { { 150*16, 150*16, 500 }, { 400*16, 250*16, 500 } };
-    AstroStar c2[2] = { { 150*16, 150*16, 500 }, { 416*16, 250*16, 500 } };
+    AstroStar c2[2] = { star_at(150, 150), star_at(416, 250) };
     AstroCalResult cal_bad;
-    int rc_bad = astro_solve_rigid_2d(c1, 2u, c2, 2u, W, H, 10000u, &cal_bad);
+    int rc_bad = astro_solve_rigid_2d(a2, 2u, c2, 2u, W, H, 10000u, &cal_bad, NULL);
     printf("Contradictory rejection rc=%d valid=%u\n", rc_bad, cal_bad.valid);
     assert(rc_bad != 0 && cal_bad.valid == 0);
 
