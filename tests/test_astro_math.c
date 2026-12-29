@@ -11,6 +11,9 @@
 #include <string.h>
 #include "astro_inc/astro_math.h"
 
+/* Strict C11 does not require math.h to define M_PI. */
+static const double test_pi = 3.14159265358979323846;
+
 static void draw_gaussian_star(uint8_t *img, int w, int h, double cx, double cy,
                                double amp, double sigma)
 {
@@ -51,7 +54,7 @@ static void test_off_axis_rotation(void)
 {
     AstroStar a[8], b[8];
     for (int sign = -1; sign <= 1; sign += 2) {
-        double theta = sign * 0.48 * M_PI / 180.0;
+        double theta = sign * 0.48 * test_pi / 180.0;
         for (int i = 0; i < 8; ++i) {
             double x = 1650.0 + (i % 4) * 240.0;
             double y = 600.0 + (i / 4) * 480.0;
@@ -124,7 +127,7 @@ int main(void)
     const double true_dx = 18.5;
     const double true_dy = -12.25;
     const double true_dtheta_deg = 0.4178; /* 10x polar rate on tiny 600x400 synthetic canvas */
-    const double th = true_dtheta_deg * M_PI / 180.0;
+    const double th = true_dtheta_deg * test_pi / 180.0;
     const double cx = W / 2.0, cy = H / 2.0;
 
     const double sx[10] = { 110, 180, 250, 340, 430, 490, 140, 290, 410, 470 };
@@ -160,9 +163,9 @@ int main(void)
 
     /* 2b. Full-frame 6000x4000 exact polar sidereal (4.178 mdeg/s over 10 s) */
     AstroStar pf1[8], pf2[8];
-    const double pth = (0.04178) * M_PI / 180.0;
+    const double pth = (0.04178) * test_pi / 180.0;
     for (int i = 0; i < 8; i++) {
-        double ang = i * M_PI / 4.0;
+        double ang = i * test_pi / 4.0;
         double rx = 1800.0 * cos(ang), ry = 1200.0 * sin(ang);
         double x1 = 3000.0 + rx, y1 = 2000.0 + ry;
         double x2 = 3000.0 + rx * cos(pth) - ry * sin(pth) + 6.0;
