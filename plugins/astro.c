@@ -1,5 +1,6 @@
 /* Pentax-style 3-Axis (X, Y, Roll) IBIS Astrotracer: astro.s5p (strict FAT32 8.3)
  *
+ * S5_ALLOW_NEON: VFPv4 double precision for star fitting and OLS only.
  * Target: Panasonic LUMIX DC-S5 / DC-S5D (MC801 V2.90, Core ABI v3 / Plugin ABI v2)
  *
  * Hardware-verified BIS coprocessor control (DC-S5D live telemetry + 03_program.bin):
@@ -22,7 +23,7 @@
  *
  * Type-3 2-Frame Star-Centroid Self-Calibration (zero GPS / compass / focal length input):
  *   - Read-only S5PhotoPass observer (S5_PHOTO_FLAG_NO_DAG_SERIAL | S5_PHOTO_FLAG_NV12)
- *   - Extracts top 24 sub-pixel (Q4) star centroids from two untracked short frames
+ *   - Extracts top 24 sub-pixel (Q12) star centroids from two untracked short frames
  *     (JPEG or RAW+JPEG), solves 2D rigid motion (dx, dy, dtheta) / dt -> (vx, vy, omega),
  *     computes max safe duration T_max, and auto-arms 3-axis tracking.
  */
@@ -707,14 +708,11 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
         if (tau_ms < 1000u || tau_ms > 180000u)
             return;
         AstroCalResult meas;
+        AstroMotion motion;
         int rc = astro_solve_rigid_2d(s_cal_stars1, s_cal_n1, s_cal_cur, n,
-                                      pass->w, pass->h, tau_ms, &meas);
+                                      pass->w, pass->h, tau_ms, &meas, &motion);
         if (rc != 0 || !meas.valid || meas.inliers < 3u || meas.residual_q4 > 24u)
             return;
-
-        int64_t dx_nm  = astro_sdiv64_round((int64_t)meas.vx_nm_s * (int64_t)tau_ms, 1000ll);
-        int64_t dy_nm  = astro_sdiv64_round((int64_t)meas.vy_nm_s * (int64_t)tau_ms, 1000ll);
-        int64_t dth_ud = astro_sdiv64_round((int64_t)meas.omega_udeg_s * (int64_t)tau_ms, 1000ll);
 
         /* Compensate non-zero IBIS midpoint pose (with sign_mask consistency!) */
         if (s_last_was_tracked == 1u || s_last_was_tracked == 2u) {
@@ -726,15 +724,16 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
             int32_t px = (s_run.sign_mask & 1u) ? -pmid.x_0p1um   : pmid.x_0p1um;
             int32_t py = (s_run.sign_mask & 2u) ? -pmid.y_0p1um   : pmid.y_0p1um;
             int32_t pr = (s_run.sign_mask & 4u) ? -pmid.roll_mdeg : pmid.roll_mdeg;
-            dx_nm  += (int64_t)px * 100ll;
-            dy_nm  += (int64_t)py * 100ll;
-            dth_ud += (int64_t)pr * 1000ll;
+            motion.dx_nm += px * 100.0;
+            motion.dy_nm += py * 100.0;
+            motion.dtheta_udeg += pr * 1000.0;
         }
 
         /* Anti-corruption sanity gate: reject tripod bump / re-aim / cloud outlier */
-        int32_t vx_k = (int32_t)astro_sdiv64_round(dx_nm * 1000ll, (int64_t)tau_ms);
-        int32_t vy_k = (int32_t)astro_sdiv64_round(dy_nm * 1000ll, (int64_t)tau_ms);
-        int32_t om_k = (int32_t)astro_sdiv64_round(dth_ud * 1000ll, (int64_t)tau_ms);
+        double per_sec = 1000.0 / tau_ms;
+        int32_t vx_k = astro_round_i32(motion.dx_nm * per_sec);
+        int32_t vy_k = astro_round_i32(motion.dy_nm * per_sec);
+        int32_t om_k = astro_round_i32(motion.dtheta_udeg * per_sec);
         int32_t tol_x = astro_abs32(s_cal.vx_nm_s) / 4; if (tol_x < 600) tol_x = 600;
         int32_t tol_y = astro_abs32(s_cal.vy_nm_s) / 4; if (tol_y < 600) tol_y = 600;
         int32_t tol_r = astro_abs32(s_cal.omega_udeg_s) / 3; if (tol_r < 800) tol_r = 800;
@@ -746,7 +745,8 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
         }
 
         int32_t nvx = s_cal.vx_nm_s, nvy = s_cal.vy_nm_s, nom = s_cal.omega_udeg_s;
-        if (astro_dyn_ols_add(&s_dyn_ols, tau_ms, dx_nm, dy_nm, dth_ud, &nvx, &nvy, &nom) == 0) {
+        if (astro_dyn_ols_add(&s_dyn_ols, tau_ms, motion.dx_nm, motion.dy_nm,
+                              motion.dtheta_udeg, &nvx, &nvy, &nom) == 0) {
             s_cal.vx_nm_s      = nvx;
             s_cal.vy_nm_s      = nvy;
             s_cal.omega_udeg_s = nom;
@@ -763,9 +763,9 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
                 s_cal_t1_ms = t_mid;
                 astro_dyn_ols_reset(&s_dyn_ols);
                 (void)astro_dyn_ols_add(&s_dyn_ols, 30000u,
-                                        (int64_t)s_cal.vx_nm_s * 30ll,
-                                        (int64_t)s_cal.vy_nm_s * 30ll,
-                                        (int64_t)s_cal.omega_udeg_s * 30ll,
+                                        s_cal.vx_nm_s * 30.0,
+                                        s_cal.vy_nm_s * 30.0,
+                                        s_cal.omega_udeg_s * 30.0,
                                         0, 0, 0);
             }
         }
@@ -797,17 +797,15 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
     /* Stage 1 -> Stage 2: solve 2D rigid star motion */
     uint32_t dt_ms = t_mid - s_cal_t1_ms;
     AstroCalResult res;
+    AstroMotion motion;
     int rc = astro_solve_rigid_2d(s_cal_stars1, s_cal_n1, s_cal_cur, n,
-                                  pass->w, pass->h, dt_ms, &res);
+                                  pass->w, pass->h, dt_ms, &res, &motion);
     s_cal_stage = 0u;
     if (rc == 0 && res.valid && s_mode == MODE_CAL) {
         s_cal = res;
         astro_dyn_ols_reset(&s_dyn_ols);
-        (void)astro_dyn_ols_add(&s_dyn_ols, dt_ms,
-                                astro_sdiv64_round((int64_t)res.vx_nm_s * (int64_t)dt_ms, 1000ll),
-                                astro_sdiv64_round((int64_t)res.vy_nm_s * (int64_t)dt_ms, 1000ll),
-                                astro_sdiv64_round((int64_t)res.omega_udeg_s * (int64_t)dt_ms, 1000ll),
-                                0, 0, 0);
+        (void)astro_dyn_ols_add(&s_dyn_ols, dt_ms, motion.dx_nm, motion.dy_nm,
+                                motion.dtheta_udeg, 0, 0, 0);
         recompute_tmax();
         s_mode = MODE_TRACK; /* Auto-arm 3-axis tracking! */
         if (s_api->ui_mark_cfg_dirty) s_api->ui_mark_cfg_dirty();
