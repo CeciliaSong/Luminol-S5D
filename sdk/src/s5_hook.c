@@ -196,9 +196,11 @@ static int thumb32_is_reloc_safe(uint16_t hw1, uint16_t hw2) {
     if ((hw1 & 0xF800u) == 0xF000u && (hw2 & 0x8000u) != 0u) return 0; /* B.W/BL/BLX */
     if ((hw1 & 0xFB5Fu) == 0xF20Fu) return 0; /* ADR.W */
     if ((hw1 & 0xFFF0u) == 0xE8D0u) return 0; /* TBB/TBH */
-    if ((hw1 & 0xFF1Fu) == 0xF81Fu) return 0; /* LDR.W [PC] */
+    if ((hw1 & 0xFE1Fu) == 0xF81Fu) return 0; /* LDR/LDRB/LDRH/LDRSB/LDRSH.W [PC] */
     if ((hw1 & 0xFE5Fu) == 0xE85Fu) return 0; /* LDRD [PC] */
+    if ((hw1 & 0xFF1Fu) == 0xED1Fu) return 0; /* VLDR [PC] */
     if ((hw1 & 0xFE50u) == 0xE810u && (hw1 & 0x0010u) && (hw2 & 0x8000u)) return 0; /* POP.W PC */
+    if ((hw1 & 0xFE10u) == 0xF810u && (hw2 & 0xF000u) == 0xF000u) return 0; /* LDR.W pc, ... */
     return 1;
 }
 
@@ -319,10 +321,17 @@ static int site_retarget_head(S5HookSite *s, void *head_fn) {
 
 /* Append a new node to an existing active site S (TAIL-APPEND -> preserves LIST.TXT order!). */
 static int append_node_to_site(int site_idx, void *replacement, S5HookId *out_id, void **next_fn_slot) {
+    S5HookSite *s = &s_sites[site_idx];
+    /* Refuse the same replacement or next slot twice on one site: it would call itself forever */
+    uint32_t steps = 0u;
+    for (int16_t cur = s->head_node; cur >= 0 && steps < S5_HOOK_MAX_NODES; cur = s_nodes[cur].next_node, ++steps) {
+        if (s_nodes[cur].replacement == replacement || s_nodes[cur].next_fn_slot == next_fn_slot)
+            return S5_HOOK_ERR_CONFLICT;
+    }
+
     int nidx = alloc_node();
     if (nidx < 0) return S5_HOOK_ERR_FULL;
 
-    S5HookSite *s = &s_sites[site_idx];
     S5HookNode *n = &s_nodes[nidx];
     int16_t old_tail = s->tail_node;
 

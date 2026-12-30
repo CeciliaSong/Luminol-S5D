@@ -1167,6 +1167,11 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
     return handlers, counts, canvas
 
 
+def read_ring_log(g: GDB) -> str:
+    """Core RAM ring log body (0x07202040 + 16 B header): boot summary and plugin messages."""
+    return g.rmem(0x07202040 + 16, 4096 - 0x40 - 16).split(b"\0")[0].decode("ascii", "replace")
+
+
 def read_ledger(g: GDB, ledger_addr: int) -> dict:
     raw = g.rmem(ledger_addr, 80 + 16 * 56)
     magic, list_found, list_drive, listed, loaded, failed, trace_len, _, _, arena_used, trace_raw = struct.unpack_from("<I8BI64s", raw, 0)
@@ -1444,7 +1449,7 @@ def main() -> None:
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
             assert g.rmem(0x070FC000 + 12, 3) == b"\x01\x00\x00"
-            assert sd_6.get("A:\\S5_DK.LOG", b"").startswith(b"S5_CORE_V3_UI_OK\n")
+            assert "S5_CORE_V3_UI_OK\n" in read_ring_log(g) and "A:\\S5_DK.LOG" not in sd_6, "clean boot must not write S5_DK.LOG"
 
             cs = struct.unpack("<2I4i3I", g.rmem(core_state_addr, 36))
             assert cs[0] == 0x33524F43 and cs[1] == 1 and cs[2] == -5 and cs[3] == -2 and cs[4] == -2 and cs[5] == 2
@@ -1856,6 +1861,8 @@ def main() -> None:
             for event in (touch_down, touch_move, touch_up):
                 dispatch_input(event)
             assert delivered_events == [touch_down, touch_move, touch_up], delivered_events
+            assert "A:\\S5_UI.LOG" not in sd_default, "closing the menu without VG errors must not write S5_UI.LOG"
+            run_thumb(g, int(exp["s5_ui_flush_diag_log"], 16) & ~1, 0x0A002FF0, {RET_TRAP}, h, lr=RET_TRAP)
             assert "A:\\S5_UI.LOG" in sd_default and b"=== S5_UI_DIAG ===" in sd_default["A:\\S5_UI.LOG"]
             assert b"qw=1024 qh_ok=1 qh=768 used=960x640" in sd_default["A:\\S5_UI.LOG"]
             assert b"vp=960x640" in sd_default["A:\\S5_UI.LOG"]
@@ -2130,7 +2137,6 @@ def main() -> None:
             # Boot DevKit Core + [lut17, neontst]
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
-            assert c["fs_seek"] >= 1, "FS_SEEK(fd,0,1) should be invoked on S5_DK.LOG write!"
 
             # 13B: Render real 1024x768 OSD frame with authentic non-identity Panasonic mat_p & handles!
             run_thumb(g, 0x0685942A, 0x0A002FF0, {0x0685942E}, h, r0=0, r1=1)
@@ -2183,8 +2189,8 @@ def main() -> None:
             for va, exp_b in stock_vpatch_zerohook_sites.items():
                 assert g.rmem(va, 4) == exp_b, f"0x{va:08X} must remain zero-hook on Boot #1!"
             assert struct.unpack("<I", g.rmem(0x067E7074, 4))[0] == 0x03FC
-            assert b"VPAT anc=11/11 hk=6/6 fmt=13/13" in sd_14.get("A:\\VPAT.LOG", b"")
-            log1 = sd_14.get("A:\\S5_DK.LOG", b"").decode("ascii", errors="replace")
+            assert "VPAT anc=11/11 hk=6/6 fmt=13/13" in read_ring_log(g) and "A:\\VPAT.LOG" not in sd_14
+            log1 = read_ring_log(g)
             assert "bt=00000001 po=1" in log1, f"Boot #1 S5_DK.LOG missing bt/po: {log1!r}"
             led14a = read_ledger(g, ledger_addr)
             assert led14a["records"][0]["name"] == "lut17.s5p" and led14a["records"][1]["name"] == "v_patch.s5p"
@@ -2216,7 +2222,7 @@ def main() -> None:
             assert g.rmem(0x0644F9BE, 4) != stock_power_off_bytes, "0x0644F9BE hook not re-installed on warm boot!"
             bg_magic, bg_fails, bg_boots, _ = struct.unpack("<4I", g.rmem(0x07202000, 16))
             assert bg_magic == 0x47423553 and bg_fails == 0 and bg_boots == 2, f"Unexpected BootGuard: {(bg_magic, bg_fails, bg_boots)}"
-            log2 = sd_14.get("A:\\S5_DK.LOG", b"").decode("ascii", errors="replace")
+            log2 = read_ring_log(g)
             assert "bt=00000002 po=1" in log2, f"Warm-boot S5_DK.LOG not refreshed: {log2!r}"
             led14b = read_ledger(g, ledger_addr)
             assert led14b["records"][0]["name"] == "v_patch.s5p" and led14b["records"][1]["name"] == "lut17.s5p"

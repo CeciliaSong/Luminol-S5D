@@ -278,6 +278,7 @@ int      s5_plugin_unload(const char *name);
 #define S5_PLG_LIST_ON_NEXT       2u   /* loads at the next power-on */
 #define S5_PLG_LIST_OFF_NEXT      3u   /* still running (e.g. recording), off from the next power-on */
 #define S5_PLG_LIST_ERROR         4u   /* listed but failed to load */
+uint32_t    s5_plugin_load_ms(uint32_t slot);
 uint32_t    s5_plugin_list_count(void);
 const char *s5_plugin_list_name(uint32_t i);
 int         s5_plugin_list_get(uint32_t i);

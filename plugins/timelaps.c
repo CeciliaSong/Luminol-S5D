@@ -45,6 +45,8 @@
 #define TL_FIXED_INTERVAL 0x08CC5817u
 #define TL_START_MODE 0x08CC1C60u
 #define TL_RELEASE_ACTIVE 0x08AA0E42u
+#define TL_STATE_READY 1u
+#define TL_STATE_RUNNING 2u
 #define TL_USER_ISO 0x08CC4B6Au
 #define TL_ISO_BASE 0x08B44242u
 #define TL_PREVIEW_TV 0x08B44272u
@@ -101,6 +103,7 @@ static uint32_t s_sequence_epoch;
 static uint32_t s_release_epoch;
 static uint32_t s_release_serial;
 static uint32_t s_immediate_release;
+static uint32_t s_run_started_now;
 static uint32_t s_enabled;
 static uint32_t s_applied;            /* frames this plugin planned since boot (status line) */
 
@@ -124,6 +127,7 @@ typedef struct {
     int16_t target_steps;
     int16_t residual_steps;
     bool meter_usable;
+    bool before_start;
 } TimeLapseFrame;
 
 static TimeLapseFrame s_frame;
@@ -138,10 +142,14 @@ static int16_t native_ev(uintptr_t address)
     return *(const volatile int16_t *)address;
 }
 
-static bool interval_running(void)
+static bool timelapse_selected(void)
 {
-    return native_u8(TL_DRIVE_MODE) == 5 && native_u8(TL_TYPE) == 0 &&
-           native_u8(TL_RUN_STATE) == 2;
+    return native_u8(TL_DRIVE_MODE) == 5 && native_u8(TL_TYPE) == 0;
+}
+
+static bool start_now_phase(void)
+{
+    return native_u8(TL_RUN_PHASE) == 0 && native_u8(TL_START_MODE) == 0;
 }
 
 static void publish_release(uint32_t epoch, bool immediate)
@@ -154,12 +162,12 @@ static void publish_release(uint32_t epoch, bool immediate)
 static void on_interval_state(uint32_t state)
 {
     /* The caller has already stored the new state. Re-arm on start or resume. */
-    if (state == 2) {
+    if (state == TL_STATE_RUNNING) {
         const uint32_t epoch = __atomic_add_fetch(&s_sequence_epoch, 1u, __ATOMIC_RELEASE);
-        /* Start Now sends its first frame directly through record AE before
-         * the interval timer starts dispatching the remaining releases. */
-        if (interval_running() && native_u8(TL_RUN_PHASE) == 0 &&
-            native_u8(TL_START_MODE) == 0)
+        /* Start Now: commit the release identity the first record AE already used (see before_start) */
+        const bool now = timelapse_selected() && start_now_phase();
+        __atomic_store_n(&s_run_started_now, now, __ATOMIC_RELEASE);
+        if (now)
             publish_release(epoch, true);
     }
     s_next_state(state);
@@ -169,7 +177,7 @@ static void on_interval_release(uint32_t event)
 {
     /* The stock scheduler sets TL_RELEASE_ACTIVE and posts this for each S2
      * release. Advance before dispatch, which can wake the capture task. */
-    if (event == 0x0F000018u && interval_running()) {
+    if (event == 0x0F000018u && timelapse_selected() && native_u8(TL_RUN_STATE) == TL_STATE_RUNNING) {
         const uint32_t epoch = __atomic_load_n(&s_sequence_epoch, __ATOMIC_ACQUIRE);
         publish_release(epoch, false);
     }
@@ -206,17 +214,30 @@ static bool prepare_frame(const uint8_t *ctx, const NativeAeParams *params,
 {
     const int32_t policy = get_setting(&s_policy);
     if (policy == FACTORY_AE || !__atomic_load_n(&s_enabled, __ATOMIC_ACQUIRE) ||
-        !interval_running() || ctx[AE_CONTEXT_MODE] != AE_APERTURE_PRIORITY)
+        !timelapse_selected() || ctx[AE_CONTEXT_MODE] != AE_APERTURE_PRIORITY)
         return false;
 
-    frame->epoch = __atomic_load_n(&s_sequence_epoch, __ATOMIC_ACQUIRE);
-    if (frame->epoch == 0u ||
-        frame->epoch != __atomic_load_n(&s_release_epoch, __ATOMIC_ACQUIRE))
-        return false;
-    frame->release = __atomic_load_n(&s_release_serial, __ATOMIC_ACQUIRE);
+    /* Upstream 7f1c327 (cnpg666): a Start Now shot can freeze record AE while the scheduler is still
+     * "ready". Use the identity the state callback is about to publish, so shot 1 is not stock AE. */
+    const bool frozen_meter = params->bytes[NATIVE_METER_PROGRAM] == 2;
+    const uint8_t state = native_u8(TL_RUN_STATE);
+    const uint32_t seq = __atomic_load_n(&s_sequence_epoch, __ATOMIC_ACQUIRE);
+    const uint32_t rel_epoch = __atomic_load_n(&s_release_epoch, __ATOMIC_ACQUIRE);
+    const uint32_t serial = __atomic_load_n(&s_release_serial, __ATOMIC_ACQUIRE);
     const bool immediate = __atomic_load_n(&s_immediate_release, __ATOMIC_ACQUIRE) != 0;
-    if (!native_u8(TL_RELEASE_ACTIVE) && !immediate)
+    const bool run_started_now = __atomic_load_n(&s_run_started_now, __ATOMIC_ACQUIRE) != 0;
+    const bool before_start = state == TL_STATE_READY && frozen_meter && start_now_phase();
+    const bool released = state == TL_STATE_RUNNING && rel_epoch == seq &&
+                          (native_u8(TL_RELEASE_ACTIVE) != 0 || (immediate && start_now_phase()));
+    frame->epoch = before_start ? seq + 1u : rel_epoch;
+    frame->release = serial + (uint32_t)before_start;
+    if (frame->epoch == 0u || (!before_start && !released))
         return false;
+
+    /* The previous attempt can be abandoned before the state changes: plan each pre-start call anew */
+    frame->before_start = before_start;
+    if (before_start && s_frame.epoch == frame->epoch)
+        s_frame.epoch = 0u;
 
     /* 0x0645E4EC publishes the selected still ISO here. The AE settings
      * block's +0x15 holds the Auto ISO ceiling, which is often numeric. */
@@ -250,7 +271,8 @@ static bool prepare_frame(const uint8_t *ctx, const NativeAeParams *params,
         return false;
 
     S5TlAeExposure held;
-    if (s_frame.epoch == frame->epoch && s_frame.aperture == frame->aperture &&
+    if (s_frame.epoch == frame->epoch && (!s_frame.before_start || run_started_now) &&
+        s_frame.aperture == frame->aperture &&
         same_config(&s_frame.sequence.config, &config)) {
         if (s_frame.release == frame->release && s_frame.meter_usable) {
             *frame = s_frame;
@@ -273,7 +295,6 @@ static bool prepare_frame(const uint8_t *ctx, const NativeAeParams *params,
 
     /* Stock meter program 2 freezes the last measured brightness during
      * release, including when the sensor no longer marks live view as ready. */
-    const bool frozen_meter = params->bytes[NATIVE_METER_PROGRAM] == 2;
     const bool live_meter = ctx[AE_CONTEXT_METER_VALID] == 1 && ctx[AE_CONTEXT_METER_BLANK] == 0;
     frame->meter_usable = (frozen_meter || live_meter) && meter != INT16_MAX && meter != INT16_MIN;
     frame->meter_q8 = (int16_t)meter;
@@ -444,7 +465,7 @@ static void format_status(void *ctx, char *buf, uint32_t len)
     buf[0] = '\0';
     if (get_setting(&s_policy) == FACTORY_AE) {
         s5_str_append(buf, &pos, len, "原厂自动曝光");
-    } else if (interval_running()) {
+    } else if (timelapse_selected() && native_u8(TL_RUN_STATE) == TL_STATE_RUNNING) {
         s5_str_append(buf, &pos, len, "拍摄中");
     } else {
         s5_str_append(buf, &pos, len, native_u8(TL_USER_ISO) == AE_AUTO_ISO ? "待机" : "需自动 ISO");

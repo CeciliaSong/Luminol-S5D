@@ -1309,7 +1309,9 @@ static void vp_sync_all_ram_state(int force_stock) {
 
 /* ========================= Diagnostic Readback Log (A:\VPAT.LOG) ========================= */
 
-static void vp_write_log(void) {
+/* to_sd = 0: RAM ring log only (DevLink `log`). A small SD write costs 40-60 ms, so a clean boot
+ * does not write the file; init errors and the Refresh action do. */
+static void vp_write_log(int to_sd) {
     if (!s_api || !s_api->file_write_all)
         return;
     uint32_t pos = 0u;
@@ -1357,6 +1359,10 @@ static void vp_write_log(void) {
     s5_str_append_u32(s_log_buf, &pos, sizeof(s_log_buf), s_og3k_detours_on);
     s5_str_append(s_log_buf, &pos, sizeof(s_log_buf), "\n");
 
+    if (s_api->log_str)
+        s_api->log_str(s_log_buf);
+    if (!to_sd)
+        return;
     if (s_api->file_write_all("A:\\VPAT.LOG", s_log_buf, pos) != 0)
         (void)s_api->file_write_all("B:\\VPAT.LOG", s_log_buf, pos);
 }
@@ -1806,7 +1812,7 @@ static void vp_act_refresh(void *ctx) {
         return;
     }
     if (!s_core_valid) {
-        vp_write_log();
+        vp_write_log(1);
         if (s_api && s_api->ui_toast)
             s_api->ui_toast(vp_init_err_toast(), 1500u);
         return;
@@ -1818,7 +1824,7 @@ static void vp_act_refresh(void *ctx) {
     }
     vp_update_latched_br();
     vp_sync_all_ram_state(0);
-    vp_write_log();
+    vp_write_log(1);
     if (s_api) {
         if (s_live_kind != VP_LIVE_SKIP)
             s_api->ui_toast("刷新成功: 实时菜单与码率已同步", 1500u);
@@ -1949,7 +1955,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         }
     }
 
-    vp_write_log();
+    vp_write_log(s_init_err != VP_INIT_OK);
 
     S5UiHandle l1 = api->ui_add_l1_tab("视频解锁", FOURCC_VPAT);
     if (l1 < 0) {

@@ -12,6 +12,7 @@
 #include "s5_plugin_abi.h"
 #include "s5_ui_abi.h"
 #include "s5_devlink.h"
+#include "s5_prof.h"
 
 #define CORE_MAGIC              0x33524F43u /* "COR3" */
 #define VA_UNSAFE_PCREL_SITE    0x06832924u /* Real stock cbz r0 -> MUST reject (-5) */
@@ -255,8 +256,26 @@ static void core_append_hex8(char *buf, uint32_t *pos, uint32_t cap, uint32_t v)
     buf[*pos] = '\0';
 }
 
-static void core_write_diag_log(volatile S5BootstrapEnv *env) {
-    char log[224];
+/* Boot summary: always to the RAM ring (DevLink `log`); to S5_DK.LOG only when something is wrong,
+ * because every small SD file write costs 40-60 ms of boot time on a real card. */
+static void core_append_u32(char *buf, uint32_t *pos, uint32_t cap, uint32_t v) {
+    char t[10];
+    uint32_t n = 0u;
+    do { t[n++] = (char)('0' + v % 10u); v /= 10u; } while (v != 0u);
+    while (n > 0u && *pos + 1u < cap) buf[(*pos)++] = t[--n];
+    buf[*pos] = '\0';
+}
+
+static int core_boot_healthy(void) {
+    return g_core_state.rc_unsafe_pcrel == S5_HOOK_ERR_UNSAFE_PROLOGUE &&
+           g_core_state.rc_ch4_firewall == S5_HOOK_ERR_PROTECTED &&
+           g_core_state.rc_gate_firewall == S5_HOOK_ERR_PROTECTED &&
+           s_hk_power_off != S5_HOOK_INVALID_ID && g_plugin_ledger.list_found != 0u &&
+           g_core_state.plugins_loaded == (int32_t)g_plugin_ledger.listed_count;
+}
+
+static void core_write_diag_log(volatile S5BootstrapEnv *env, uint32_t boot_ms) {
+    char log[320];
     uint32_t pos = 0u;
     volatile S5BootGuard *bg = (volatile S5BootGuard *)(uintptr_t)S5_BOOT_GUARD_ADDR;
     uint32_t boots = (bg->magic == S5_BOOT_GUARD_MAGIC) ? bg->total_boots : 0u;
@@ -277,7 +296,16 @@ static void core_write_diag_log(volatile S5BootstrapEnv *env) {
     core_append_hex8(log, &pos, sizeof(log), *(const volatile uint32_t *)(uintptr_t)0x073636F2u);
     core_append_str(log, &pos, sizeof(log), " om=");
     core_append_hex8(log, &pos, sizeof(log), *(const volatile uint32_t *)(uintptr_t)0x0685942Au);
+    core_append_str(log, &pos, sizeof(log), "\nms=");
+    core_append_u32(log, &pos, sizeof(log), boot_ms);
+    for (uint32_t i = 0u; i < (uint32_t)g_plugin_ledger.listed_count; ++i) {
+        core_append_str(log, &pos, sizeof(log), i ? "," : " plg_ms=");
+        core_append_u32(log, &pos, sizeof(log), s5_plugin_load_ms(i));
+    }
     core_append_str(log, &pos, sizeof(log), "\n");
+    s5_log_str(log);
+    if (core_boot_healthy())
+        return;
     const char *lp = (env->drive_idx == 0u) ? "A:\\S5_DK.LOG" : "B:\\S5_DK.LOG";
     (void)s5_file_write_all(lp, log, pos);
 }
@@ -287,6 +315,7 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     if (!env || env->magic != S5_DK_ENV_MAGIC || env->abi_major != S5_DK_ABI_MAJOR)
         return -1;
 
+    uint32_t boot_t0 = s5_prof_tick_ms();
     s_boot_env       = env;
     s_powering_off   = 0u;
     s_hk_power_off   = S5_HOOK_INVALID_ID;
@@ -338,7 +367,6 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     g_core_state.ui_page_count = g_ui_state.page_count;
     g_core_state.ui_hud_count  = g_ui_state.hud_count;
 
-    s5_log_str("[core_v3+ui] ready\n");
-    core_write_diag_log(env);
+    core_write_diag_log(env, s5_prof_tick_ms() - boot_t0);
     return 0;
 }

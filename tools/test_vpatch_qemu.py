@@ -605,7 +605,8 @@ def main() -> None:
                 if has_crop:
                     assert (q | 0x8000) in live_vis, f"Crop pair missing for {label}"
 
-            log_a = vsd_a.get("A:\\VPAT.LOG", b"").decode("ascii", errors="replace")
+            log_a = vq.read_ring_log(g)
+            assert "A:\\VPAT.LOG" not in vsd_a, "clean boot must not write VPAT.LOG"
             assert "VPAT anc=11/11 hk=6/6 fmt=13/13" in log_a, f"Bad VPAT.LOG: {log_a!r}"
             assert "live=NTSC(63) br=200M vbv2=182400 fmtA9=03FC og=1 ai=1" in log_a, f"Bad VPAT.LOG body: {log_a!r}"
             ntsc_tpl = [x for x, _ in pre_entries]
@@ -1047,7 +1048,7 @@ def main() -> None:
             assert ru16(g, 0x08A6844C) == 0x00FB and ru16(g, 0x08A6845C) == 0x00FC
             g.wmem(0x0A003000, struct.pack("<II", 3, 1))
             vq.run_thumb(g, 0x064759C6, 0x0A002FF0, {0x064759CA}, h, r0=0x0A003000)
-            log_b = vsd_b.get("A:\\VPAT.LOG", b"").decode("ascii", errors="replace")
+            log_b = vq.read_ring_log(g)
             assert "VPAT anc=11/11 hk=6/6 fmt=13/13" in log_b and "live=SKIP(0)" in log_b, f"Bad MP4 log: {log_b!r}"
             assert ru16(g, 0x08A6845C) == 0x00FC and ru16(g, 0x08A6846C) == 0x00FD
 

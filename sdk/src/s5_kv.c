@@ -507,7 +507,23 @@ static int kv_try_load_drive_unlocked(uint8_t drv) {
         ok_mask |= 1u;
     }
 
-    /* Probe Slot B */
+    /* Probe Slot B. Most of the time only its header matters: when A is valid and B's generation is
+     * older, A is already in s_wire and the full read of B plus a second read of A is skipped. */
+    if (ok_mask == 1u) {
+        uint8_t hdr[S5_KV_HDR_BYTES];
+        uint32_t hl = 0u;
+        int b_hdr_ok = s5_file_read_all(KV_PATHS[drv][1], hdr, (uint32_t)sizeof(hdr), &hl) == S5_OK &&
+                       hl == sizeof(hdr) && kv_rd32(hdr) == S5_KV_FILE_MAGIC;
+        if (!b_hdr_ok || kv_rd32(hdr + 8u) < gen_a) {
+            if (b_hdr_ok) ok_mask |= 2u; /* present; body CRC is checked only when B could win */
+            if (kv_decode_wire_unlocked(s_wire, len_a) != 0)
+                return 0;
+            g_kv_state.drive_idx = drv;
+            g_kv_state.active_slot = 1u;
+            g_kv_state.load_ok_slots = ok_mask;
+            return 1;
+        }
+    }
     if (s5_file_read_all(KV_PATHS[drv][1], s_wire, (uint32_t)sizeof(s_wire), &len_b) == S5_OK &&
         kv_validate_wire(s_wire, len_b, &gen_b)) {
         ok_mask |= 2u;

@@ -591,7 +591,7 @@ def main() -> None:
             "exported_symbols": {
                 k: f"0x{mod_syms[k]:08X}"
                 for k in (
-                    "s5_devkit_main", "g_core_state", "g_plugin_ledger", "g_ui_state", "g_kv_state",
+                    "s5_devkit_main", "g_core_state", "g_plugin_ledger", "g_ui_state", "s5_ui_flush_diag_log", "g_kv_state",
                     "core_shutdown", "s5_plugin_trace_clear", "s5_ui_on_poll_tick", "s5_ui_set_theme",
                     "s5_ui_drain_injected_key", "s5_devlink_poll_heal", "s5_devlink_set_transport",
                     "s5_devlink_handle_msg", "s5_plugin_hot_load", "s5_plugin_unload",

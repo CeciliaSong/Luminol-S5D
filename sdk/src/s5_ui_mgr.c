@@ -885,17 +885,22 @@ void s5_ui_close(int save_cfg) {
     s_toast_msg[0]  = '\0';
     s_toast_expire_ms = 0u;
     g_ui_state.dialog_open = 0u;
+    /* Ask for the repaint before the SD writes (40-60 ms each) so the menu leaves the screen at once */
+    g_ui_state.visible = 0u;
+    ui_commit_now(1);
     if (save_cfg && (g_ui_state.cfg_status == S5_UI_CFG_DIRTY || g_kv_state.dirty != 0u))
         (void)s5_ui_cfg_save();
     (void)s5_plugin_list_save();
-    g_ui_state.visible = 0u;
     s5_ui_diag_event("CLOS", (uint32_t)save_cfg, g_ui_state.render_count, g_ui_state.vg_err_cnt);
 #ifndef S5_HOST_TEST
-    /* P1-19: Skip synchronous SD diag flush on shutter/REC instant-close (save_cfg == 2) */
-    if (save_cfg != 2)
+    /* S5_UI.LOG only when new OpenVG errors turned up (System Setup > Save Settings also writes it);
+     * never on the shutter/REC instant close (save_cfg == 2) */
+    static uint32_t s_vg_err_logged = 0u;
+    if (save_cfg != 2 && g_ui_state.vg_err_cnt != s_vg_err_logged) {
+        s_vg_err_logged = g_ui_state.vg_err_cnt;
         s5_ui_flush_diag_log();
+    }
 #endif
-    ui_commit_now(1);
 }
 
 /* ========================= INTERACTION & NAVIGATION ========================= */
