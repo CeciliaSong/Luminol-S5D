@@ -240,6 +240,7 @@ static void set_cache(void *c, int32_t v) {
 }
 
 static void app(char *d, uint32_t *p, uint32_t cap, const char *s) {
+    s = s5_tr(s);
     while (*s && *p + 1u < cap) d[(*p)++] = *s++;
     d[*p] = '\0';
 }
@@ -254,7 +255,7 @@ static void fmt_slot(uint32_t slot, char *b, uint32_t cap) {
     uint32_t p = 0u;
     b[0] = '\0';
     uint32_t ctx = slot_ctx(slot, 0);
-    if (!ctx || !rd32(ctx + CTX_OFF_SECTORS)) { app(b, &p, cap, "无卡"); return; }
+    if (!ctx || !rd32(ctx + CTX_OFF_SECTORS)) { app(b, &p, cap, S5_L("No card", "无存储卡")); return; }
     uint32_t e8 = rd32(ctx + CTX_OFF_MODE_E8), spd = e8 & 0xFu, cur = (e8 >> 4) & 0xFu;
     static const char *const SPD[] = { "DS", "HS", "SDR12", "SDR25", "SDR50" };
     static const char *const CUR[] = { "200mA", "400mA", "600mA", "800mA" };
@@ -268,9 +269,9 @@ static void fmt_hits(void *c, char *b, uint32_t cap) {
     (void)c;
     uint32_t p = 0u;
     b[0] = '\0';
-    app(b, &p, cap, "回放跳过 ");
+    app(b, &p, cap, S5_L("Skipped: ", "已跳过 "));
     app_u(b, &p, cap, s_pb_hits);
-    app(b, &p, cap, " 次");
+    app(b, &p, cap, S5_L("", " 次"));
 }
 
 static void sd_on_deinit(void) {
@@ -300,27 +301,30 @@ int s5_plugin_init(const S5CoreApi *api) {
         return -3;
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("SD卡加速", FOURCC_SDFX);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("SD Card Speed", "SD 卡加速"), FOURCC_SDFX);
     if (l1 < 0) return -10;
     static const S5UiItemSpec items[] = {
         { .plugin_fourcc = FOURCC_SDFX, .item_id = 1u, .kind = S5_UI_TOGGLE,
-          .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "回放提速",
+          .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Faster Playback", "回放加速"),
           .get_val = get_pb, .set_val = set_pb,
-          .help = "进入回放时原厂会把 UHS-I 卡误当 UHS-II 断电重连，卡顿约 0.6 秒。\n开启后对 UHS-I 卡跳过这一步，真正的 UHS-II 卡不受影响" },
+          .help = S5_L("With a UHS-I card, skips the re-initialization that delays Playback by about 0.6 sec.",
+                       "使用 UHS-I 卡时，跳过进入回放时约 0.6 秒的重新识别。UHS-II 卡不受影响。") },
         { .plugin_fourcc = FOURCC_SDFX, .item_id = 2u, .kind = S5_UI_TOGGLE,
-          .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "UHS-I 供电档位",
+          .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("UHS-I Current Limit", "UHS-I 供电上限"),
           .get_val = get_curr, .set_val = set_curr,
-          .help = "原厂 UHS-I 卡只用 200 mA 档。\n开启后按 800/600/400 mA 依次协商，卡支持哪档用哪档" },
+          .help = S5_L("Negotiates 800, 600 or 400 mA with UHS-I cards. Stock always uses 200 mA.",
+                       "与 UHS-I 卡依次协商 800/600/400 mA 供电，原厂固定为 200 mA。") },
         { .plugin_fourcc = FOURCC_SDFX, .item_id = 3u, .kind = S5_UI_TOGGLE,
-          .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "卡槽1 模式缓存",
+          .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Slot 1 Mode Memory", "卡槽1 模式记忆"),
           .get_val = get_cache, .set_val = set_cache,
-          .help = "卡槽 1 插 UHS-I 卡时，原厂仍记成 UHS-II，重新识别卡时多试约 85 ms。\n开启后记成 UHS-I" },
+          .help = S5_L("Remembers the UHS-I card in slot 1, saving about 85 ms each time it is detected again.",
+                       "记住卡槽1 为 UHS-I 卡，再次识别时节省约 85 毫秒。") },
         { .plugin_fourcc = FOURCC_SDFX, .item_id = 4u, .kind = S5_UI_INFO, .flags = S5_UI_FLAG_LIVE,
-          .refresh_ms = 1000u, .label = "卡槽1", .format_val = fmt_s1 },
+          .refresh_ms = 1000u, .label = S5_L("Card Slot 1", "卡槽1"), .format_val = fmt_s1 },
         { .plugin_fourcc = FOURCC_SDFX, .item_id = 5u, .kind = S5_UI_INFO, .flags = S5_UI_FLAG_LIVE,
-          .refresh_ms = 1000u, .label = "卡槽2", .format_val = fmt_s2 },
+          .refresh_ms = 1000u, .label = S5_L("Card Slot 2", "卡槽2"), .format_val = fmt_s2 },
         { .plugin_fourcc = FOURCC_SDFX, .item_id = 6u, .kind = S5_UI_INFO, .flags = S5_UI_FLAG_LIVE,
-          .refresh_ms = 1000u, .label = "统计", .format_val = fmt_hits },
+          .refresh_ms = 1000u, .label = S5_L("Playback Skips", "回放加速次数"), .format_val = fmt_hits },
     };
     for (uint32_t i = 0u; i < COUNT_OF(items); ++i)
         if (api->ui_register_item(l1, &items[i]) < 0) return -11 - (int)i;

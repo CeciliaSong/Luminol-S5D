@@ -837,7 +837,7 @@ def main() -> None:
             _, p_rec_check = vq.run_thumb(g, FN_RCP_PROF, 0x0A002FF0, {RET_TRAP}, h, r0=0x1056, lr=RET_TRAP)
             assert p_rec_check == p_265_1056_a, "Active rcp_prof changed while recording!"
             rec_toast = get_active_toast(g, h, get_toast_fn)
-            assert "录制中" in rec_toast, f"Expected recording-lock Toast, got: {rec_toast!r}"
+            assert "Stop recording" in rec_toast, f"Expected recording-lock Toast, got: {rec_toast!r}"
 
             # Move up to Row 0 (Master) and press CENTER -> MUST ALSO BE BLOCKED while recording!
             key(K_UP); key(0x00)
@@ -886,13 +886,13 @@ def main() -> None:
             g.wmem(bad_va, struct.pack("<I", 0x12345678))  # foreign value -> must abort with 0 writes
             key(K_CENTER); key(0x00)                    # 6K -> 4.6K (refused)
             assert ru32(g, OG_DESC[1] + 0x20) == 5952 and ru16(g, OG_LABEL) == ord("5"), "Mismatch must not write"
-            assert "不符" in get_active_toast(g, h, get_toast_fn)
+            assert "mismatch" in get_active_toast(g, h, get_toast_fn)
             g.wmem(bad_va, good)
             key(K_CENTER); key(0x00)                    # -> 4.2K
             og_assert(g, 2, 0, "4.2K")
             key(K_CENTER); key(0x00)                    # -> 3.84K
             og_assert(g, 3, 0, "3.84K")
-            assert "重选一次录制质量" in get_active_toast(g, h, get_toast_fn)
+            assert "Select Rec Quality again" in get_active_toast(g, h, get_toast_fn)
             key(K_DOWN); key(0x00)                      # Row 5: 6K OG 码率
             key(K_CENTER); key(0x00); key(K_CENTER); key(0x00)  # 200M -> 150M -> 100M
             og_assert(g, 3, 2, "3.84K 100M")
@@ -929,7 +929,7 @@ def main() -> None:
                 return t is not None and plg_base <= t < plg_base + 0x10000
 
             key(K_CENTER); key(0x00)                    # 关 -> 48p
-            assert "重选" in get_active_toast(g, h, get_toast_fn)
+            assert "Select Rec Quality" in get_active_toast(g, h, get_toast_fn)
             assert k3_applied(g, K3_48_U32) and k3_applied(g, K3_48_U16[5:], u16=True), "48p data not applied"
             assert k3_stock(g, K3_60_U32), "60p data must stay stock in 48p mode"
             assert ru32(g, 0x06FB0778) == K3_PERSIST + 0x40 and ru32(g, 0x06FB077C) == 41, "48p DIR1 ptr/cnt"
@@ -1123,7 +1123,7 @@ def main() -> None:
                 r0=8, r1=status_buf_va, r2=64, r3=active_out_va, lr=RET_TRAP,
             )
             st_text = read_cstr(g, status_buf_va, 64)
-            assert "Hook挂接失败" in st_text and "锚点异常" not in st_text, (
+            assert "stock restored" in st_text and "mismatch" not in st_text, (
                 f"Partial hook rollback status misreported: {st_text!r}"
             )
 
@@ -1137,7 +1137,7 @@ def main() -> None:
             g.wmem(0x0A002FF0 + 0x48, bytes(pkt))
             vq.run_thumb(g, 0x06642F5C, 0x0A002FF0, {0x06642F60}, h)
             hk_toast = get_active_toast(g, h, get_toast_fn)
-            assert "Hook挂接失败" in hk_toast and "锚点" not in hk_toast, (
+            assert "Could not be enabled" in hk_toast and "mismatch" not in hk_toast, (
                 f"Hook-rollback Toast misreported: {hk_toast!r}"
             )
             print("[PASS] QEMU Test 10 (Partial Hook Rollback: 5/5 Hooks Reverted, 0 RAM Writes, err=HOOK, Distinct UI Status/Toast): PASS!")

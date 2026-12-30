@@ -45,7 +45,7 @@ typedef uint32_t (*get_saved_lang_fn)(void);
 #define MODE_COUNT          28
 
 static const char *const LANG_MODE_LABELS[MODE_COUNT] = {
-    "Stock",
+    S5_L("Camera Setting", "相机设置"),
     "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87",                         /* 简体中文 */
     "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87",                         /* 繁體中文 */
     "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E",                                     /* 日本語 */
@@ -299,11 +299,11 @@ static void on_apply_now(void *ctx) {
     if (!s_api) return;
     int rc = apply_live_lang_if_ready();
     if (s_lang_mode == MODE_STOCK) {
-        s_api->ui_toast("Stock mode active", 1400u);
+        s_api->ui_toast(S5_L("Camera setting is used", "使用相机的语言设置"), 1400u);
     } else if (rc > 0) {
-        s_api->ui_toast("OSD language switched", 1400u);
+        s_api->ui_toast(S5_L("Language changed", "语言已更改"), 1400u);
     } else {
-        s_api->ui_toast("OSD pending boot init", 1400u);
+        s_api->ui_toast(S5_L("Camera is still starting", "相机正在启动，请稍候"), 1400u);
     }
 }
 
@@ -336,7 +336,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         (void)api->register_deinit(cn_lang_on_deinit);
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("Language Unlock", FOURCC_CNLG);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Language", "语言"), FOURCC_CNLG);
     if (l1 < 0)
         return -2;
 
@@ -345,28 +345,32 @@ int s5_plugin_init(const S5CoreApi *api) {
     static const S5UiItemSpec it_mode = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 1u, .kind = S5_UI_ENUM,
         .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label         = "Language Override",
+        .label         = S5_L("Display Language", "显示语言"),
         .enum_labels   = s_active_labels,
         .enum_count    = MODE_COUNT,
         .get_val       = get_lang_mode,
         .set_val       = set_lang_mode,
+        .help          = S5_L("Selects the display language. The language saved in the camera is not changed.",
+                              "选择显示语言，不会更改相机中保存的语言设置。"),
     };
     static const S5UiItemSpec it_ext = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 4u, .kind = S5_UI_TOGGLE,
         .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label         = "Extended Languages",
+        .label         = S5_L("More Languages", "更多语言"),
         .get_val       = get_ext_langs,
         .set_val       = set_ext_langs,
+        .help          = S5_L("OFF: Chinese, Japanese and English. ON: all 27 languages.",
+                              "OFF：仅中文、日文和英文。ON：全部 27 种语言。"),
     };
     static const S5UiItemSpec it_cur = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 2u, .kind = S5_UI_INFO,
         .flags         = S5_UI_FLAG_LIVE, .refresh_ms = 500u,
-        .label         = "Active OSD Lang",
+        .label         = S5_L("Current Language", "当前语言"),
         .format_val    = format_active_osd_lang,
     };
     static const S5UiItemSpec it_apply = {
         .plugin_fourcc = FOURCC_CNLG, .item_id = 3u, .kind = S5_UI_ACTION,
-        .label         = "Apply Now",
+        .label         = S5_L("Apply Now", "立即应用"),
         .on_action     = on_apply_now,
     };
 

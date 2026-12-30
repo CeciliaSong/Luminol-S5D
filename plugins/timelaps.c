@@ -6,12 +6,12 @@
  *
  * Problem (LumiMod/Luminol#67): in A mode + Auto ISO the stock camera caps the shutter at 1 s and
  * then raises ISO, so day-to-night time-lapses get noisy long before the shutter has to move.
- * Rules ("曝光优先"):
+ * Rules ("曝光控制"):
  *   原厂       - stock AE (default, plugin is inert)
  *   ISO 优先   - move ISO inside its range first, then the shutter
  *   快门优先   - slow the shutter down to its limit (e.g. 30 s) first, then raise ISO
- * Switching to the second setting needs the remaining error (切换门限) for N consecutive frames
- * (连续帧数). A fixed shooting interval caps the slowest shutter below the period.
+ * Switching to the second setting needs the remaining error (切换阈值) for N consecutive frames
+ * (连续张数). A fixed shooting interval caps the slowest shutter below the period.
  *
  * Only active inside a running stock Time Lapse Shot (drive mode 5, type 0, state 2), A mode,
  * Auto ISO, no shutter override/compensation. The planned Tv/Sv pair is handed to the stock record
@@ -454,7 +454,7 @@ static void format_frames(void *ctx, char *buf, uint32_t len)
     uint32_t pos = 0;
     buf[0] = '\0';
     s5_str_append_u32(buf, &pos, len, (uint32_t)get_setting(ctx));
-    s5_str_append(buf, &pos, len, " 张");
+    s5_str_append(buf, &pos, len, S5_L(" shots", " 张"));
 }
 
 /* "未生效:需 A 档+自动 ISO" / "拍摄中:已接管 12 张" / "待机" */
@@ -464,72 +464,74 @@ static void format_status(void *ctx, char *buf, uint32_t len)
     uint32_t pos = 0;
     buf[0] = '\0';
     if (get_setting(&s_policy) == FACTORY_AE) {
-        s5_str_append(buf, &pos, len, "原厂自动曝光");
+        s5_str_append(buf, &pos, len, S5_L("Stock AE", "原厂自动曝光"));
     } else if (timelapse_selected() && native_u8(TL_RUN_STATE) == TL_STATE_RUNNING) {
-        s5_str_append(buf, &pos, len, "拍摄中");
+        s5_str_append(buf, &pos, len, S5_L("Shooting", "拍摄中"));
     } else {
-        s5_str_append(buf, &pos, len, native_u8(TL_USER_ISO) == AE_AUTO_ISO ? "待机" : "需自动 ISO");
+        s5_str_append(buf, &pos, len, native_u8(TL_USER_ISO) == AE_AUTO_ISO ? S5_L("Standby", "待机") : S5_L("Set ISO to AUTO", "请将 ISO 设为 AUTO"));
     }
     const uint32_t n = __atomic_load_n(&s_applied, __ATOMIC_RELAXED);
     if (n) {
-        s5_str_append(buf, &pos, len, "  已接管 ");
+        s5_str_append(buf, &pos, len, S5_L("  Applied: ", "  已生效 "));
         s5_str_append_u32(buf, &pos, len, n);
-        s5_str_append(buf, &pos, len, " 张");
+        s5_str_append(buf, &pos, len, S5_L(" shots", " 张"));
     }
 }
 
-static const char *const s_policies[] = {"原厂", "ISO 优先", "快门优先"};
+static const char *const s_policies[] = {S5_L("Stock", "原厂"), S5_L("ISO First", "ISO 优先"), S5_L("Shutter First", "快门优先")};
 static const S5UiItemSpec s_items[] = {
     {
         .plugin_fourcc = TL_FOURCC, .item_id = 1, .kind = S5_UI_ENUM,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "曝光优先",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Exposure Control", "曝光控制"),
         .enum_labels = s_policies, .enum_count = 3,
         .ctx = &s_policy, .get_val = get_setting, .set_val = set_policy,
-        .help = "延时拍摄、A 档、自动 ISO 时生效\n"
-                "快门优先：先把快门放慢到下面的最慢快门，再提高 ISO（日转夜）",
+        .help = S5_L("For Time Lapse Shot, A mode, ISO AUTO. Shutter First: slower shutter first, then ISO.",
+                     "用于 A 模式、自动 ISO 的定时拍摄。快门优先：先放慢快门，再提高 ISO。"),
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 2, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "最低 ISO",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("ISO Lower Limit", "ISO 下限"),
         .int_min = S5_TL_ISO_MIN_STEP, .int_max = S5_TL_ISO_MAX_STEP,
         .int_step = 1, .int_fast_step = 3, .format_val = format_iso,
         .ctx = &s_iso_min, .get_val = get_setting, .set_val = set_iso_min,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 3, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "最高 ISO",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("ISO Upper Limit", "ISO 上限"),
         .int_min = S5_TL_ISO_MIN_STEP, .int_max = S5_TL_ISO_MAX_STEP,
         .int_step = 1, .int_fast_step = 3, .format_val = format_iso,
         .ctx = &s_iso_max, .get_val = get_setting, .set_val = set_iso_max,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 4, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "最快快门",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Fastest Shutter", "最快快门速度"),
         .int_min = S5_TL_SHUTTER_MIN_STEP, .int_max = S5_TL_SHUTTER_MAX_STEP,
         .int_step = 1, .int_fast_step = 3, .format_val = format_shutter,
         .ctx = &s_shutter_min, .get_val = get_setting, .set_val = set_shutter_min,
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 5, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "最慢快门",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Slowest Shutter", "最慢快门速度"),
         .int_min = S5_TL_SHUTTER_MIN_STEP, .int_max = S5_TL_SHUTTER_MAX_STEP,
         .int_step = 1, .int_fast_step = 3, .format_val = format_shutter,
         .ctx = &s_shutter_max, .get_val = get_setting, .set_val = set_shutter_max,
-        .help = "固定间隔时，会自动限制在拍摄间隔以内",
+        .help = S5_L("Always kept shorter than the shooting interval.", "自动限制在拍摄间隔以内。"),
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 6, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "切换门限",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Switch Threshold", "切换阈值"),
         .int_min = 0, .int_max = 18, .int_step = 1, .int_fast_step = 3,
         .ctx = &s_switch_error, .get_val = get_setting, .set_val = set_switch_error,
         .format_val = format_ev,
-        .help = "第一项到头后，曝光仍差这么多才开始动第二项",
+        .help = S5_L("Exposure error that must remain before the second setting starts to change.",
+                     "第一项到达极限后，曝光误差超过此值才调整第二项。"),
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 7, .kind = S5_UI_INT,
-        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = "连续张数",
+        .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON, .label = S5_L("Switch After", "连续张数"),
         .int_min = 1, .int_max = 99, .int_step = 1, .int_fast_step = 10,
         .ctx = &s_switch_frames, .get_val = get_setting, .set_val = set_switch_frames,
         .format_val = format_frames,
-        .help = "连续这么多张都超过门限才切换，避免闪烁",
+        .help = S5_L("Shots in a row that must exceed the threshold, to avoid flicker.",
+                     "连续超过阈值达到此张数后才切换，以避免闪烁。"),
     }, {
         .plugin_fourcc = TL_FOURCC, .item_id = 8, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE, .refresh_ms = 1000u,
-        .label = "状态", .format_val = format_status,
+        .label = S5_L("Status", "状态"), .format_val = format_status,
     },
 };
 
@@ -604,7 +606,7 @@ int s5_plugin_init(const S5CoreApi *api)
         return -4;
     s_hook_n++;
 
-    const S5UiHandle l1 = api->ui_add_l1_tab("延时曝光", TL_FOURCC);
+    const S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Time Lapse Shot", "定时拍摄"), TL_FOURCC);
     if (l1 < 0)
         return -5;
     for (size_t i = 0; i < sizeof(s_items) / sizeof(s_items[0]); ++i) {

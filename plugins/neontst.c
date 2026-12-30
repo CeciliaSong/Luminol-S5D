@@ -126,6 +126,7 @@ static void flush_log(void) {
 }
 
 static void str_append(char *dst, uint32_t *pos, uint32_t cap, const char *s) {
+    s = s5_tr(s);
     while (*s && *pos + 1u < cap)
         dst[(*pos)++] = *s++;
     dst[*pos] = '\0';
@@ -718,9 +719,9 @@ static void act_run_all(void *ctx) {
     run_suite("A:\\NEON.LOG", "B:\\NEON.LOG", "03_program UI task", 1, &s_pass_cnt, &s_fail_cnt);
     if (s_api) {
         if (s_fail_cnt == 0u)
-            s_api->ui_toast("NEON 15/15 全部通过! 已写NEON.LOG", 2200u);
+            s_api->ui_toast(S5_L("All 15 passed. NEON.LOG saved", "15 项全部通过，已保存 NEON.LOG"), 2200u);
         else
-            s_api->ui_toast("NEON 测试有失败, 请查 NEON.LOG", 2200u);
+            s_api->ui_toast(S5_L("Test failed. See NEON.LOG", "测试未通过，请查看 NEON.LOG"), 2200u);
         s_api->ui_invalidate();
     }
 }
@@ -735,7 +736,7 @@ static void act_run_next(void *ctx) {
         flush_log();
     }
     if (s_next_step >= NEON_TEST_COUNT) {
-        if (s_api) s_api->ui_toast("全部15项已完成, 可点重置重测", 1600u);
+        if (s_api) s_api->ui_toast(S5_L("All 15 done. Reset to repeat", "15 项已完成，重置后可重新测试"), 1600u);
         return;
     }
     int ok = run_one_case(s_next_step, 1);
@@ -743,7 +744,7 @@ static void act_run_next(void *ctx) {
     else    s_fail_cnt++;
     s_next_step++;
     if (s_api) {
-        s_api->ui_toast(ok ? "单项 PASS 并已写盘" : "单项 FAIL 并已写盘", 1200u);
+        s_api->ui_toast(ok ? S5_L("Passed, log saved", "通过，日志已保存") : S5_L("Failed, log saved", "未通过，日志已保存"), 1200u);
         s_api->ui_invalidate();
     }
 }
@@ -754,7 +755,7 @@ static void act_reset(void *ctx) {
     s_pass_cnt  = 0u;
     s_fail_cnt  = 0u;
     if (s_api) {
-        s_api->ui_toast("已重置测试进度", 1200u);
+        s_api->ui_toast(S5_L("Progress reset", "测试进度已重置"), 1200u);
         s_api->ui_invalidate();
     }
 }
@@ -770,16 +771,16 @@ static void fmt_progress(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t pos = 0u;
     if (s_next_step == 0u) {
-        str_append(buf, &pos, cap, "待运行 (共15项)");
+        str_append(buf, &pos, cap, S5_L("Not run (15 tests)", "未运行（共 15 项）"));
         return;
     }
-    str_append(buf, &pos, cap, "过:");
+    str_append(buf, &pos, cap, S5_L("Pass ", "通过 "));
     str_append_u32(buf, &pos, cap, s_pass_cnt);
     str_append(buf, &pos, cap, "/");
     str_append_u32(buf, &pos, cap, s_next_step);
-    str_append(buf, &pos, cap, " 败:");
+    str_append(buf, &pos, cap, S5_L(" Fail ", " 失败 "));
     str_append_u32(buf, &pos, cap, s_fail_cnt);
-    str_append(buf, &pos, cap, s_log_drv == 0u ? " [A:]" : (s_log_drv == 1u ? " [B:]" : " [无卡]"));
+    str_append(buf, &pos, cap, s_log_drv == 0u ? " [A:]" : (s_log_drv == 1u ? " [B:]" : S5_L(" [No card]", " [无存储卡]")));
 }
 
 static void fmt_regs(void *ctx, char *buf, uint32_t cap) {
@@ -787,11 +788,11 @@ static void fmt_regs(void *ctx, char *buf, uint32_t cap) {
     try_attach_pb3();
     uint32_t pos = 0u;
     if (!s_regs_valid) {
-        str_append(buf, &pos, cap, "未探测 (运行T00)");
+        str_append(buf, &pos, cap, S5_L("Run test T00 first", "请先运行 T00"));
         return;
     }
     int en = ((s_cpacr & 0x00F00000u) == 0x00F00000u) && ((s_fpexc & 0x40000000u) != 0u);
-    str_append(buf, &pos, cap, en ? "CPACR+FPEXC正常" : "未开启!");
+    str_append(buf, &pos, cap, en ? S5_L("NEON enabled", "NEON 已启用") : S5_L("NEON disabled", "NEON 未启用"));
     if (s_pb3_runs > 0u) {
         str_append(buf, &pos, cap, " PB3:");
         str_append_u32(buf, &pos, cap, s_pb3_pass);
@@ -808,36 +809,36 @@ int s5_plugin_init(const S5CoreApi *api) {
     /* Best-effort attach to 07_postboot3 (does nothing until user arms s_pb3_armed!) */
     try_attach_pb3();
 
-    S5UiHandle l1 = api->ui_add_l1_tab("NEON Test", FOURCC_NEON);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("NEON Test", "NEON 测试"), FOURCC_NEON);
     if (l1 < 0) return -2;
 
     static const S5UiItemSpec it_all = {
         .plugin_fourcc = FOURCC_NEON, .item_id = 1u, .kind = S5_UI_ACTION,
-        .label = "Run All 15 Tests", .on_action = act_run_all,
+        .label = S5_L("Run All 15 Tests", "运行全部 15 项"), .on_action = act_run_all,
     };
     static const S5UiItemSpec it_step = {
         .plugin_fourcc = FOURCC_NEON, .item_id = 2u, .kind = S5_UI_ACTION,
-        .label = "Run Next Step", .on_action = act_run_next,
+        .label = S5_L("Run Next Test", "运行下一项"), .on_action = act_run_next,
     };
     static const S5UiItemSpec it_prog = {
         .plugin_fourcc = FOURCC_NEON, .item_id = 3u, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 200u,
-        .label = "Test Progress", .format_val = fmt_progress,
+        .label = S5_L("Progress", "测试进度"), .format_val = fmt_progress,
     };
     static const S5UiItemSpec it_regs = {
         .plugin_fourcc = FOURCC_NEON, .item_id = 4u, .kind = S5_UI_INFO,
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 200u,
-        .label = "HW Registers", .format_val = fmt_regs,
+        .label = S5_L("NEON Status", "NEON 状态"), .format_val = fmt_regs,
     };
     static const S5UiItemSpec it_pb3 = {
         .plugin_fourcc = FOURCC_NEON, .item_id = 5u, .kind = S5_UI_TOGGLE,
         .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = "Test In Capture Task", .ctx = &s_pb3_armed,
+        .label = S5_L("Test While Shooting", "拍摄时测试"), .ctx = &s_pb3_armed,
         .get_val = get_i32, .set_val = set_pb3_armed,
     };
     static const S5UiItemSpec it_rst = {
         .plugin_fourcc = FOURCC_NEON, .item_id = 6u, .kind = S5_UI_ACTION,
-        .label = "Reset Progress", .on_action = act_reset,
+        .label = S5_L("Reset Progress", "重置进度"), .on_action = act_reset,
     };
 
     if (api->ui_register_item(l1, &it_all)  < 0) return -10;

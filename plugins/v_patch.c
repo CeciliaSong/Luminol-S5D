@@ -196,12 +196,12 @@ static const uint32_t VP_S74C_VBV2_ADDR[VP_ENC_MODE_COUNT] = {
 
 static const uint32_t VP_BITRATE_MBPS[VP_BR_COUNT] = { 200u, 250u, 265u };
 static const char *const VP_BR_LABELS[VP_BR_COUNT] = {
-    "200M (原厂)", "250M (稳态)", "265M (满血安全)",
+    S5_L("200M (stock)", "200M（原厂）"), "250M", S5_L("265M (max.)", "265M（最高）"),
 };
 static const char *const VP_ON_TOASTS[VP_BR_COUNT] = {
-    "已开启视频解锁 (200M原厂)",
-    "已开启视频解锁 (250M稳态)",
-    "已开启视频解锁 (265M满血)",
+    S5_L("Video unlock ON (200M)", "视频解锁已开启（200M）"),
+    S5_L("Video unlock ON (250M)", "视频解锁已开启（250M）"),
+    S5_L("Video unlock ON (265M)", "视频解锁已开启（265M）"),
 };
 
 /* 6K OG 23.98p only (stock 200M). 5.4K OG 0x00F0/0x00EF stay hidden: their res class 0x0B maps to
@@ -1088,10 +1088,10 @@ static const uint32_t VP_OG_BPS[VP_OG_BR_COUNT][3] = {
 };
 static const uint8_t VP_OG_BR_MBPS[VP_OG_BR_COUNT] = { 200u, 150u, 100u, 72u };
 static const char *const VP_OG_SIZE_LABELS[VP_OG_SIZE_COUNT] = {
-    "6K (原厂)", "4.6K", "4.2K", "3.84K", "2.88K",
+    S5_L("6K (stock)", "6K（原厂）"), "4.6K", "4.2K", "3.84K", "2.88K",
 };
 static const char *const VP_OG_BR_LABELS[VP_OG_BR_COUNT] = {
-    "200M (原厂)", "150M", "100M", "72M",
+    S5_L("200M (stock)", "200M（原厂）"), "150M", "100M", "72M",
 };
 
 enum {
@@ -1593,10 +1593,10 @@ static void vp_on_deinit(void) {
 
 static const char *vp_init_err_toast(void) {
     if (s_init_err == VP_INIT_ERR_HOOK)
-        return "Hook挂接失败，已安全回滚";
+        return S5_L("Could not be enabled", "无法启用，已恢复原厂设置");
     if (s_init_err == VP_INIT_ERR_PREFILL)
-        return "码控表预填失败，已中止";
-    return "锚点不匹配，已中止写入";
+        return S5_L("Could not be enabled", "无法启用，已恢复原厂设置");
+    return S5_L("Firmware mismatch: not enabled", "固件版本不符，未启用");
 }
 
 static int32_t vp_get_i32(void *ctx) {
@@ -1607,7 +1607,7 @@ static void vp_set_enabled(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止切换视频解锁，请先停止录制", 1800u);
+                s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1623,7 +1623,7 @@ static void vp_set_enabled(void *ctx, int32_t v) {
                            ? (uint32_t)s_br_idx : (uint32_t)VP_BR_200M;
             s_api->ui_toast(VP_ON_TOASTS[idx], 1500u);
         } else {
-            s_api->ui_toast("已恢复原厂视频规格与码率", 1500u);
+            s_api->ui_toast(S5_L("Stock video settings restored", "已恢复原厂视频规格"), 1500u);
         }
         s_api->ui_invalidate();
     }
@@ -1633,7 +1633,7 @@ static void vp_set_bitrate(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止切换码率，请先停止录制", 1800u);
+                s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1651,7 +1651,7 @@ static void vp_set_og_en(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1669,20 +1669,20 @@ static void vp_og_toast(void) {
     if (!s_core_valid)
         s_api->ui_toast(vp_init_err_toast(), 1500u);
     else if (s_og_state == VP_OG_MISMATCH)
-        s_api->ui_toast("6K OG 数据与原厂不符，已中止写入", 1800u);
+        s_api->ui_toast(S5_L("6K OG data mismatch: not changed", "6K OG 数据不符，未更改"), 1800u);
     else if (!s_enabled || !s_og_en)
-        s_api->ui_toast("需先开启视频解锁与 OpenGate 解锁", 1500u);
+        s_api->ui_toast(S5_L("Set Video and OG Unlock to ON", "请先开启视频与 OG 解锁"), 1500u);
     else if (s_og_cur_size == 0u && s_og_cur_br == 0u)
-        s_api->ui_toast("6K OG 已恢复原厂", 1500u);
+        s_api->ui_toast(S5_L("6K OG restored to stock", "6K OG 已恢复原厂设置"), 1500u);
     else
-        s_api->ui_toast("已设置，重选一次录制质量后生效", 1800u);
+        s_api->ui_toast(S5_L("Select Rec Quality again to apply", "请重新选择录制质量以生效"), 1800u);
 }
 
 static void vp_set_og_out(void *ctx, int32_t v, uint32_t n) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1701,7 +1701,7 @@ static void vp_set_og3k_mode(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1709,7 +1709,7 @@ static void vp_set_og3k_mode(void *ctx, int32_t v) {
     if (!s_core_valid || !s_og3k_p3_anchors) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast(s_core_valid ? "3K OG 数据与原厂不符，未启用" : vp_init_err_toast(), 1800u);
+                s_api->ui_toast(s_core_valid ? S5_L("3K OG data mismatch: not enabled", "3K OG 数据不符，未启用") : vp_init_err_toast(), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1722,11 +1722,11 @@ static void vp_set_og3k_mode(void *ctx, int32_t v) {
     if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
         if (s_api->ui_toast) {
             if (v != VP_OG3K_OFF && !s_enabled)
-                s_api->ui_toast("需先开启视频解锁", 1500u);
+                s_api->ui_toast(S5_L("Set Video Unlock to ON first", "请先开启视频解锁"), 1500u);
             else if (v == VP_OG3K_OFF)
-                s_api->ui_toast("3K OG 已关闭，原厂档位已恢复", 1500u);
+                s_api->ui_toast(S5_L("3K OG is OFF", "3K OG 已关闭"), 1500u);
             else
-                s_api->ui_toast("已开启，重选一次录制质量", 1800u);
+                s_api->ui_toast(S5_L("Select Rec Quality again to apply", "请重新选择录制质量以生效"), 1800u);
         }
         s_api->ui_invalidate();
     }
@@ -1736,7 +1736,7 @@ static void vp_set_alli_en(void *ctx, int32_t v) {
     if (vp_is_recording()) {
         if (s_api && s_api->ui_is_open && s_api->ui_is_open()) {
             if (s_api->ui_toast)
-                s_api->ui_toast("录制中禁止修改视频设置，请先停止录制", 1800u);
+                s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
             s_api->ui_invalidate();
         }
         return;
@@ -1754,12 +1754,12 @@ static void vp_fmt_caps(void *ctx, char *buf, uint32_t cap) {
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
     if (!vp_is_active()) {
-        s5_str_append(buf, &pos, cap, "已关闭(原厂 200M)");
+        s5_str_append(buf, &pos, cap, S5_L("OFF (stock 200M)", "OFF（原厂 200M）"));
         return;
     }
     uint32_t b_idx = vp_eff_br_idx();
     if (b_idx == (uint32_t)VP_BR_200M) {
-        s5_str_append(buf, &pos, cap, "HEVC原厂200M | ALL-I 400M");
+        s5_str_append(buf, &pos, cap, "HEVC 200M ALL-I 400M");
         return;
     }
     uint32_t m29 = vp_clamp_enc_mbps(0x1056u, VP_BITRATE_MBPS[b_idx]);
@@ -1768,7 +1768,7 @@ static void vp_fmt_caps(void *ctx, char *buf, uint32_t cap) {
     s5_str_append_u32(buf, &pos, cap, m29);
     s5_str_append(buf, &pos, cap, "M 25p:");
     s5_str_append_u32(buf, &pos, cap, m25);
-    s5_str_append(buf, &pos, cap, "M 24p/6K:原厂");
+    s5_str_append(buf, &pos, cap, "M 24p/6K:200M");
 }
 
 static void vp_fmt_status(void *ctx, char *buf, uint32_t cap) {
@@ -1777,24 +1777,24 @@ static void vp_fmt_status(void *ctx, char *buf, uint32_t cap) {
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
     if (s_init_err == VP_INIT_ERR_HOOK) {
-        s5_str_append(buf, &pos, cap, "Hook挂接失败(已回滚)");
+        s5_str_append(buf, &pos, cap, S5_L("Error (stock restored)", "启用失败（已恢复）"));
         return;
     }
     if (s_init_err == VP_INIT_ERR_PREFILL) {
-        s5_str_append(buf, &pos, cap, "码控表预填失败");
+        s5_str_append(buf, &pos, cap, S5_L("Error (stock restored)", "启用失败（已恢复）"));
         return;
     }
     if (!s_core_valid) {
         if (s_anchors_ok == (uint8_t)VP_ARR_LEN(k_core_anchors)) {
-            s5_str_append(buf, &pos, cap, "格式/VBV锚点异常");
+            s5_str_append(buf, &pos, cap, S5_L("Firmware mismatch", "固件版本不符"));
         } else {
-            s5_str_append(buf, &pos, cap, "锚点异常 ");
+            s5_str_append(buf, &pos, cap, S5_L("Firmware mismatch ", "固件版本不符 "));
             s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
             s5_str_append(buf, &pos, cap, "/11");
         }
         return;
     }
-    s5_str_append(buf, &pos, cap, "锚");
+    s5_str_append(buf, &pos, cap, S5_L("OK ", "正常 "));
     s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
     s5_str_append(buf, &pos, cap, "/11 H");
     s5_str_append_u32(buf, &pos, cap, s_hooks_ok);
@@ -1808,7 +1808,7 @@ static void vp_act_refresh(void *ctx) {
     (void)ctx;
     if (vp_is_recording()) {
         if (s_api && s_api->ui_toast)
-            s_api->ui_toast("录制中禁止刷新，请先停止录制", 1800u);
+            s_api->ui_toast(S5_L("Stop recording first", "请先停止录制"), 1800u);
         return;
     }
     if (!s_core_valid) {
@@ -1819,7 +1819,7 @@ static void vp_act_refresh(void *ctx) {
     }
     if (!s_enabled) {
         if (s_api && s_api->ui_toast)
-            s_api->ui_toast("请先开启视频解锁总开关", 1500u);
+            s_api->ui_toast(S5_L("Set Video Unlock to ON first", "请先开启视频解锁"), 1500u);
         return;
     }
     vp_update_latched_br();
@@ -1827,9 +1827,9 @@ static void vp_act_refresh(void *ctx) {
     vp_write_log(1);
     if (s_api) {
         if (s_live_kind != VP_LIVE_SKIP)
-            s_api->ui_toast("刷新成功: 实时菜单与码率已同步", 1500u);
+            s_api->ui_toast(S5_L("Rec Quality list updated", "录制质量列表已更新"), 1500u);
         else
-            s_api->ui_toast("已生效(切至MOV即可见解锁规格)", 1500u);
+            s_api->ui_toast(S5_L("Set Rec File Format to MOV", "请将录制文件格式设为 MOV"), 1500u);
         s_api->ui_invalidate();
     }
 }
@@ -1957,7 +1957,7 @@ int s5_plugin_init(const S5CoreApi *api) {
 
     vp_write_log(s_init_err != VP_INIT_OK);
 
-    S5UiHandle l1 = api->ui_add_l1_tab("视频解锁", FOURCC_VPAT);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Video Unlock", "视频解锁"), FOURCC_VPAT);
     if (l1 < 0) {
         vp_on_deinit();
         return -10;
@@ -1967,46 +1967,45 @@ int s5_plugin_init(const S5CoreApi *api) {
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "视频规格与时长解锁",
+            .label = S5_L("Unlock Video & Time", "解锁规格与时长"),
             .ctx = &s_enabled, .get_val = vp_get_i32, .set_val = vp_set_enabled,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "5.9K/OG 码率上限",
+            .label = S5_L("5.9K/OG Bit Rate", "5.9K/OG 比特率"),
             .enum_labels = VP_BR_LABELS, .enum_count = VP_BR_COUNT,
             .ctx = &s_br_idx, .get_val = vp_get_i32, .set_val = vp_set_bitrate,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 3u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "解锁 6K/5.4K OpenGate",
+            .label = "6K Open Gate",
             .ctx = &s_og_en, .get_val = vp_get_i32, .set_val = vp_set_og_en,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 4u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "解锁 4K 400M ALL-I",
+            .label = "4K 400M ALL-I",
             .ctx = &s_alli_en, .get_val = vp_get_i32, .set_val = vp_set_alli_en,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 8u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "6K OG 超采输出",
+            .label = S5_L("6K OG Output Size", "6K OG 输出尺寸"),
             .enum_labels = VP_OG_SIZE_LABELS, .enum_count = VP_OG_SIZE_COUNT,
             .ctx = &s_og_size, .get_val = vp_get_i32, .set_val = vp_set_og_size,
-            .help = "6K Open Gate 全幅读出后机内缩小输出（超采）\n"
-                    "4.6K 4608×3072 / 4.2K 4224×2816 / 3.84K 3840×2560 / 2.88K 2880×1920\n"
-                    "仅 59.94Hz 下的 6K OG 23.98p，需开启 OpenGate 解锁；改完重选一次录制质量",
+            .help = S5_L("Reads the full 6K area and records it smaller. For 6K OG 23.98p. Select Rec Quality again.",
+                         "6K 全幅读出后缩小录制，用于 6K OG 23.98p。更改后请重新选择录制质量。"),
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 9u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "6K OG 码率",
+            .label = S5_L("6K OG Bit Rate", "6K OG 比特率"),
             .enum_labels = VP_OG_BR_LABELS, .enum_count = VP_OG_BR_COUNT,
             .ctx = &s_og_br, .get_val = vp_get_i32, .set_val = vp_set_og_br,
-            .help = "只能调低 6K OG 的码率（原厂 200M）\n"
-                    "缩小输出尺寸后可配合降低码率节省存储卡空间",
+            .help = S5_L("Lowers the 6K OG bit rate to save card space. Stock is 200 Mbps.",
+                         "降低 6K OG 的比特率以节省存储卡空间，原厂为 200 Mbps。"),
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 10u, .kind = S5_UI_ENUM,
@@ -2014,26 +2013,25 @@ int s5_plugin_init(const S5CoreApi *api) {
             .label = "3K OG",
             .enum_labels = VP_OG3K_LABELS, .enum_count = VP_OG3K_COUNT,
             .ctx = &s_og3k_mode, .get_val = vp_get_i32, .set_val = vp_set_og3k_mode,
-            .help = "全幅 3:2 像素合并读出，录 2880×1920 10-bit HEVC 200M\n"
-                    "仅 59.94Hz。48p：新增 48.00p 档；60p：占用 C4K 59.94p 档\n"
-                    "开启期间 C4K 59.94p 不可用；需开启视频解锁；改完重选一次录制质量",
+            .help = S5_L("Full-frame 3:2, 2880x1920. 60p replaces C4K 59.94p. Select Rec Quality again after a change.",
+                         "全幅 3:2 录制 2880×1920。60p 会占用 C4K 59.94p。更改后请重新选择录制质量。"),
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "各帧率安全上限",
+            .label = S5_L("Max. Bit Rate", "最高比特率"),
             .format_val = vp_fmt_caps,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "锚点与VBV2状态",
+            .label = S5_L("Status", "状态"),
             .format_val = vp_fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_VPAT, .item_id = 7u, .kind = S5_UI_ACTION,
-            .label = "重新校验并刷新菜单",
+            .label = S5_L("Refresh Rec Quality List", "更新录制质量列表"),
             .on_action = vp_act_refresh,
         },
     };

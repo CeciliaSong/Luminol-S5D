@@ -163,10 +163,10 @@ static void fmt_pct(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t pos = 0u;
     buf[0] = '\0';
-    if (!s_fw_ok) { s5_str_append(buf, &pos, cap, "未启用(固件不匹配)"); return; }
+    if (!s_fw_ok) { s5_str_append(buf, &pos, cap, S5_L("Off: firmware mismatch", "固件版本不符，未启用")); return; }
     update();
     if (s_shown < 0) { s5_str_append(buf, &pos, cap, "--"); return; }
-    s5_str_append(buf, &pos, cap, "约 ");
+    s5_str_append(buf, &pos, cap, S5_L("~", "约 "));
     s5_str_append_u32(buf, &pos, cap, (uint32_t)s_shown);
     s5_str_append(buf, &pos, cap, "%");
 }
@@ -239,7 +239,7 @@ static void fmt_shots(void *ctx, char *buf, uint32_t cap) {
     if (!s_fw_ok || !s_cnt_ready) { s5_str_append(buf, &pos, cap, "--"); return; }
     uint32_t c = shot_count();
     s5_str_append_u32(buf, &pos, cap, c >= s_base ? c - s_base : c);
-    s5_str_append(buf, &pos, cap, " 张");
+    s5_str_append(buf, &pos, cap, S5_L(" shots", " 张"));
 }
 
 static void save_state(uint32_t now) {
@@ -416,7 +416,7 @@ int s5_plugin_init(const S5CoreApi *api) {
             (void)api->ui_set_hud_visible(s_hud, s_osd_pct);
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("设备状态", FOURCC_HWMN);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Camera Status", "设备状态"), FOURCC_HWMN);
     if (l1 < 0) return -10;
 #define ROW(id, lbl, fn, hlp) { .plugin_fourcc = FOURCC_HWMN, .item_id = (id), .kind = S5_UI_INFO, \
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 1000u, .label = (lbl), .format_val = (fn), .help = (hlp) }
@@ -424,18 +424,22 @@ int s5_plugin_init(const S5CoreApi *api) {
         {
             .plugin_fourcc = FOURCC_HWMN, .item_id = 7u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "取景电量百分比",
+            .label = S5_L("Battery % on Screen", "电量百分比显示"),
             .ctx = 0, .get_val = get_osd_pct, .set_val = set_osd_pct,
-            .help = "索尼风格：保留右下角原厂电池格，在图标上方叠加带黑描边的实时电量百分比（<=15% 变红，进菜单自动隐藏）",
+            .help = S5_L("Shows the battery level in % on the battery icon. Turns red at 15% or less.",
+                         "在电池图标上显示剩余电量百分比，15% 以下变为红色。"),
         },
-        ROW(1u, "电量（估算）", fmt_pct,
-            "原厂没有精细 1% 电量寄存器，这里直接对齐 S5 原厂 ROM 带载分档表（8.04V=80%、7.73V=60%、7.42V=40%、7.12V=20%、6.76V红电=5%、6.56V关机=0%）"),
-        ROW(2u, "电池电压", fmt_volt, "电池组电压（两节锂电池串联），充满约 8.4 V"),
-        ROW(3u, "主板温度", fmt_main, "原厂过热保护监测的主板温度传感器"),
-        ROW(4u, "机身温度", fmt_body, "机身内两个温度传感器中较高的一个"),
-        ROW(5u, "电池温度", fmt_batt_t, "电池温度"),
-        ROW(6u, "充电后拍摄", fmt_shots,
-            "上次充电后拍的照片张数，录像不算。开机时电压比之前最低时高出 0.3 V 以上就算充过电（或换了更满的电池），只充一点电不会重新计数"),
+        ROW(1u, S5_L("Battery (estimated)", "剩余电量（估算）"), fmt_pct,
+            S5_L("Estimated from the pack voltage with the camera's own level thresholds.",
+                 "参照相机自身的电量分级，由电池电压估算得出。")),
+        ROW(2u, S5_L("Battery Voltage", "电池电压"), fmt_volt, S5_L("Voltage of the battery pack. About 8.4 V when fully charged.",
+                                       "电池组电压，充满时约为 8.4 V。")),
+        ROW(3u, S5_L("Main Board Temp.", "主板温度"), fmt_main, S5_L("Sensor the camera uses for its overheat protection.", "相机过热保护所使用的温度传感器。")),
+        ROW(4u, S5_L("Body Temp.", "机身温度"), fmt_body, S5_L("The higher of the two sensors inside the body.", "机身内两个温度传感器中较高的读数。")),
+        ROW(5u, S5_L("Battery Temp.", "电池温度"), fmt_batt_t, S5_L("Battery Temp.", "电池温度")),
+        ROW(6u, S5_L("Shots Since Charge", "充电后拍摄张数"), fmt_shots,
+            S5_L("Photos taken since the last charge or battery change. Videos are not counted.",
+                 "上次充电或更换电池后拍摄的照片张数，不含视频。")),
     };
 #undef ROW
     for (uint32_t i = 0u; i < COUNT_OF(items); ++i)

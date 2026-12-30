@@ -77,6 +77,7 @@ flowchart LR
 6. **零非对齐访问**：强制 `-mno-unaligned-access`，二进制反序列化逐字节拼装。
 7. **持久化 `next_fn_slot` 与安全 FS**：传给 `hook_bl`/`hook_inline` 的 `&s_next_fn` 必须为 `static` 全局变量，**严禁传栈局部变量**；SD 读写统一走 `api->file_read_all/write_all`，写共享 RAM / YUV / 音频缓冲后必调 `api->dcache_clean(addr, len)`。
 8. **强制实现 `api->register_deinit(on_deinit)` 善后契约**：凡是创建了 RTOS 工作线程、修改了硬件/固件指针表（如 ISP LUT 槽、声效描述符表、原地 RAM 补丁）或持有 DMA 缓冲的插件，必须在 `s5_plugin_init()` 中调用 `api->register_deinit(on_deinit)`。Core 会在 **DevLink 热卸载**、**热重载** 以及 **电源开关热重启（`dram_sleep` 阶段 `s5_plugin_deinit_all()`）** 前统一回调 `on_deinit()`——标准拆卸顺序为：**① 置停标并排空在途回调/工作线程 → ② 还原固件指针表/原地补丁/移除 Hook → ③ `api->heap_free()` 释放动态缓冲**（严禁在 `on_deinit` 中执行阻塞 SD I/O，因为关机路径中文件系统已卸载）。
+   - **界面文字一律写成双语**：标签、选项、数值、说明、弹窗与提示都用 `S5_L("English", "简体中文")`（`common/s5_str.h`，随 `s5_ui_abi.h` 引入）。Core 绘制或复制时按相机语言取用；插件自写的字符串拼接函数须先调用 `s5_tr()`。
 
 > **Core 自动兜底回收机制**：即使插件因 `s5_plugin_init()` 返回非 0 失败或被 DevLink 强制热卸载，Core 也会在执行 `on_deinit()` 后自动依次执行：等待 OpenVG 帧渲染屏障（`s5_ui_is_rendering() == 0`）→ 按 `owner_slot` 移除全部该插件 Hook → 移除全部该插件 UI/HUD → `s5_heap_free_owner(slot)` 自动回收全部未释放堆块 → 合并回收插件 Arena 空闲段。
 
@@ -283,7 +284,7 @@ SD 卡根目录 (A:\ 或 B:\)
 ├── S5_DK.BIN              # Stage-2 核心运行时 (out/S5_DK.BIN，~39 KB 载荷 / ~134 KB 总占)
 ├── S5_UD_A.BIN            # 自动生成的统一 KV A/B 持久槽 A
 ├── S5_UD_B.BIN            # 自动生成的统一 KV A/B 持久槽 B
-├── S5_DK.LOG              # 核心启动自检日志
+├── S5_DK.LOG              # 核心启动自检日志（仅启动异常时写入）
 └── MODS\
     ├── LIST.TXT           # 严格显式启用清单（行序 = init 序 = Hook 链序 = UI 序）
     ├── lut17.s5p          # 默认启用：17³/33³ 直出 JPEG LUT（pri=222 3核SMP + 交错NEON + 黑白快路径）+ 实时监看 + 时间水印

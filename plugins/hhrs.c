@@ -312,12 +312,12 @@ static void set_handheld(void *ctx, int32_t v) {
     int32_t nv = v ? 1 : 0;
     if (nv == s_handheld) return;
     if (!camera_idle()) {
-        if (s_api->ui_toast) s_api->ui_toast("拍摄结束后再切换", 2000u);
+        if (s_api->ui_toast) s_api->ui_toast(S5_L("Change this after shooting ends", "请在拍摄结束后更改"), 2000u);
         return;
     }
     __atomic_store_n(&s_handheld, nv, __ATOMIC_RELEASE);
     if (in_hrs() && s_api->ui_toast)
-        s_api->ui_toast("退出并重新进入高分辨率模式后生效", 2200u);
+        s_api->ui_toast(S5_L("Re-enter High Res Mode to apply", "重新进入高分辨率模式后生效"), 2200u);
 }
 
 static int32_t get_expo(void *ctx) { (void)ctx; return s_expo; }
@@ -327,7 +327,7 @@ static void set_expo(void *ctx, int32_t v) {
     if (!s_fw_ok) { s_expo = nv; return; }
     if (nv == s_expo && (nv ? s_applied == COUNT_OF(s_limits) : s_applied == 0u)) return;
     if (!camera_idle()) {
-        if (s_api->ui_toast) s_api->ui_toast("拍摄结束后再切换", 2000u);
+        if (s_api->ui_toast) s_api->ui_toast(S5_L("Change this after shooting ends", "请在拍摄结束后更改"), 2000u);
         return;
     }
     if (nv) {
@@ -344,20 +344,20 @@ static void fmt_status(void *ctx, char *buf, uint32_t cap) {
     uint32_t p = 0u;
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
-    if (!s_fw_ok) { s5_str_append(buf, &p, cap, s_busy_at_load ? "加载时相机忙,重启后生效" : "固件不匹配,未启用"); return; }
-    s5_str_append(buf, &p, cap, in_hrs() ? "高分辨率:开" : "高分辨率:关");
+    if (!s_fw_ok) { s5_str_append(buf, &p, cap, s_busy_at_load ? S5_L("Camera was busy: restart it", "相机忙，请重新开机") : S5_L("Off: firmware mismatch", "固件版本不符，未启用")); return; }
+    s5_str_append(buf, &p, cap, in_hrs() ? "ON" : "OFF");
     if (s_last_gate != 0xFFu)
-        s5_str_append(buf, &p, cap, s_last_gate == 1u ? " 防抖:关" : " 防抖:开");
+        s5_str_append(buf, &p, cap, s_last_gate == 1u ? S5_L(" I.S. OFF", " 防抖 OFF") : S5_L(" I.S. ON", " 防抖 ON"));
     if (s_last_fusion != 0xFFu) {
-        s5_str_append(buf, &p, cap, s_last_fusion == 2u ? " 合成:手持" :
-                                    (s_last_fusion ? " 合成:MODE2" : " 合成:MODE1"));
+        s5_str_append(buf, &p, cap, s_last_fusion == 2u ? S5_L(" Handheld", " 手持") :
+                                    (s_last_fusion ? " MODE2" : " MODE1"));
         if (s_last_frames) {
             s5_str_append(buf, &p, cap, " ");
             s5_str_append_u32(buf, &p, cap, s_last_frames);
-            s5_str_append(buf, &p, cap, "帧");
+            s5_str_append(buf, &p, cap, S5_L("-shot", " 张"));
         }
     }
-    s5_str_append(buf, &p, cap, s_applied == COUNT_OF(s_limits) ? " 曝光:扩展" : " 曝光:原厂");
+    s5_str_append(buf, &p, cap, s_applied == COUNT_OF(s_limits) ? S5_L(" Ext. exposure", " 扩展曝光") : "");
 }
 
 static void hh_on_deinit(void) {
@@ -423,31 +423,31 @@ int s5_plugin_init(const S5CoreApi *api) {
         }
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("高分辨率", FOURCC_HHRS);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("High Resolution Mode", "高分辨率模式"), FOURCC_HHRS);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[] = {
         {
             .plugin_fourcc = FOURCC_HHRS, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "手持高分辨率",
+            .label = S5_L("Handheld High-Res", "手持高分辨率模式"),
             .ctx = 0, .get_val = get_handheld, .set_val = set_handheld,
-            .help = "同 S5II：高分辨率模式下机身防抖照常工作，运动模糊处理固定为 MODE2\n"
-                    "需开启机身防抖；使用三脚架时请关闭，画质最好",
+            .help = S5_L("Keeps Body I.S. on; motion blur processing is fixed to MODE2. Set to OFF on a tripod.",
+                         "拍摄时保持机身防抖，运动模糊处理固定为 MODE2。使用三脚架时请设为 OFF。"),
         },
         {
             .plugin_fourcc = FOURCC_HHRS, .item_id = 3u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "扩展曝光范围",
+            .label = S5_L("Extended Exposure", "扩展曝光范围"),
             .ctx = 0, .get_val = get_expo, .set_val = set_expo,
-            .help = "快门 60 秒 - 1/8000 秒（原厂 8 秒）\n"
-                    "手动 ISO 上限随扩展 ISO 设置（原厂 3200），自动 ISO 最高 51200",
+            .help = S5_L("Shutter 60 to 1/8000 sec. (stock: 8 sec.). ISO above 3200 is available.",
+                         "快门速度 60 秒至 1/8000 秒（原厂最长 8 秒），ISO 可高于 3200。"),
         },
         {
             .plugin_fourcc = FOURCC_HHRS, .item_id = 2u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "状态",
+            .label = S5_L("Status", "状态"),
             .format_val = fmt_status,
         },
     };

@@ -108,7 +108,7 @@ python3 tools/s5_dev.py put focus_48k.wav "A:\SFX\01.WAV"
 python3 tools/s5_dev.py put out/S5_DK.BIN "A:\S5_DK.BIN"
 
 # 从相机 SD 卡下载任意大小文件（内部基于 FS_SEEK 分块流式读取，无 256 KiB 上限）
-python3 tools/s5_dev.py get "A:\S5_DK.LOG" ./s5_dk.log
+python3 tools/s5_dev.py get "A:\S5_UI.LOG" ./s5_ui.log
 python3 tools/s5_dev.py get "A:\BG\01.S5B" ./verify_01.s5b
 ```
 

@@ -603,7 +603,7 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "Plugin List" */
     s5_ui_get_rail_view(&rv);
     assert(rv.l1_sel == 1u && rv.has_l2 == 0u);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "Plugin List") == 0);
+    assert(strcmp(s5_tr(s5_ui_get_page_title(rv.active_l1)), "Plugin List") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_RIGHT) == 1); /* L1 -> LIST (2 plugins!) */
     assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 2u);
     /* lut17.s5p row is an ON/OFF switch: SET opens the native list on "ON" */
@@ -618,10 +618,10 @@ static void test_ui_framework(void) {
     assert(s5_ui_handle_key(S5_UI_KEY_LEFT) == 1);  /* LIST -> L1 ("Plugin List") */
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "按键映射" */
     s5_ui_get_rail_view(&rv);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "按键映射") == 0);
+    assert(strcmp(s5_tr(s5_ui_get_page_title(rv.active_l1)), "Button Assignment") == 0);
     assert(s5_ui_handle_key(S5_UI_KEY_DOWN) == 1);  /* L1 -> "System Setup" (4 items incl. persisted UI theme) */
     s5_ui_get_rail_view(&rv);
-    assert(strcmp(s5_ui_get_page_title(rv.active_l1), "System Setup") == 0);
+    assert(strcmp(s5_tr(s5_ui_get_page_title(rv.active_l1)), "System Setup") == 0);
     assert(s5_ui_collect_visible_items(s5_ui_get_current_page(), 0, S5_UI_MAX_ITEMS) == 4u);
     assert(s5_ui_get_theme() == S5_UI_THEME_S5_SUBPAGE);
     assert(s5_ui_get_page_fourcc(rv.active_l1) == 0x53595335u); /* "5SYS" */

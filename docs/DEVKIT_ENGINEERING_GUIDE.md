@@ -263,8 +263,8 @@
 ### 5.2 无串口实机排障与 QEMU 反“循环自证”方法论
 
 - **实机三层诊断日志**：
-  1. **`A:\S5_DK.LOG`**：Stage-2 启动自检、驱动槽位、已加载插件数、Hook 数、UI/`postboot1` 状态、热启次数 `bt=` 与关机清理标记 `po=1`。
-  2. **`A:\S5_UI.LOG`**（非渲染上下文节流导出）：EGL Surface/视口 (`0x0B352DE8`)、矩阵、按键包及 24 条时间戳事件环（`ETRM/EDST/GINI/GCTX/GERR/VGER/SKIP/COVF/PB1H`）。
+  1. **`A:\S5_DK.LOG`**（仅启动异常时写卡，每次写卡约 50 ms；正常启动写入 RAM 环形日志，含 `ms=` 总耗时与 `plg_ms=` 各插件加载耗时）：Stage-2 启动自检、驱动槽位、已加载插件数、Hook 数、UI/`postboot1` 状态、热启次数 `bt=` 与关机清理标记 `po=1`。
+  2. **`A:\S5_UI.LOG`**（仅出现 OpenVG 错误或手动「保存设置」时导出）：EGL Surface/视口 (`0x0B352DE8`)、矩阵、按键包及 24 条时间戳事件环（`ETRM/EDST/GINI/GCTX/GERR/VGER/SKIP/COVF/PB1H`）。
   3. **持久 RAM 环形黑匣子 `0x07202040`**（4 KB, `"S5LG"`）：崩溃/重启后不断电保留，配合 `S5BootGuard`（连续异常重启 2 次自动进入 `safe_mode` 退回原厂）。
 - **QEMU 防“循环自证”原则** `[实机][QEMU]`：
   - 绝不可由测试脚本自编 Mock 规则去验证自己写的代码（历史上曾因此掩盖 `0x0401 -> 0xA403`、FAT32 8.3 `0xA402`、按键掩码错位、LCD `960×640` 裁切四大实机 Bug）。

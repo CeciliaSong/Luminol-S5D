@@ -129,25 +129,25 @@ static uint32_t         s_last_vsize   = 0u;
 static uint32_t         s_apply_hits   = 0u;
 
 static const char *const WFM_MODE_LABELS[WFM_MODE_COUNT] = {
-    "关闭", "亮度波形图", "矢量示波器",
+    "OFF", S5_L("Waveform Monitor", "波形监视器"), S5_L("Vector Scope", "向量示波器"),
 };
 
 static const char *const WFM_SIZE_LABELS[WFM_SZ_COUNT] = {
-    "小", "中 (推荐)", "大",
+    S5_L("Small", "小"), S5_L("Medium", "中"), S5_L("Large", "大"),
 };
 
 static const char *const WFM_POS_LABELS[WFM_POS_COUNT] = {
-    "右下角", "左下角", "右上角", "左上角",
+    S5_L("Lower right", "右下"), S5_L("Lower left", "左下"), S5_L("Upper right", "右上"), S5_L("Upper left", "左上"),
 };
 
 static const char *const WFM_GATE_LABELS[WFM_GATE_COUNT] = {
-    "仅视频/录影", "拍照+视频常显",
+    S5_L("Video modes only", "仅视频模式"), S5_L("Photo and video", "照片和视频"),
 };
 
 /* Hardware opacity levels (real-HW verified: reg val 0 / <50% blanks the HW scope completely,
  * leaving only the OpenVG exterior frame; 50%/75%/100% are the 3 visible hardware levels). */
 static const char *const WFM_OPA_LABELS[WFM_OPA_COUNT] = {
-    "50% (半透)", "75% (原厂)", "100% (实心)",
+    "50%", S5_L("75% (stock)", "75%（原厂）"), "100%",
 };
 
 static const uint8_t WFM_OPA_PCT[WFM_OPA_COUNT] = { 50u, 75u, 100u };
@@ -559,14 +559,14 @@ static void wfm_fmt_status(void *ctx, char *buf, uint32_t cap) {
         wfm_ensure_pb1_hook();
 
     if (!s_pb1_hooked) {
-        s5_str_append(buf, &pos, cap, "等待PB1(");
+        s5_str_append(buf, &pos, cap, S5_L("Starting (", "启动中 ("));
         s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
         s5_str_append(buf, &pos, cap, "/4)");
         return;
     }
 
     if (s_wfm_mode == WFM_MODE_OFF) {
-        s5_str_append(buf, &pos, cap, "待机 (已挂接)");
+        s5_str_append(buf, &pos, cap, S5_L("Standby", "待机"));
         return;
     }
 
@@ -590,11 +590,11 @@ static void wfm_act_refresh(void *ctx) {
     wfm_sync_ui_and_commit();
     if (!s_api || !s_api->ui_toast) return;
     if (!s_pb1_hooked)
-        s_api->ui_toast("等待 05_postboot1 就绪", 1500u);
+        s_api->ui_toast(S5_L("Camera is still starting", "相机正在启动，请稍候"), 1500u);
     else if (s_wfm_mode == WFM_MODE_OFF)
-        s_api->ui_toast("硬件波形图已关闭", 1500u);
+        s_api->ui_toast(S5_L("Waveform Monitor is OFF", "波形监视器已关闭"), 1500u);
     else
-        s_api->ui_toast("已同步，退出菜单即显示波形图", 1500u);
+        s_api->ui_toast(S5_L("Shown after closing the menu", "关闭菜单后显示"), 1500u);
 }
 
 /* ============================================================================
@@ -655,7 +655,7 @@ int s5_plugin_init(const S5CoreApi *api) {
         (void)api->ui_set_hud_visible(s_hud_handle, 1);
 
     /* 4. Register Luminol L1 tab ("波形图", 9 items; rows 0..4 match baseline order) */
-    S5UiHandle l1 = api->ui_add_l1_tab("波形图", FOURCC_WFM);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("WFM/Vector Scope", "WFM/向量示波器"), FOURCC_WFM);
     if (l1 < 0) {
         wfm_on_deinit();
         return -10;
@@ -665,60 +665,60 @@ int s5_plugin_init(const S5CoreApi *api) {
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "示波器模式",
+            .label = S5_L("Display Type", "显示类型"),
             .enum_labels = WFM_MODE_LABELS, .enum_count = WFM_MODE_COUNT,
             .ctx = &s_wfm_mode, .get_val = wfm_get_i32, .set_val = wfm_set_mode,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "显示尺寸",
+            .label = S5_L("Size", "大小"),
             .enum_labels = WFM_SIZE_LABELS, .enum_count = WFM_SZ_COUNT,
             .ctx = &s_wfm_size, .get_val = wfm_get_i32, .set_val = wfm_set_size,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "显示位置",
+            .label = S5_L("Position", "位置"),
             .enum_labels = WFM_POS_LABELS, .enum_count = WFM_POS_COUNT,
             .ctx = &s_wfm_pos, .get_val = wfm_get_i32, .set_val = wfm_set_pos,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 4u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "生效场景",
+            .label = S5_L("Show In", "显示场合"),
             .enum_labels = WFM_GATE_LABELS, .enum_count = WFM_GATE_COUNT,
             .ctx = &s_scope_gate, .get_val = wfm_get_i32, .set_val = wfm_set_gate,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 5u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "外部刻度边框",
+            .label = S5_L("Scale Frame", "刻度边框"),
             .ctx = &s_graticule, .get_val = wfm_get_i32, .set_val = wfm_set_graticule,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 8u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "硬件透明度",
+            .label = S5_L("Opacity", "不透明度"),
             .enum_labels = WFM_OPA_LABELS, .enum_count = WFM_OPA_COUNT,
             .ctx = &s_opacity, .get_val = wfm_get_i32, .set_val = wfm_set_opacity,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 9u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "顶部避让状态栏",
+            .label = S5_L("Keep Clear of Top Bar", "避开顶部信息栏"),
             .ctx = &s_top_clear, .get_val = wfm_get_i32, .set_val = wfm_set_top_clear,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 6u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "硬件状态",
+            .label = S5_L("Status", "状态"),
             .format_val = wfm_fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_WFM, .item_id = 7u, .kind = S5_UI_ACTION,
-            .label = "刷新硬件同步",
+            .label = S5_L("Refresh", "刷新"),
             .on_action = wfm_act_refresh,
         },
     };

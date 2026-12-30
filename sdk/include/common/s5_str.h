@@ -6,6 +6,35 @@
 
 #include <stdint.h>
 
+/* Bilingual UI text: S5_L("English", "简体中文") is one literal, 0x01 English 0x00 Chinese. Core
+ * resolves it wherever it draws or copies text (labels, values, help, dialogs, toasts, HUD), and
+ * s5_str_append / s5_strcpy_lim below do the same, so UI text follows the camera language at once.
+ * Code that reads such a string by itself must pass it through s5_tr() first.
+ * Simplified Chinese (OSD language 6) shows the Chinese half; every other language shows English. */
+#define S5_L(en, sc) "\x01" en "\0" sc
+
+#define S5_OSD_LANG_ID_VA    0x0B1C3D68u /* u8: active OSD language */
+#define S5_OSD_LANG_READY_VA 0x0B1C3D6Cu /* u32: 0 until the OSD strings are loaded */
+
+static inline int s5_ui_lang_is_sc(void) {
+#ifdef S5_HOST_TEST
+    return 0;
+#else
+    return *(const volatile uint32_t *)(uintptr_t)S5_OSD_LANG_READY_VA != 0u &&
+           *(const volatile uint8_t *)(uintptr_t)S5_OSD_LANG_ID_VA == 6u;
+#endif
+}
+
+static inline const char *s5_tr(const char *s) {
+    if (!s || s[0] != '\x01') return s;
+    s++;
+    if (s5_ui_lang_is_sc()) {
+        while (*s) s++;
+        s++;
+    }
+    return s;
+}
+
 static inline uint32_t s5_strlen(const char *s) {
     uint32_t n = 0u;
     if (!s) return 0u;
@@ -35,6 +64,7 @@ static inline int s5_streq_ci(const char *a, const char *b) {
 static inline uint32_t s5_strcpy_lim(char *dst, const char *src, uint32_t cap) {
     uint32_t i = 0u;
     if (!dst || cap == 0u) return 0u;
+    src = s5_tr(src);
     if (src) {
         while (src[i] && i + 1u < cap) {
             dst[i] = src[i];
@@ -55,6 +85,7 @@ static inline void s5_str_append_ch(char *dst, uint32_t *pos, uint32_t cap, char
 
 static inline void s5_str_append(char *dst, uint32_t *pos, uint32_t cap, const char *s) {
     if (!dst || !pos || cap == 0u) return;
+    s = s5_tr(s);
     if (s) {
         while (*s && *pos + 1u < cap)
             dst[(*pos)++] = *s++;

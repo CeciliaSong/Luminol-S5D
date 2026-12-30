@@ -589,9 +589,9 @@ def main() -> None:
     for forbidden in ("已武装", "自动休眠", "最近动作", "本次开机无记录", "尚无触发记录", "原厂常开"):
         assert forbidden.encode("utf-8") not in shutoff_bytes, \
             f"Removed string '{forbidden}' still present in shutoff.s5p!"
-    assert "仅下一次关机".encode("utf-8") in shutoff_bytes
-    assert "待命 (仅下一次关机)".encode("utf-8") in shutoff_bytes
-    assert "未启用 (常开)".encode("utf-8") in shutoff_bytes
+    assert "仅下次关机".encode("utf-8") in shutoff_bytes
+    assert "下次关机时关闭".encode("utf-8") in shutoff_bytes
+    assert "OFF（保持打开）".encode("utf-8") in shutoff_bytes
 
     mod_man = json.loads(args.mod_manifest.read_text(encoding="utf-8"))
     exp = mod_man["exported_symbols"]

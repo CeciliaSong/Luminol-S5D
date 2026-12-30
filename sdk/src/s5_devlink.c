@@ -417,7 +417,7 @@ static void dl_finish_data_out(void) {
 
         if (st == (int)S5_PLG_OK) {
             s5_log_str("[devlink] hot_load OK\n");
-            s5_ui_toast("DevLink: 插件已热加载", 1500u);
+            s5_ui_toast(S5_L("DevLink: plugin loaded", "DevLink：插件已加载"), 1500u);
         } else {
             s5_log_str("[devlink] hot_load FAIL\n");
         }
@@ -439,7 +439,7 @@ static void dl_finish_data_out(void) {
         int rc = s5_plugin_unload(name);
         if (rc == S5_OK) {
             s5_log_str("[devlink] unload OK\n");
-            s5_ui_toast("DevLink: 插件已卸载", 1500u);
+            s5_ui_toast(S5_L("DevLink: plugin unloaded", "DevLink：插件已卸载"), 1500u);
         }
         uint32_t pars[1] = { (uint32_t)((rc == S5_OK) ? 0u : 1u) };
         dl_reply_now((rc == S5_OK) ? S5_PTP_RC_OK : S5_PTP_RC_OBJ_NOT_FOUND, pars, 1u);

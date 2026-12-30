@@ -2331,7 +2331,7 @@ static __attribute__((noinline)) void ui_render_drawer(int32_t vp_w, int32_t vp_
                 ui_draw_text_col(surf_h, S5_UI_COL_WHITE, S5_UI_STYLE_S5_HDR,
                                  start_x + num_w + 6, y_num + 44, sp->int_unit);
             } else {
-                const char *lbl = "LEVEL";
+                const char *lbl = S5_L("LEVEL", "数值");
                 int32_t lbl_w   = s5_ui_gfx_measure_text(S5_UI_STYLE_SUB, lbl);
                 int32_t tot_w   = lbl_w + 16 + num_w;
                 int32_t start_x = panel_x + (panel_w - tot_w) / 2;
@@ -2526,7 +2526,7 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
     g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
 
     if (rows_to_draw == 0u) {
-        const char *empty_msg = "No items";
+        const char *empty_msg = S5_L("No items", "没有项目");
         ui_draw_text_centered(surf_h, S5_UI_COL_MUTED, S5_UI_STYLE_MAIN, rx, vp_h / 2 - 20, rw, empty_msg);
     }
 
@@ -2770,7 +2770,7 @@ static void ui_render_panel(int32_t vp_w, int32_t vp_h, int32_t surf_w, int32_t 
     g_ui_diag.row_count = (rows_to_draw > S5_UI_DIAG_MAX_ROWS) ? (uint8_t)S5_UI_DIAG_MAX_ROWS : (uint8_t)rows_to_draw;
 
     if (rows_to_draw == 0u) {
-        const char *empty_msg = "No items";
+        const char *empty_msg = S5_L("No items", "没有项目");
         int32_t ew = s5_ui_gfx_measure_text(0u, empty_msg);
         ui_draw_text_col(surf_h, S5_UI_COL_MUTED, 0u, rx + (rw - ew) / 2, vp_h / 2 - 14, empty_msg);
     }

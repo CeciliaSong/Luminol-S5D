@@ -72,7 +72,7 @@ static uint8_t          s_diso_locked    = 0u;
 static uint32_t         s_orig_nibbles   = 0u;
 
 static const char *const DISO_LABELS[DISO_MODE_COUNT] = {
-    "自动 (原厂)", "强制低原生 (LOW)", "强制高原生 (HIGH)",
+    S5_L("AUTO (stock)", "AUTO（原厂）"), "LOW", "HIGH",
 };
 
 /* ========================= Atomic 32-bit LDREX/STREX CAS & Accessors ========================= */
@@ -316,14 +316,14 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_hud_handle = api->ui_register_hud(&hud_spec);
     diso_sync_hud();
 
-    S5UiHandle l1 = api->ui_add_l1_tab("双原生ISO", FOURCC_DISO);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Dual Native ISO", "双原生ISO"), FOURCC_DISO);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[3] = {
         {
             .plugin_fourcc = FOURCC_DISO, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "双原生ISO锁定",
+            .label = S5_L("Dual Native ISO Setting", "双原生ISO设置"),
             .enum_labels = DISO_LABELS, .enum_count = DISO_MODE_COUNT,
             .ctx = &s_diso_mode, .get_val = diso_get_i32, .set_val = diso_set_mode,
         },
@@ -331,13 +331,13 @@ int s5_plugin_init(const S5CoreApi *api) {
             .plugin_fourcc = FOURCC_DISO, .item_id = 2u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 250u,
-            .label = "实时电路(LV/Rec)",
+            .label = S5_L("Active (LV/Rec)", "当前电路（取景/录制）"),
             .format_val = diso_fmt_live_telemetry,
         },
         {
             .plugin_fourcc = FOURCC_DISO, .item_id = 3u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "取景器增益角标",
+            .label = S5_L("Show on Screen", "画面显示标记"),
             .ctx = &s_hud_badge, .get_val = diso_get_i32, .set_val = diso_set_badge,
         },
     };

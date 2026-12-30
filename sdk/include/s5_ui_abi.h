@@ -2,6 +2,7 @@
 #define S5_UI_ABI_H
 
 #include <stdint.h>
+#include "common/s5_str.h" /* S5_L("English", "中文") for every label, help, value and message */
 
 /* ============================================================================
  * Lumix DC-S5 (V2.9) DevKit Dynamic UI Framework ABI

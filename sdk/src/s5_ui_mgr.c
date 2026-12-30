@@ -203,6 +203,7 @@ static const uint16_t k_menu_title_luminol[8] = {
 
 static void ui_strcpy_lim(char *dst, const char *src, uint32_t max_len) {
     if (!dst || max_len == 0u) return;
+    src = s5_tr(src);
     if (!src) { dst[0] = '\0'; return; }
     uint32_t i = 0u;
     while (i + 1u < max_len && src[i]) {
@@ -736,20 +737,20 @@ int s5_ui_show_dialog(const S5UiDialogSpec *spec) {
     uint8_t *p = (uint8_t *)&s_dialog;
     for (uint32_t i = 0u; i < sizeof(s_dialog); ++i) p[i] = 0u;
 
-    ui_strcpy_lim(s_dialog.title, (spec->title && spec->title[0]) ? spec->title : "Notice", sizeof(s_dialog.title));
+    ui_strcpy_lim(s_dialog.title, (spec->title && spec->title[0]) ? spec->title : S5_L("Notice", "提示"), sizeof(s_dialog.title));
     ui_strcpy_lim(s_dialog.message, spec->message ? spec->message : "", sizeof(s_dialog.message));
 
     if (spec->btn_right && spec->btn_right[0]) {
         s_dialog.btn_count = 2u;
         ui_strcpy_lim(s_dialog.btn_labels[0],
-                      (spec->btn_left && spec->btn_left[0]) ? spec->btn_left : "Cancel",
+                      (spec->btn_left && spec->btn_left[0]) ? spec->btn_left : S5_L("Cancel", "取消"),
                       sizeof(s_dialog.btn_labels[0]));
         ui_strcpy_lim(s_dialog.btn_labels[1], spec->btn_right, sizeof(s_dialog.btn_labels[1]));
         s_dialog.focus_btn = (spec->default_btn != 0u) ? 1u : 0u;
     } else {
         s_dialog.btn_count = 1u;
         ui_strcpy_lim(s_dialog.btn_labels[0],
-                      (spec->btn_left && spec->btn_left[0]) ? spec->btn_left : "OK",
+                      (spec->btn_left && spec->btn_left[0]) ? spec->btn_left : S5_L("OK", "确定"),
                       sizeof(s_dialog.btn_labels[0]));
         s_dialog.focus_btn = 0u;
     }
@@ -1118,7 +1119,7 @@ void s5_ui_reset_defaults(void) {
     s5_atomic_fetch_add_u32(&s_ui_cb_depth, 0xFFFFFFFFu);
     s5_key_reset_defaults();
     g_ui_state.cfg_status = S5_UI_CFG_DIRTY;
-    s5_ui_toast("Defaults restored", 1200u);
+    s5_ui_toast(S5_L("Settings have been reset", "设置已重置"), 1200u);
 }
 
 static int ui_str_eq_lit(const char *a, const char *b) {
@@ -1139,7 +1140,7 @@ static int ui_resolve_current_help(const char **out_title, const char **out_body
         const S5UiItemSpec *sp = s5_ui_get_item_spec(s_drawer.item);
         row = 0xFFu;
         if (sp && sp->help && sp->help[0]) {
-            title = sp->label ? sp->label : "Info";
+            title = sp->label ? sp->label : S5_L("Info", "说明");
             body  = sp->help;
         }
     } else if (s_focus_zone == S5_UI_FOCUS_L1 || s_focus_zone == S5_UI_FOCUS_L2) {
@@ -1164,37 +1165,26 @@ static int ui_resolve_current_help(const char **out_title, const char **out_body
         }
         if (pg >= 0 && (uint32_t)pg < S5_UI_MAX_PAGES && s_pages[pg].used) {
             const char *pt = s_pages[pg].title ? s_pages[pg].title : "";
+            const char *pt_en = (pt[0] == '\x01') ? pt + 1 : pt; /* pages are known by their English title */
             title = pt;
-            if (ui_str_eq_lit(pt, "Real-Time LUT") || ui_str_eq_lit(pt, "LUT")) {
-                body = "Apply .s5l 3D LUTs to\nJPEG photos with Bayer\ndither & Live View sync.";
-            } else if (ui_str_eq_lit(pt, "Date Stamp & Perf")) {
-                body = "Imprint retro date stamps\non JPEG photos and set\n3-Core SMP acceleration.";
-            } else if (ui_str_eq_lit(pt, "Video Unlock") || ui_str_eq_lit(pt, "视频解锁")) {
-                body = "Remove 30-min rec limit\nand unlock Open Gate /\n400M ALL-I in RAM.";
-            } else if (ui_str_eq_lit(pt, "按键映射")) {
-                body = "Bind custom shortcuts to\nphysical camera buttons\nor test key codes live.";
-            } else if (ui_str_eq_lit(pt, "Language Unlock")) {
-                body = "Switch between 27 built-in\ncamera languages in RAM\nwith zero EEPROM writes.";
-            } else if (ui_str_eq_lit(pt, "Flash Tuning")) {
-                body = "TTL pre-flash delay fix,\n120fps EVF/DFD mode, M\nburst & Fn2 live preview.";
-            } else if (ui_str_eq_lit(pt, "Sound FX")) {
-                body = "Mute AF beep or load\ncustom 48kHz WAV sounds\nacross 28 camera slots.";
-            } else if (ui_str_eq_lit(pt, "Plugin List")) {
-                body = "View .s5p plugins loaded\nfrom A:\\MODS\\LIST.TXT\nand inspect memory info.";
-            } else if (ui_str_eq_lit(pt, "System Setup")) {
-                body = "Change UI style, save or\nreset settings, and check\nactive plugin count.";
-            } else if (ui_str_eq_lit(pt, "Menu Theme")) {
-                body = "Blend a custom RGB565\nwallpaper behind dark\nPanasonic menus.";
-            } else if (ui_str_eq_lit(pt, "Controls")) {
-                body = "Toggle TTL delay fix,\n120fps policy, M-burst\nand Fn2 live preview.";
-            } else if (ui_str_eq_lit(pt, "Parameters")) {
-                body = "Fine-tune TTL pre-flash\npower tiers and bright\nscene fallback thresholds.";
-            } else if (ui_str_eq_lit(pt, "Status")) {
-                body = "Inspect live EVF FPS,\nTTL metering state, burst\nstats and byte guards.";
-            } else if (ui_str_eq_lit(pt, "Focus & Global")) {
-                body = "Mute AF beep, toggle\nauto-load WAVs or reload\nall custom sound slots.";
-            } else if (ui_str_eq_lit(pt, "28-Slot Manager")) {
-                body = "Select any of 28 camera\nsound slots to preview,\nload WAV or restore stock.";
+            if (ui_str_eq_lit(pt_en, "LUT")) {
+                body = S5_L("Applies a 3D LUT to JPEG photos and the live view. RAW files are not changed.",
+                            "将 3D LUT 应用于 JPEG 照片和实时取景。RAW 文件不受影响。");
+            } else if (ui_str_eq_lit(pt_en, "Video Unlock")) {
+                body = S5_L("Removes the recording time limit and adds 6K Open Gate and 4K 400M ALL-I.",
+                            "解除录制时间限制，并增加 6K Open Gate 和 4K 400M ALL-I。");
+            } else if (ui_str_eq_lit(pt_en, "Button Assignment")) {
+                body = S5_L("Assigns Luminol functions to the camera buttons.",
+                            "将 Luminol 的功能分配给相机按钮。");
+            } else if (ui_str_eq_lit(pt_en, "Language")) {
+                body = S5_L("Selects the display language, including languages not offered on this camera.",
+                            "选择显示语言，包括本机菜单中未提供的语言。");
+            } else if (ui_str_eq_lit(pt_en, "Plugin List")) {
+                body = S5_L("Turns the plugins on the SD card on or off.",
+                            "开启或关闭 SD 卡中的插件。");
+            } else if (ui_str_eq_lit(pt_en, "System Setup")) {
+                body = S5_L("Menu style, saving and resetting the Luminol settings.",
+                            "菜单样式，以及 Luminol 设置的保存和重置。");
             }
         }
     } else {
@@ -1205,7 +1195,7 @@ static int ui_resolve_current_help(const char **out_title, const char **out_body
             const S5UiItemSpec *sp = s5_ui_get_item_spec(vis_ids[top->cursor]);
             row = (top->cursor >= top->scroll_top) ? (uint8_t)(top->cursor - top->scroll_top) : 0u;
             if (sp && sp->help && sp->help[0]) {
-                title = sp->label ? sp->label : "Info";
+                title = sp->label ? sp->label : S5_L("Info", "说明");
                 body  = sp->help;
             }
         }
@@ -1228,7 +1218,7 @@ static void ui_refresh_disp_help(void) {
         s_help.active = 0u;
         return;
     }
-    ui_strcpy_lim(s_help.title, title ? title : "Info", sizeof(s_help.title));
+    ui_strcpy_lim(s_help.title, title ? title : S5_L("Info", "说明"), sizeof(s_help.title));
     ui_strcpy_lim(s_help.body,  body,                   sizeof(s_help.body));
     s_help.anchor_row = row;
     s_help.active     = 1u;
@@ -1245,7 +1235,7 @@ static void ui_toggle_disp_help(void) {
     if (!ui_resolve_current_help(&title, &body, &row))
         return;
     s_disp_sticky = 1u;
-    ui_strcpy_lim(s_help.title, title ? title : "Info", sizeof(s_help.title));
+    ui_strcpy_lim(s_help.title, title ? title : S5_L("Info", "说明"), sizeof(s_help.title));
     ui_strcpy_lim(s_help.body,  body,                   sizeof(s_help.body));
     s_help.anchor_row = row;
     s_help.active     = 1u;
@@ -1930,20 +1920,20 @@ void s5_ui_flush_diag_log(void) {
 static const char *ui_plg_status_text(uint8_t status) {
     switch (status) {
     case S5_PLG_OK:        return "ON";
-    case S5_PLG_ERR_OPEN:  return "Err:NotFound";
-    case S5_PLG_ERR_HDR:   return "Err:Header";
-    case S5_PLG_ERR_CRC:   return "Err:CRC";
-    case S5_PLG_ERR_OOM:   return "Err:OOM";
-    case S5_PLG_ERR_RELOC: return "Err:Reloc";
-    case S5_PLG_ERR_INIT:  return "Err:Init";
-    default:               return "Err:Unknown";
+    case S5_PLG_ERR_OPEN:  return S5_L("Error: file not found", "错误：找不到文件");
+    case S5_PLG_ERR_HDR:   return S5_L("Error: unsupported file", "错误：不支持此文件");
+    case S5_PLG_ERR_CRC:   return S5_L("Error: file damaged", "错误：文件已损坏");
+    case S5_PLG_ERR_OOM:   return S5_L("Error: out of memory", "错误：内存不足");
+    case S5_PLG_ERR_RELOC: return S5_L("Error: file damaged", "错误：文件已损坏");
+    case S5_PLG_ERR_INIT:  return S5_L("Error: not started", "错误：无法启动");
+    default:               return S5_L("Error", "错误");
     }
 }
 
 static void ui_sys_fmt_global_summary(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
     ui_fmt_int(buf, max_len, (int32_t)g_plugin_ledger.loaded_count);
-    ui_strcat_lim(buf, " loaded", max_len);
+    ui_strcat_lim(buf, S5_L(" loaded", " 个已加载"), max_len);
 }
 
 static const char *const k_plg_onoff_labels[] = { "OFF", "ON" };
@@ -1960,8 +1950,8 @@ static void ui_sys_fmt_plg_switch(void *ctx, char *buf, uint32_t max_len) {
     uint8_t st = S5_PLG_UNLOADED;
     switch (s5_plugin_list_state((uint32_t)(uintptr_t)ctx, &st)) {
     case S5_PLG_LIST_ON:       ui_strcpy_lim(buf, "ON", max_len); break;
-    case S5_PLG_LIST_ON_NEXT:  ui_strcpy_lim(buf, "On at next power-on", max_len); break;
-    case S5_PLG_LIST_OFF_NEXT: ui_strcpy_lim(buf, "Off at next power-on", max_len); break;
+    case S5_PLG_LIST_ON_NEXT:  ui_strcpy_lim(buf, S5_L("ON at next power-on", "下次开机时开启"), max_len); break;
+    case S5_PLG_LIST_OFF_NEXT: ui_strcpy_lim(buf, S5_L("OFF at next power-on", "下次开机时关闭"), max_len); break;
     case S5_PLG_LIST_ERROR:    ui_strcpy_lim(buf, ui_plg_status_text(st), max_len); break;
     default:                   ui_strcpy_lim(buf, "OFF", max_len); break;
     }
@@ -1969,7 +1959,7 @@ static void ui_sys_fmt_plg_switch(void *ctx, char *buf, uint32_t max_len) {
 
 static void ui_sys_fmt_no_plg(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
-    ui_strcpy_lim(buf, g_plugin_ledger.list_found ? "Empty LIST.TXT" : "No LIST.TXT", max_len);
+    ui_strcpy_lim(buf, g_plugin_ledger.list_found ? S5_L("LIST.TXT is empty", "LIST.TXT 为空") : S5_L("No LIST.TXT", "没有 LIST.TXT"), max_len);
 }
 
 
@@ -1980,9 +1970,9 @@ static void ui_sys_on_save_cfg(void *ctx) {
     s5_ui_flush_diag_log();
 #endif
     if (rc >= 0)
-        s5_ui_toast("Settings saved to SD", 1500u);
+        s5_ui_toast(S5_L("Settings saved", "设置已保存"), 1500u);
     else
-        s5_ui_toast("Save failed: No SD card", 1500u);
+        s5_ui_toast(S5_L("Settings could not be saved", "设置无法保存"), 1500u);
 }
 
 static void ui_sys_reset_confirm_cb(void *ctx, int32_t btn_idx) {
@@ -1994,10 +1984,10 @@ static void ui_sys_reset_confirm_cb(void *ctx, int32_t btn_idx) {
 static void ui_sys_on_reset_defaults(void *ctx) {
     (void)ctx;
     static const S5UiDialogSpec dlg = {
-        .title       = "Reset Defaults",
-        .message     = "Reset all plugin settings\nto default values?",
-        .btn_left    = "Yes",
-        .btn_right   = "No",
+        .title       = S5_L("Reset Settings", "重置设置"),
+        .message     = S5_L("Reset all Luminol and\nplugin settings?", "是否重置 Luminol 和\n所有插件的设置？"),
+        .btn_left    = S5_L("Yes", "是"),
+        .btn_right   = S5_L("No", "否"),
         .default_btn = 1u,
         .on_result   = ui_sys_reset_confirm_cb,
     };
@@ -2025,8 +2015,8 @@ static const uint32_t k_bind_presets[] = {
 /* Native list picker: one label per preset (same text as the key table), plus a last entry that
  * starts key learning; any binding that is not a plain preset (learned key or combo) shows there. */
 static const char *const k_bind_labels[] = {
-    "未绑定", "对焦点键", "Fn1/删除返回", "前Fn2键", "DISP键", "AF ON", "录像键", "LVF切换",
-    "镜头Fn", "摇杆按", "ISO键", "WB键", "曝光补偿", "手柄Fn", "AF/MF(旧位)", "按下按键绑定…",
+    S5_L("Not assigned", "未分配"), S5_L("AF Mode Button", "AF 模式按钮"), S5_L("Delete / Fn1", "删除/Fn1"), S5_L("Fn2 (front)", "Fn2（机身前方）"), S5_L("DISP. Button", "DISP. 按钮"), "AF ON", S5_L("Video Rec. Button", "视频录制按钮"), S5_L("LVF Button", "LVF 按钮"),
+    S5_L("Lens Fn Button", "镜头Fn按钮"), S5_L("Press Joystick", "按操纵杆"), S5_L("ISO Button", "ISO 按钮"), S5_L("WB Button", "WB 按钮"), S5_L("Exposure Comp.", "曝光补偿"), S5_L("Grip Fn Button", "手柄Fn按钮"), S5_L("AF/MF (legacy)", "AF/MF（旧）"), S5_L("Press a button...", "按下按钮分配"),
 };
 #define K_BIND_LEARN_IDX K_BIND_PRESET_CNT
 _Static_assert(sizeof(k_bind_labels) / sizeof(k_bind_labels[0]) == K_BIND_PRESET_CNT + 1u,
@@ -2042,7 +2032,7 @@ static void ui_sys_on_key_learn_captured(void *ctx, const S5KeyCaptureInfo *cap)
     (void)ctx;
     s5_ui_close_dialog();
     if (!cap) {
-        s5_ui_toast("已取消按键绑定", 1200u);
+        s5_ui_toast(S5_L("Canceled", "已取消"), 1200u);
         return;
     }
     if (s_learn_target_act < 0)
@@ -2053,14 +2043,14 @@ static void ui_sys_on_key_learn_captured(void *ctx, const S5KeyCaptureInfo *cap)
         const S5KeyDesc *kd = s5_key_get_desc(cap->key_id);
         const S5KeyDesc *hd = (cap->hold_key_id != 0u) ? s5_key_get_desc(cap->hold_key_id) : 0;
         s_key_toast_buf[0] = '\0';
-        ui_strcat_lim(s_key_toast_buf, "已绑定: ", sizeof(s_key_toast_buf));
+        ui_strcat_lim(s_key_toast_buf, S5_L("Assigned: ", "已分配："), sizeof(s_key_toast_buf));
         if (hd && hd->label) {
             ui_strcat_lim(s_key_toast_buf, hd->label, sizeof(s_key_toast_buf));
             ui_strcat_lim(s_key_toast_buf, "+", sizeof(s_key_toast_buf));
         }
-        ui_strcat_lim(s_key_toast_buf, (kd && kd->label) ? kd->label : "按键", sizeof(s_key_toast_buf));
+        ui_strcat_lim(s_key_toast_buf, (kd && kd->label) ? kd->label : S5_L("Button", "按钮"), sizeof(s_key_toast_buf));
         if (s5_key_action_get_binding(s_learn_target_act, &bi) == S5_OK && bi.has_conflict)
-            ui_strcat_lim(s_key_toast_buf, "(冲突)", sizeof(s_key_toast_buf));
+            ui_strcat_lim(s_key_toast_buf, S5_L(" (in use)", "（已被占用）"), sizeof(s_key_toast_buf));
         s5_ui_toast(s_key_toast_buf, 1600u);
     }
 }
@@ -2069,13 +2059,13 @@ static void ui_sys_on_spy_captured(void *ctx, const S5KeyCaptureInfo *cap) {
     (void)ctx;
     s5_ui_close_dialog();
     if (!cap) {
-        s5_ui_toast("已退出按键监听", 1200u);
+        s5_ui_toast(S5_L("Button test ended", "按钮测试已结束"), 1200u);
         return;
     }
     const S5KeyDesc *kd = s5_key_get_desc(cap->key_id);
     s_key_toast_buf[0] = '\0';
-    ui_strcat_lim(s_key_toast_buf, "捕获: ", sizeof(s_key_toast_buf));
-    ui_strcat_lim(s_key_toast_buf, (kd && kd->label) ? kd->label : "未知", sizeof(s_key_toast_buf));
+    ui_strcat_lim(s_key_toast_buf, S5_L("Button: ", "按钮："), sizeof(s_key_toast_buf));
+    ui_strcat_lim(s_key_toast_buf, (kd && kd->label) ? kd->label : S5_L("Unknown", "未知"), sizeof(s_key_toast_buf));
     ui_strcat_lim(s_key_toast_buf, " ", sizeof(s_key_toast_buf));
     ui_append_hex8(s_key_toast_buf, sizeof(s_key_toast_buf), cap->mask);
     s5_ui_toast(s_key_toast_buf, 1800u);
@@ -2111,33 +2101,34 @@ static void ui_sys_fmt_action_binding(void *ctx, char *buf, uint32_t max_len) {
     S5KeyHandle ah = (S5KeyHandle)(intptr_t)ctx;
     S5KeyBindingInfo bi;
     if (s5_key_action_get_binding(ah, &bi) != S5_OK || bi.key_id == 0u) {
-        ui_strcpy_lim(buf, "未绑定", max_len);
+        ui_strcpy_lim(buf, S5_L("Not assigned", "未分配"), max_len);
         return;
     }
     buf[0] = '\0';
     if (bi.has_conflict)
-        ui_strcat_lim(buf, "[冲突]", max_len);
+        ui_strcat_lim(buf, S5_L("[In use] ", "[占用] "), max_len);
     if (bi.hold_key_id != 0u) {
         const S5KeyDesc *hd = s5_key_get_desc(bi.hold_key_id);
-        ui_strcat_lim(buf, (hd && hd->label) ? hd->label : "组合", max_len);
+        ui_strcat_lim(buf, (hd && hd->label) ? hd->label : S5_L("Combo", "组合键"), max_len);
         ui_strcat_lim(buf, "+", max_len);
     }
     const S5KeyDesc *kd = s5_key_get_desc(bi.key_id);
-    ui_strcat_lim(buf, (kd && kd->label) ? kd->label : "已绑定", max_len);
+    ui_strcat_lim(buf, (kd && kd->label) ? kd->label : S5_L("Assigned", "已分配"), max_len);
 }
 
 static void ui_sys_on_action_learn(void *ctx) {
     S5KeyHandle ah = (S5KeyHandle)(intptr_t)ctx;
     s_learn_target_act = ah;
     ui_strcpy_lim(s_key_learn_msg,
-                  "请按下要绑定的按键\n(支持按住修饰键组合)\n半按快门取消",
+                  S5_L("Press the button to assign.\nHold one for a combination.\nHalf-press shutter: cancel",
+                       "请按下要分配的按钮，\n可按住另一按钮组合。\n半按快门按钮取消"),
                   sizeof(s_key_learn_msg));
     S5UiDialogSpec dlg;
     uint8_t *dp = (uint8_t *)&dlg;
     for (uint32_t i = 0u; i < sizeof(dlg); ++i) dp[i] = 0u;
     dlg.title     = s5_key_action_get_label(ah);
     dlg.message   = s_key_learn_msg;
-    dlg.btn_left  = "取消";
+    dlg.btn_left  = S5_L("Cancel", "取消");
     dlg.on_result = ui_sys_on_key_learn_dlg_res;
     if (s5_key_learn_start(ui_sys_on_key_learn_captured, 0) == S5_OK)
         (void)s5_ui_show_dialog(&dlg);
@@ -2147,13 +2138,13 @@ static void ui_sys_fmt_spy_last(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
     S5KeyCaptureInfo cap;
     if (s5_key_get_last_capture(&cap) != S5_OK) {
-        ui_strcpy_lim(buf, "按SET捕获", max_len);
+        ui_strcpy_lim(buf, S5_L("Press SET", "按 SET 测试"), max_len);
         return;
     }
     const S5KeyDesc *kd = s5_key_get_desc(cap.key_id);
     char nbuf[12];
     buf[0] = '\0';
-    ui_strcat_lim(buf, (kd && kd->label) ? kd->label : "未知", max_len);
+    ui_strcat_lim(buf, (kd && kd->label) ? kd->label : S5_L("Unknown", "未知"), max_len);
     ui_strcat_lim(buf, " #", max_len);
     ui_fmt_int(nbuf, sizeof(nbuf), (int32_t)cap.key_id);
     ui_strcat_lim(buf, nbuf, max_len);
@@ -2162,12 +2153,13 @@ static void ui_sys_fmt_spy_last(void *ctx, char *buf, uint32_t max_len) {
 static void ui_sys_on_spy_start(void *ctx) {
     (void)ctx;
     ui_strcpy_lim(s_key_learn_msg,
-                  "按键监听模式已开启\n请按任意物理键查看定义\n半按快门取消",
+                  S5_L("Press any button to\nshow its name.\nHalf-press shutter: cancel",
+                       "请按任意按钮，\n即显示其名称。\n半按快门按钮取消"),
                   sizeof(s_key_learn_msg));
     static const S5UiDialogSpec dlg = {
-        .title     = "按键诊断监听",
+        .title     = S5_L("Button Test", "按钮测试"),
         .message   = s_key_learn_msg,
-        .btn_left  = "取消",
+        .btn_left  = S5_L("Cancel", "取消"),
         .on_result = ui_sys_on_key_learn_dlg_res,
     };
     if (s5_key_learn_start(ui_sys_on_spy_captured, 0) == S5_OK)
@@ -2190,14 +2182,14 @@ void s5_ui_finalize_boot(void) {
     /* Built-in top-level modules (flat Power Save Mode hierarchy — zero extra L2 click!):
      *   1. Plugin List  (lists every enabled/listed plugin in LIST.TXT; SET pops detail dialog)
      *   2. System Setup (UI Style / Save Settings / Reset Defaults / Active Plugins) */
-    S5UiHandle l1_plgs = s5_ui_add_l1_tab("Plugin List", S5_UI_FOURCC_SYS);
+    S5UiHandle l1_plgs = s5_ui_add_l1_tab(S5_L("Plugin List", "插件列表"), S5_UI_FOURCC_SYS);
     if (l1_plgs >= 0) {
         if (s5_plugin_list_count() == 0u) {
             static const S5UiItemSpec no_plg = {
                 .plugin_fourcc = S5_UI_FOURCC_SYS,
                 .item_id       = 0xF100u,
                 .kind          = S5_UI_INFO,
-                .label         = "No Plugins Enabled",
+                .label         = S5_L("No Plugins", "没有插件"),
                 .format_val    = ui_sys_fmt_no_plg,
             };
             (void)s5_ui_register_item(l1_plgs, &no_plg);
@@ -2217,13 +2209,13 @@ void s5_ui_finalize_boot(void) {
                 plg_row.get_val       = ui_sys_get_plg_switch;
                 plg_row.set_val       = ui_sys_set_plg_switch;
                 plg_row.format_val    = ui_sys_fmt_plg_switch;
-                plg_row.help          = "Off: unloads now and is not\nloaded at power-on; settings\nare kept. On: loads at the\nnext power-on.";
+                plg_row.help          = S5_L("OFF: unloaded at once, settings are kept. ON: loaded at the next power-on.", "OFF：立即卸载，设置保留。ON：下次开机时加载。");
                 (void)s5_ui_register_item(l1_plgs, &plg_row);
             }
         }
     }
 
-    S5UiHandle l1_keymap = s5_ui_add_l1_tab("按键映射", S5_UI_FOURCC_SYS);
+    S5UiHandle l1_keymap = s5_ui_add_l1_tab(S5_L("Button Assignment", "按钮分配"), S5_UI_FOURCC_SYS);
     if (l1_keymap >= 0) {
         uint32_t act_cnt = s5_key_action_count();
         if (act_cnt == 0u) {
@@ -2231,7 +2223,7 @@ void s5_ui_finalize_boot(void) {
                 .plugin_fourcc = S5_UI_FOURCC_SYS,
                 .item_id       = 0xF200u,
                 .kind          = S5_UI_INFO,
-                .label         = "暂无可绑定动作",
+                .label         = S5_L("No functions to assign", "没有可分配的功能"),
             };
             (void)s5_ui_register_item(l1_keymap, &no_act);
         } else {
@@ -2262,54 +2254,54 @@ void s5_ui_finalize_boot(void) {
             .kind          = S5_UI_ACTION,
             .flags         = S5_UI_FLAG_LIVE,
             .refresh_ms    = 200u,
-            .label         = "按键诊断监听",
+            .label         = S5_L("Button Test", "按钮测试"),
             .format_val    = ui_sys_fmt_spy_last,
             .on_action     = ui_sys_on_spy_start,
         };
         (void)s5_ui_register_item(l1_keymap, &spy_row);
     }
 
-    S5UiHandle l1_cfg = s5_ui_add_l1_tab("System Setup", S5_UI_FOURCC_SYS);
+    S5UiHandle l1_cfg = s5_ui_add_l1_tab(S5_L("System Setup", "系统设置"), S5_UI_FOURCC_SYS);
     if (l1_cfg >= 0) {
         static const char *const k_theme_labels[S5_UI_THEME_COUNT] = {
-            "S5 Sub-Page",
-            "Minimal",
+            S5_L("Standard", "标准"),
+            S5_L("Simple", "简洁"),
         };
         static const S5UiItemSpec sys_theme = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
             .item_id       = 0xF001u,
             .kind          = S5_UI_ENUM,
             .flags         = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label         = "UI Style",
+            .label         = S5_L("Menu Style", "菜单样式"),
             .enum_labels   = k_theme_labels,
             .enum_count    = S5_UI_THEME_COUNT,
             .get_val       = ui_sys_get_theme,
             .set_val       = ui_sys_set_theme,
-            .help          = "Select menu style:\nS5 Sub-Page or Minimal.",
+            .help          = S5_L("Selects how the Luminol menu looks.", "选择 Luminol 菜单的外观。"),
         };
         static const S5UiItemSpec sys_save = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
             .item_id       = 0xF002u,
             .kind          = S5_UI_ACTION,
-            .label         = "Save Settings",
+            .label         = S5_L("Save Settings", "保存设置"),
             .on_action     = ui_sys_on_save_cfg,
-            .help          = "Save all settings now to\ndual-slot A/B storage\non the SD card.",
+            .help          = S5_L("Saves all settings to the SD card now. They are also saved when the menu is closed.", "立即将所有设置保存到 SD 卡。关闭菜单时也会自动保存。"),
         };
         static const S5UiItemSpec sys_reset = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
             .item_id       = 0xF003u,
             .kind          = S5_UI_ACTION,
-            .label         = "Reset Defaults",
+            .label         = S5_L("Reset Settings", "重置设置"),
             .on_action     = ui_sys_on_reset_defaults,
-            .help          = "Restore all Luminol and\nplugin settings back to\nfactory defaults.",
+            .help          = S5_L("Resets all Luminol and plugin settings to the defaults.", "将 Luminol 和所有插件的设置恢复为默认值。"),
         };
         static const S5UiItemSpec sys_cnt = {
             .plugin_fourcc = S5_UI_FOURCC_SYS,
             .item_id       = 0xF004u,
             .kind          = S5_UI_INFO,
-            .label         = "Active Plugins",
+            .label         = S5_L("Loaded Plugins", "已加载插件"),
             .format_val    = ui_sys_fmt_global_summary,
-            .help          = "Shows loaded .s5p count\nversus total plugins in\nA:\\MODS\\LIST.TXT.",
+            .help          = S5_L("Number of plugins that are running now.", "当前正在运行的插件数量。"),
         };
         (void)s5_ui_register_item(l1_cfg, &sys_theme);
         (void)s5_ui_register_item(l1_cfg, &sys_save);

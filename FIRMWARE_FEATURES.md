@@ -118,7 +118,7 @@ Offset  Size  Field          说明
 
 排障要点：
 
-- `A:\S5_DK.LOG` 的 `plg=` 是**实际加载数**，`ui=` 是已用条目数；`ui` 触顶即为该症状。
+- `A:\S5_DK.LOG`（仅启动异常时写卡；正常启动用 DevLink `log` 查看同一内容）的 `plg=` 是**实际加载数**，`ui=` 是已用条目数；`ui` 触顶即为该症状。
 - `A:\S5_UI.LOG` 的 `plg list=` 段给出逐插件 `st`/`rc`；`st=6` + `rc=-11/-12` 指向 UI 注册失败。
 - 回归由 `python3 tools/run_qemu_suite.py --only allplg`（`tools/test_all_plugins_qemu.py`）守护：一次性从单个 `LIST.TXT` 加载全部内置插件，断言 `failed=0` 且竞技场用量在预算内。
 

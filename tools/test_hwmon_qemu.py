@@ -132,7 +132,7 @@ def main() -> None:
 
             def pct() -> int | None:
                 s = call(fn_pct)
-                return None if s == "--" else int(s.replace("约 ", "").rstrip("%"))
+                return None if s == "--" else int(s.replace("~", "").rstrip("%"))
 
             # 2. curve points (ROM 0x063194C0): a 31 s gap before each read restarts from the raw value
             for v10, want in ((840, 100), (850, 100), (804, 80), (773, 60), (757, 50), (742, 40), (712, 20), (676, 5), (656, 0), (640, 0)):
@@ -262,12 +262,12 @@ def main() -> None:
             tick(100_000)                     # first heartbeat only arms the 5 s check
             assert shots() == "--"
             tick(105_000)
-            assert shots() == "0 张" and r32(sym("s_base")) == 500 and r32(sym("s_vmin")) == 800
+            assert shots() == "0 shots" and r32(sym("s_base")) == 500 and r32(sym("s_vmin")) == 800
             assert g.rmem(sym("s_dirty"), 1) == b"\x00", "first-run baseline must be saved"
             log = g.rmem(0x07202050, 4096).replace(b"\x00", b"").decode("utf-8", "replace")
             assert "[hwmon] first run: shot count starts" in log
             setcnt(512)
-            assert shots() == "12 张"
+            assert shots() == "12 shots"
             # a shot just now blocks saving; recording blocks saving
             t = 115_000
             setv(780)
@@ -285,17 +285,17 @@ def main() -> None:
             g.wmem(sym("s_base"), struct.pack("<I", 0)); g.wmem(sym("s_vmin"), struct.pack("<I", 0))
             setv(800); power_on()
             tick(t); tick(t + 5_000); t += 20_000
-            assert r32(sym("s_base")) == 500 and r32(sym("s_vmin")) == 780 and shots() == "13 张", shots()
+            assert r32(sym("s_base")) == 500 and r32(sym("s_vmin")) == 780 and shots() == "13 shots", shots()
             # power on after a charge (+0.40 V): count restarts
             setv(820); power_on()
             tick(t); tick(t + 5_000); t += 20_000
-            assert r32(sym("s_base")) == 513 and shots() == "0 张"
+            assert r32(sym("s_base")) == 513 and shots() == "0 shots"
             log = g.rmem(0x07202050, 4096).replace(b"\x00", b"").decode("utf-8", "replace")
             assert "[hwmon] charge detected: shot count restarts" in log
             # counter below the baseline (counter reset) restarts too
             setcnt(3); setv(820); power_on()
             tick(t); tick(t + 5_000)
-            assert r32(sym("s_base")) == 3 and shots() == "0 张"
+            assert r32(sym("s_base")) == 3 and shots() == "0 shots"
             n_pass += 1
             print("[PASS] Test 8 (photos since charge: KV baseline, vmin tracking/saving, charge detection at power-on)")
 

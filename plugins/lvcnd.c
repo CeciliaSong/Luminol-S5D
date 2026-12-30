@@ -558,8 +558,8 @@ static int hook_all(const S5CoreApi *api) {
 
 /* ========================= UI ========================= */
 
-static const char *const MODE_LABELS[] = { "取较亮(原厂)", "平均(Live ND)" };
-static const char *const NA_LABELS[]   = { "未启用(固件不匹配)" };
+static const char *const MODE_LABELS[] = { S5_L("Lighten (stock)", "取较亮（原厂）"), S5_L("Average (Live ND)", "平均（Live ND）") };
+static const char *const NA_LABELS[]   = { S5_L("Off: firmware mismatch", "固件版本不符，未启用") };
 
 static int32_t get_mode(void *ctx) { (void)ctx; return s_fw_ok ? s_mode : 0; }
 static void set_mode(void *ctx, int32_t v) {
@@ -590,16 +590,17 @@ int s5_plugin_init(const S5CoreApi *api) {
         s_fw_ok = 0u;
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("实时视图合成", FOURCC_LVCN);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Live View Composite", "实时视图合成"), FOURCC_LVCN);
     if (l1 < 0) return -10;
 
     static S5UiItemSpec item = {
             .plugin_fourcc = FOURCC_LVCN, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "合成方式",
+            .label = S5_L("Composite Method", "合成方式"),
             .enum_labels = MODE_LABELS, .enum_count = 2u,
             .ctx = 0, .get_val = get_mode, .set_val = set_mode,
-            .help = "每张等权平均，JPEG 和 RAW 都是平均结果。平均 N 张就是 ND N，没有预设档位",
+            .help = S5_L("Average: all shots are averaged, in JPEG and RAW. N shots work like an ND N filter.",
+                         "平均：所有照片等权平均，JPEG 和 RAW 均生效。N 张相当于 ND N 滤镜。"),
     };
     if (!s_fw_ok) {
         item.enum_labels = NA_LABELS;

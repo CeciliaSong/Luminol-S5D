@@ -128,12 +128,12 @@ static const AstroPrint s_prints[] = {
 };
 
 static const char *const k_mode_opts[] = {
-    "关闭", "2帧星点校准", "3轴星轨跟踪", "演示: X轴", "演示: Y轴", "演示: Roll轴"
+    "OFF", S5_L("2-Shot Calibration", "2 张星点校准"), S5_L("3-Axis Tracking", "3 轴星空追踪"), S5_L("Demo: X Axis", "演示：X 轴"), S5_L("Demo: Y Axis", "演示：Y 轴"), S5_L("Demo: Roll Axis", "演示：旋转轴")
 };
 
 static const uint32_t k_bulb_sec[] = { 30u, 60u, 90u, 120u, 180u, 240u, 300u, 420u, 600u, 900u };
 static const char *const k_bulb_opts[] = {
-    "30秒", "60秒", "90秒", "120秒", "180秒", "240秒", "300秒", "420秒", "600秒", "900秒"
+    S5_L("30 sec.", "30 秒"), S5_L("60 sec.", "60 秒"), S5_L("90 sec.", "90 秒"), S5_L("120 sec.", "120 秒"), S5_L("180 sec.", "180 秒"), S5_L("240 sec.", "240 秒"), S5_L("300 sec.", "300 秒"), S5_L("420 sec.", "420 秒"), S5_L("600 sec.", "600 秒"), S5_L("900 sec.", "900 秒")
 };
 
 static const uint32_t k_margin_pct[] = { 70u, 80u, 85u, 95u };
@@ -142,14 +142,14 @@ static const char *const k_margin_opts[] = {
 };
 
 static const char *const k_stroke_opts[] = {
-    "高精度(0x11)", "大行程(0x06)"
+    S5_L("High Precision", "高精度"), S5_L("Long Travel", "大行程")
 };
 
 /* Axis sign presets relative to DC-S5D hardware-calibrated cancellation (-X, +Y, +Roll):
  * bit0=flipX, bit1=flipY, bit2=flipRoll */
 static const uint8_t k_sign_masks[] = { 0u, 1u, 2u, 3u, 4u, 7u };
 static const char *const k_sign_opts[] = {
-    "默认(S5已标定)", "反转X", "反转Y", "反转XY", "反转Roll", "全反转"
+    S5_L("Default", "默认"), S5_L("Invert X", "反转 X"), S5_L("Invert Y", "反转 Y"), S5_L("Invert X/Y", "反转 X/Y"), S5_L("Invert Roll", "反转旋转轴"), S5_L("Invert All", "全部反转")
 };
 
 typedef uint32_t (*bis_tx_fn)(uint32_t op, uint32_t a1, uint32_t a2, uint32_t a3);
@@ -237,6 +237,7 @@ static uint8_t        s_tmax_axis;
 
 static char *p_str(char *p, char *end, const char *s)
 {
+    s = s5_tr(s);
     while (*s && p < end) *p++ = *s++;
     return p;
 }
@@ -776,7 +777,7 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
 
     if (n < 2u) {
         if (s_api->ui_toast)
-            s_api->ui_toast("未检测到足够星点，请对准星空重试", 2200u);
+            s_api->ui_toast(S5_L("Not enough stars. Shoot again.", "星点不足，请对准星空重拍"), 2200u);
         return;
     }
 
@@ -790,7 +791,7 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
         s_cal_stage = 1u;
         astro_dyn_ols_reset(&s_dyn_ols);
         if (s_api->ui_toast)
-            s_api->ui_toast("校准 1/2 完成，请间隔数秒拍第 2 张", 2400u);
+            s_api->ui_toast(S5_L("1/2 done. Wait a few sec., shoot 2", "1/2 完成，数秒后拍摄第 2 张"), 2400u);
         return;
     }
 
@@ -812,11 +813,11 @@ static void astro_on_photo(void *ctx, S5PhotoPass *pass)
         if (s_api->ui_invalidate)     s_api->ui_invalidate();
         log_msg("CAL_OK", s_cal.vx_nm_s, s_cal.vy_nm_s, s_cal.omega_udeg_s);
         if (s_api->ui_toast)
-            s_api->ui_toast("3轴星轨校准完成，已自动就绪！", 2600u);
+            s_api->ui_toast(S5_L("Calibration completed", "校准完成"), 2600u);
     } else {
         log_msg("CAL_FAIL", rc, (int32_t)dt_ms, (int32_t)n);
         if (s_api->ui_toast)
-            s_api->ui_toast("星点匹配失败，请保持机位稳定重拍", 2400u);
+            s_api->ui_toast(S5_L("No match. Keep still, shoot again", "星点匹配失败，请勿移动相机重拍"), 2400u);
     }
 }
 
@@ -844,11 +845,11 @@ static void set_mode(void *ctx, int32_t v)
     (void)ctx;
     if (v < MODE_OFF || v > MODE_DEMO_ROLL) v = MODE_OFF;
     if (s_trk_state != TRK_IDLE) {
-        if (s_api->ui_toast) s_api->ui_toast("曝光结束后再切换", 1800u);
+        if (s_api->ui_toast) s_api->ui_toast(S5_L("Change this after the exposure", "请在曝光结束后更改"), 1800u);
         return;
     }
     if (v == MODE_TRACK && !s_cal.valid) {
-        if (s_api->ui_toast) s_api->ui_toast("请先完成「2帧星点校准」", 2000u);
+        if (s_api->ui_toast) s_api->ui_toast(S5_L("Do the 2-Shot Calibration first", "请先完成 2 张星点校准"), 2000u);
         return;
     }
     s_mode = v;
@@ -929,10 +930,10 @@ static void fmt_status(void *ctx, char *dst, uint32_t cap)
     if (!dst || cap == 0u) return;
     char *p = dst, *end = dst + cap - 1u;
     if (!s_fw_ok) {
-        p = p_str(p, end, "未启用(固件不匹配)");
+        p = p_str(p, end, S5_L("Off: firmware mismatch", "固件版本不符，未启用"));
     } else if (s_trk_state == TRK_ACTIVE) {
         uint32_t elap_s = (*(const volatile uint32_t *)(uintptr_t)VA_TICK_MS - s_t_ramp0) / 1000u;
-        p = p_str(p, end, s_in_lvc ? "LVC跟踪 " : "跟踪中 ");
+        p = p_str(p, end, s_in_lvc ? S5_L("Tracking (LVC) ", "合成追踪中 ") : S5_L("Tracking ", "追踪中 "));
         p = p_int(p, end, (int32_t)elap_s);
         p = p_str(p, end, "s");
         if (s_in_lvc && s_lvc_subframes > 0u) {
@@ -940,21 +941,21 @@ static void fmt_status(void *ctx, char *dst, uint32_t cap)
             p = p_int(p, end, (int32_t)s_lvc_subframes);
         }
     } else if (s_mode == MODE_CAL) {
-        p = p_str(p, end, (s_cal_stage == 0u) ? "校准中: 请拍第 1 张" : "校准中: 请拍第 2 张");
+        p = p_str(p, end, (s_cal_stage == 0u) ? S5_L("Calibration: take shot 1", "校准中：请拍摄第 1 张") : S5_L("Calibration: take shot 2", "校准中：请拍摄第 2 张"));
     } else if (s_cal.valid) {
-        p = p_str(p, end, "已校准 ");
+        p = p_str(p, end, S5_L("Calibrated: ", "已校准 "));
         p = p_int(p, end, (int32_t)s_cal.inliers);
-        p = p_str(p, end, "星 残差");
+        p = p_str(p, end, S5_L(" stars, err. ", " 颗星 误差 "));
         p = p_int(p, end, (int32_t)((s_cal.residual_q4 * 10u) / 16u) / 10);
         if (p < end) *p++ = '.';
         p = p_int(p, end, (int32_t)((s_cal.residual_q4 * 10u) / 16u) % 10);
         p = p_str(p, end, "px");
     } else if (is_demo_mode(s_mode)) {
-        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? "演示就绪(X轴)"
-                        : (s_mode == MODE_DEMO_Y) ? "演示就绪(Y轴)"
-                                                  : "演示就绪(Roll轴)");
+        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? S5_L("Demo ready (X)", "演示就绪（X 轴）")
+                        : (s_mode == MODE_DEMO_Y) ? S5_L("Demo ready (Y)", "演示就绪（Y 轴）")
+                                                  : S5_L("Demo ready (Roll)", "演示就绪（旋转轴）"));
     } else {
-        p = p_str(p, end, "待机 (未校准)");
+        p = p_str(p, end, S5_L("Not calibrated", "未校准"));
     }
     *p = '\0';
 }
@@ -966,9 +967,9 @@ static void fmt_tmax(void *ctx, char *dst, uint32_t cap)
     if (!dst || cap == 0u) return;
     char *p = dst, *end = dst + cap - 1u;
     if (s_cal.valid) {
-        static const char *const k_lim[4] = { "上限", "X受限", "Y受限", "Roll受限" };
+        static const char *const k_lim[4] = { S5_L("max.", "上限"), S5_L("X limit", "X 轴"), S5_L("Y limit", "Y 轴"), S5_L("Roll limit", "旋转轴") };
         p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
-        p = p_str(p, end, "秒 (");
+        p = p_str(p, end, S5_L(" sec. (", " 秒 ("));
         p = p_str(p, end, k_lim[s_tmax_axis & 3u]);
         p = p_str(p, end, ")");
     } else {
@@ -1098,9 +1099,9 @@ static void draw_travel(int32_t x, int32_t y, int32_t w, uint32_t now, int night
         p = p_int(p, end, pos / 10);
         p = p_str(p, end, "%  ");
         if (dt >= span) {
-            p = p_str(p, end, "行程结束");
+            p = p_str(p, end, S5_L("End of travel", "行程结束"));
         } else {
-            p = p_str(p, end, r.demo ? "剩余 " : "距限 ");
+            p = p_str(p, end, r.demo ? S5_L("Left ", "剩余 ") : S5_L("Left ", "剩余 "));
             p = p_int(p, end, (int32_t)((left + 999u) / 1000u));
             p = p_str(p, end, "s");
         }
@@ -1211,31 +1212,31 @@ static void astro_hud_render(void *ctx, int32_t vp_w, int32_t vp_h)
         }
     } else if (s_mode == MODE_CAL) {
         if (s_cal_stage == 0u) {
-            p = p_str(p, end, "ASTRO  校准 1/2 · 对准星空拍第 1 张");
+            p = p_str(p, end, S5_L("ASTRO  Cal. 1/2: aim at stars, take shot 1", "ASTRO  校准 1/2：对准星空拍摄第 1 张"));
         } else {
             uint32_t dt_s = (now - s_cal_t1_ms) / 1000u;
             if (dt_s < 5u) {
-                p = p_str(p, end, "ASTRO  校准 2/2 · 勿动机位 等5s (");
+                p = p_str(p, end, S5_L("ASTRO  Cal. 2/2: do not move, wait 5s (", "ASTRO  校准 2/2：请勿移动，等待 5s ("));
                 p = p_int(p, end, (int32_t)dt_s);
                 p = p_str(p, end, "s)");
             } else {
                 tx_col = S5_UI_COL_AMBER;
-                p = p_str(p, end, "ASTRO  校准 2/2 · 可拍第 2 张 (");
+                p = p_str(p, end, S5_L("ASTRO  Cal. 2/2: take shot 2 (", "ASTRO  校准 2/2：请拍摄第 2 张 ("));
                 p = p_int(p, end, (int32_t)dt_s);
                 p = p_str(p, end, "s)");
             }
         }
     } else if (s_mode == MODE_TRACK && s_cal.valid) {
-        static const char *const k_lim[4] = { "上限", "X", "Y", "Roll" };
-        p = p_str(p, end, "ASTRO  就绪 · 最长");
+        static const char *const k_lim[4] = { S5_L("max.", "上限"), "X", "Y", "Roll" };
+        p = p_str(p, end, S5_L("ASTRO  Ready, max. ", "ASTRO  就绪 最长 "));
         p = p_int(p, end, (int32_t)(s_tmax_ms / 1000u));
         p = p_str(p, end, "s (");
         p = p_str(p, end, k_lim[s_tmax_axis & 3u]);
         p = p_str(p, end, ")");
     } else if (is_demo_mode(s_mode)) {
-        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? "ASTRO  演示: X轴"
-                        : (s_mode == MODE_DEMO_Y) ? "ASTRO  演示: Y轴"
-                                                  : "ASTRO  演示: Roll轴");
+        p = p_str(p, end, (s_mode == MODE_DEMO_X) ? S5_L("ASTRO  Demo: X axis", "ASTRO  演示：X 轴")
+                        : (s_mode == MODE_DEMO_Y) ? S5_L("ASTRO  Demo: Y axis", "ASTRO  演示：Y 轴")
+                                                  : S5_L("ASTRO  Demo: Roll axis", "ASTRO  演示：旋转轴"));
     } else {
         return;
     }
@@ -1370,78 +1371,82 @@ int s5_plugin_init(const S5CoreApi *api)
             (void)api->ui_set_hud_visible(s_hud_h, 0);
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("赤道仪", FOURCC_ASTR);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Star Tracking", "星空追踪"), FOURCC_ASTR);
     if (l1 < 0) return -10;
 
     static const S5UiItemSpec items[] = {
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 1u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "运行模式",
+            .label = S5_L("Tracking Mode", "追踪模式"),
             .ctx = 0, .get_val = get_mode, .set_val = set_mode,
             .enum_labels = k_mode_opts, .enum_count = (uint8_t)COUNT_OF(k_mode_opts),
-            .help = "宾得式 3 轴 (X/Y/Roll) 机身防抖赤道仪（免 GPS/指南针）\n"
-                    "先选「2帧星点校准」间隔数秒拍 2 张，完成后自动进入「3轴星轨跟踪」",
+            .help = S5_L("Moves the sensor to follow the stars. Run 2-Shot Calibration first: 2 shots a few sec. apart.",
+                         "移动感光元件以追踪星空。请先选择 2 张星点校准，间隔数秒拍摄 2 张。"),
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 6u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "行程模式",
+            .label = S5_L("Travel Mode", "行程模式"),
             .ctx = 0, .get_val = get_stroke, .set_val = set_stroke,
             .enum_labels = k_stroke_opts, .enum_count = (uint8_t)COUNT_OF(k_stroke_opts),
-            .help = "大行程(0x06，默认): 中心串扰<0.15%，3.6倍大行程(±1.14mm/±0.89°)，适合中长焦与LVC\n"
-                    "高精度(0x11): 1/4微步行程(±0.30mm/±0.26°)，适合广角精细微步",
+            .help = S5_L("Long Travel: for telephoto and Live View Composite. High Precision: for wide-angle.",
+                         "大行程：适合长焦和实时视图合成。高精度：适合广角。"),
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 2u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "B门预设时长",
+            .label = S5_L("Planned Bulb Time", "B 门预计时长"),
             .ctx = 0, .get_val = get_bulb, .set_val = set_bulb,
             .enum_labels = k_bulb_opts, .enum_count = (uint8_t)COUNT_OF(k_bulb_opts),
-            .help = "仅在 B 门下用于计算居中预偏移（普通 M 档自动读取机身快门）",
+            .help = S5_L("Used to center the travel in Bulb. In M mode the shutter speed is used.",
+                         "仅用于 B 门，以使行程居中。M 模式下自动使用快门速度。"),
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 3u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "行程安全余量",
+            .label = S5_L("Travel Limit", "行程上限"),
             .ctx = 0, .get_val = get_margin, .set_val = set_margin,
             .enum_labels = k_margin_opts, .enum_count = (uint8_t)COUNT_OF(k_margin_opts),
-            .help = "限制 CMOS 相对实测安全物理行程的最大使用比例",
+            .help = S5_L("Largest share of the sensor's measured travel that may be used.",
+                         "可使用的感光元件实测行程的最大比例。"),
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 4u, .kind = S5_UI_ENUM,
             .flags = S5_UI_FLAG_PERSIST,
-            .label = "轴向极性",
+            .label = S5_L("Axis Direction", "轴方向"),
             .ctx = 0, .get_val = get_sign, .set_val = set_sign,
             .enum_labels = k_sign_opts, .enum_count = (uint8_t)COUNT_OF(k_sign_opts),
-            .help = "默认已按 S5D 真机实测标定 (-X/+Y/+Roll)，一般无需修改",
+            .help = S5_L("Default is calibrated on the DC-S5D. Usually no change is needed.",
+                         "默认值已在 DC-S5D 实机校准，通常无需更改。"),
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 9u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "长曝光倒计时",
+            .label = S5_L("Exposure Countdown", "长时间曝光倒计时"),
             .ctx = 0, .get_val = get_longexp, .set_val = set_longexp,
-            .help = "单帧 ≥3秒 长曝光时按原厂降噪风格全黑屏居中显示暗灰剩余秒数（关闭赤道仪也生效）",
+            .help = S5_L("Shows the remaining time during exposures of 3 sec. or longer. Also works with tracking OFF.",
+                         "曝光 3 秒以上时显示剩余时间，关闭星空追踪时也有效。"),
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 5u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "状态",
+            .label = S5_L("Status", "状态"),
             .format_val = fmt_status,
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 7u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_HIGHLIGHT_ON | S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "最长曝光",
+            .label = S5_L("Max. Exposure", "最长曝光时间"),
             .format_val = fmt_tmax,
         },
         {
             .plugin_fourcc = FOURCC_ASTR, .item_id = 8u, .kind = S5_UI_INFO,
             .flags = S5_UI_FLAG_LIVE,
             .refresh_ms = 500u,
-            .label = "行程/速率",
+            .label = S5_L("Travel / Rate", "行程/速度"),
             .format_val = fmt_budget,
         },
     };

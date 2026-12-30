@@ -344,7 +344,7 @@ static void sf_on_deinit(void) {
     }
 }
 
-static const char *const NA_LABELS[] = { "未启用(固件不匹配)" };
+static const char *const NA_LABELS[] = { S5_L("Off: firmware mismatch", "固件版本不符，未启用") };
 
 static int32_t get_on(void *ctx) { (void)ctx; return s_fw_ok ? s_on : 0; }
 static void set_on(void *ctx, int32_t v) {
@@ -371,14 +371,15 @@ int s5_plugin_init(const S5CoreApi *api) {
         s_fw_ok = 0u;
     }
 
-    S5UiHandle l1 = api->ui_add_l1_tab("格式化", FOURCC_SFMT);
+    S5UiHandle l1 = api->ui_add_l1_tab(S5_L("Format", "格式化"), FOURCC_SFMT);
     if (l1 < 0) return -10;
     static S5UiItemSpec item = {
             .plugin_fourcc = FOURCC_SFMT, .item_id = 1u, .kind = S5_UI_TOGGLE,
             .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-            .label = "格式化时保留 Luminol 文件",
+            .label = S5_L("Keep Luminol on Format", "格式化时保留 Luminol"),
             .ctx = 0, .get_val = get_on, .set_val = set_on,
-            .help = "相机菜单「格式化」只删除照片和视频（DCIM），保留 Luminol 内核、插件、LUT 和设置；关闭则恢复原厂完整格式化",
+            .help = S5_L("Format deletes only photos and videos and keeps Luminol. OFF: full format.",
+                         "格式化时仅删除照片和视频，保留 Luminol、插件和设置。OFF：完整格式化。"),
     };
     if (!s_fw_ok) {
         item.kind = S5_UI_ENUM;

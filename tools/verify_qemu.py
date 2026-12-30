@@ -1793,10 +1793,10 @@ def main() -> None:
             osd_ready = g.rmem(0x0B1C3D6C, 4)
             g.wmem(0x0B1C3D6C, struct.pack("<I", 1))
             for lang_id, locale, label, value in (
-                (1, "en", "UI Style", "S5 Sub-Page"),
-                (6, "zh_cn", "界面风格", "S5 原生子页"),
-                (7, "zh_tw", "UI Style", "S5 Sub-Page"),
-                (0, "ja", "UI Style", "S5 Sub-Page"),
+                (1, "en", "Menu Style", "Standard"),
+                (6, "zh_cn", "菜单样式", "标准"),
+                (7, "zh_tw", "Menu Style", "Standard"),
+                (0, "ja", "Menu Style", "Standard"),
             ):
                 g.wmem(0x0B1C3D68, bytes([lang_id]))
                 text_draws.clear()
@@ -1882,17 +1882,17 @@ def main() -> None:
             dispatch_input(touch_down, 180, 200)
             drain_touch()
             touch_frame()
-            assert "Luminol" in text_draws and "LUT强度" not in text_draws, text_draws
+            assert "Luminol" in text_draws and "LUT Strength" not in text_draws, text_draws
             assert canvas.fb[200, 40, 0] > 0.8 and canvas.fb[200, 40, 1] > 0.5, "Row 1 should highlight on DOWN"
             dispatch_input(touch_move, 180, 120)
             drain_touch()
             touch_frame()
-            assert "Luminol" in text_draws and "LUT强度" not in text_draws, text_draws
+            assert "Luminol" in text_draws and "LUT Strength" not in text_draws, text_draws
             assert canvas.fb[120, 40, 0] > 0.8 and canvas.fb[200, 40, 0] < 0.2, "Highlight should follow drag to Row 0"
             dispatch_input(touch_up, 180, 120)
             drain_touch()
             touch_frame()
-            assert "LUT强度" in text_draws, text_draws
+            assert "LUT Strength" in text_draws, text_draws
             # Drag off row before UP cancels activation cleanly.
             dispatch_input(touch_down, 180, 280)
             drain_touch()
@@ -1923,13 +1923,13 @@ def main() -> None:
             g.wmem(0x0B14BFC0, struct.pack("<I", 1))
             touch(180, 120)
             touch_frame()
-            assert "S5 Sub-Page" in text_draws and "Minimal" not in text_draws, text_draws
+            assert "Standard" in text_draws and "Simple" not in text_draws, text_draws
             g.wmem(0x0B14BFC0, struct.pack("<I", 0))
             render_display(True)  # EVF 1024x768 viewport with disp_idx==0
             touch(180, 120)
             render_display(False)
             touch_frame()
-            assert "S5 Sub-Page" in text_draws and "Minimal" not in text_draws, text_draws
+            assert "Standard" in text_draws and "Simple" not in text_draws, text_draws
             touch(180, 120)  # UI Style.
             touch_frame()
             touch(780, 200)  # Minimal (row 1).
