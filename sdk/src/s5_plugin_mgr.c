@@ -388,6 +388,12 @@ static int plg_load_one(uint8_t drive_idx, uint8_t slot_idx, const char *name,
     s_loading_slot = -1;
     rec->init_rc = rc;
     if (rc != 0) {
+        /* P0-05: invoke registered deinit() rollback before tearing down hooks/UI/heap */
+        if (s_slot_meta[slot_idx].deinit_fn) {
+            s5_plugin_deinit_fn fn = s_slot_meta[slot_idx].deinit_fn;
+            s_slot_meta[slot_idx].deinit_fn = 0;
+            fn();
+        }
         s5_key_release_owner((int32_t)slot_idx);
         s5_photo_release_owner((int32_t)slot_idx);
         (void)s5_hook_remove_owner((int32_t)slot_idx);
@@ -450,10 +456,10 @@ int s5_plugin_mgr_load_list(void) {
         }
     }
 
-    /* STRICT EXPLICIT-ONLY: No LIST.TXT -> load 0 plugins & prune all non-system mod data! */
+    /* P0-02: Missing/unreadable LIST.TXT must NEVER erase saved A/B KV slots!
+     * Preserve existing KV on transient SD mount/read failures. */
     if (found_drv < 0) {
         g_plugin_ledger.list_found = 0u;
-        (void)s5_kv_prune_disabled(0, 0u);
         return 0;
     }
 
@@ -600,8 +606,10 @@ static int plg_unload_slot_internal(uint32_t slot, int keep_mem_reservation) {
             s5_yield_ms(2u);
         }
         if (s5_ui_is_rendering() || s5_ui_is_cb_active()) {
+            /* P0-01: Retain arena & heap reservation if callback is still in flight;
+             * never zero or reuse executable memory while a caller may still be inside it. */
             m->active = 0u;
-            rec->status = S5_PLG_UNLOADED;
+            rec->status = S5_PLG_ERR_INIT;
             plg_recalc_ledger_counts();
             s5_ui_invalidate();
             return S5_ERR_INVAL;

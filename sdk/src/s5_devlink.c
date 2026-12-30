@@ -704,6 +704,12 @@ void s5_devlink_init(void) {
     s5_devlink_poll_heal();
 }
 
+void s5_devlink_abort_streams_ram_only(void) {
+    /* P0-04: Pure RAM stream abort for late dram_sleep power-off (zero SD FS calls). */
+    s_wr_open = 0u;
+    s_wr_fd   = 0u;
+}
+
 void s5_devlink_shutdown(void) {
     dl_close_wr_stream();
     if (s_hk_ptp != S5_HOOK_INVALID_ID) {

@@ -58,6 +58,9 @@
 #define SHOT_LVC_RUN      0x0800u
 #define VA_TICK_MS        0x08AB6394u /* 1 ms RTOS tick (s5_prof.h) */
 #define TICK_MS()         (*(const volatile uint32_t *)(uintptr_t)VA_TICK_MS)
+#define VA_PB3_MAGIC      0x07707000u /* "LOAD" when 07_postboot3 is resident */
+#define VA_PB3_EXIF_EXP   0x07805014u /* TIFF 0x829A ExposureTime writer in 07_postboot3 */
+#define PB3_EXIF_EXP_PRO  0x41F0E92Du /* push.w {r4, r5, r6, r7, r8, lr} */
 
 #define COUNT_OF(a)       (sizeof(a) / sizeof((a)[0]))
 
@@ -66,7 +69,7 @@ typedef struct { uint32_t va; uint8_t n; uint16_t hw[6]; } LvPrint;
 static const LvPrint s_prints[] = {
     { CS_LEAF,      4u, { 0xF7FFu, 0xFF34u, 0xF89Au, 0x0000u } },
     { CS_DISPATCH,  4u, { 0xF000u, 0xF908u, 0xF106u, 0x0018u } },
-    { CS_SEL_A,     4u, { 0xF055u, 0xF95Eu, 0xE000u, 0x4630u } },
+    { CS_SEL_A + 4u, 2u, { 0xE000u, 0x4630u } }, /* post-BL: load-order independent with astro.s5p */
     { CS_SEL_B,     4u, { 0xF055u, 0xF82Bu, 0xE000u, 0x4640u } },
     { VA_LEAF,      6u, { 0xB5F0u, 0x2300u, 0x8804u, 0xF3C4u, 0x050Du, 0x880Cu } },  /* 14-bit fields */
     { VA_LEAF_LOOP, 6u, { 0x3010u, 0x3110u, 0x3210u, 0x2B08u, 0xF4FFu, 0xAF4Du } },  /* 8 x 16 B */
@@ -74,12 +77,19 @@ static const LvPrint s_prints[] = {
 };
 
 typedef uint32_t (*fn4_t)(uint32_t, uint32_t, uint32_t, uint32_t);
+typedef uint32_t (*exif_exp_fn_t)(void *a0, uint32_t a1, void *a2, void *a3, uint32_t field_off);
 
 static const S5CoreApi *s_api = 0;
 static uint8_t  s_fw_ok = 0u;
 static S5HookId s_ids[4];
 static uint32_t s_nids = 0u;
 static fn4_t    s_next_leaf, s_next_disp, s_next_sel_a, s_next_sel_b;
+static S5HookId s_hk_exif_exp = S5_HOOK_INVALID_ID;
+static exif_exp_fn_t s_next_exif_exp = 0;
+static volatile uint32_t s_exif_frames = 0u;   /* Mean frame count N to multiply into EXIF 0x829A */
+static volatile uint32_t s_exif_until_ms = 0u; /* Auto-expire window so normal shots are never touched */
+static volatile uintptr_t s_exif_meta = 0u;    /* Bound metadata instance for this LVC composite */
+static volatile uint32_t s_exif_lock = 0u;     /* Serializes temporary *slot RMW across cores */
 
 static int32_t  s_mode = 0;                 /* menu: 0 = stock lighten, 1 = mean */
 static volatile uint32_t s_session_mean;    /* mode latched at the dark frame */
@@ -361,9 +371,88 @@ static uint32_t hk_dispatch(uint32_t s, uint32_t r1, uint32_t r2, uint32_t r3) {
         s_dbase = D;
         s_k = k + 1u;
         s_frames = k + 1u;
+        if (s_frames >= 2u) {
+            s_exif_frames   = s_frames;
+            s_exif_until_ms = TICK_MS() + 15000u;
+        }
         __asm__ volatile("dmb ish" ::: "memory");
     }
     return s_next_disp(s, r1, r2, r3);
+}
+
+/* Scale stock MC801 encoded ExposureTime (meta+0x98) by N frames for Live ND EXIF 0x829A:
+ *   bit31=1 -> val/10 sec (e.g. 4.0s = 0x80000028); bit31=0 -> 10/val sec (e.g. 1/8s = 0x00000050). */
+static uint32_t lvcnd_scale_exif_exp(uint32_t raw, uint32_t n) {
+    uint32_t val = raw & 0x3FFFFFFFu;
+    if (val == 0u || n <= 1u) return raw;
+    if (n > 1000000u) n = 1000000u;
+    if ((raw & 0x80000000u) != 0u) {
+        uint64_t num = (uint64_t)val * (uint64_t)n;
+        if (num > 0x3FFFFFFFu) num = 0x3FFFFFFFu;
+        return (raw & 0xC0000000u) | (uint32_t)num;
+    }
+    if ((uint64_t)10u * (uint64_t)n >= (uint64_t)val) {
+        uint32_t tenths = (100u * n + (val >> 1)) / val;
+        if (tenths == 0u) tenths = 1u;
+        if (tenths > 0x3FFFFFFFu) tenths = 0x3FFFFFFFu;
+        return 0x80000000u | tenths;
+    }
+    uint32_t new_den = (val + (n >> 1)) / n;
+    if (new_den == 0u) new_den = 1u;
+    return (raw & 0x40000000u) | new_den;
+}
+
+static uint32_t hk_exif_exp(void *a0, uint32_t a1, void *a2, void *a3, uint32_t field_off) {
+    uint32_t n = s_exif_frames;
+    if (n >= 2u && a2 && field_off == 0x98u) {
+        uint32_t now = TICK_MS();
+        if ((int32_t)(s_exif_until_ms - now) > 0) {
+            uint8_t *p1 = *(uint8_t **)a2;
+            uint8_t *meta = p1 ? *(uint8_t **)(p1 + 0x8Cu) : 0;
+            uintptr_t mva = (uintptr_t)meta;
+            if (meta) {
+                /* Bind to this composite's metadata instance so a subsequent normal shot
+                 * with a different metadata buffer is NEVER multiplied (fixes P1 cross-shot leak). */
+                uintptr_t bound = s_exif_meta;
+                if (bound == 0u) {
+                    s_exif_meta = mva;
+                    bound = mva;
+                }
+                if (bound == mva) {
+                    for (uint32_t sp = 0u; __sync_lock_test_and_set(&s_exif_lock, 1u) != 0u && sp < 50000u; ++sp)
+                        __asm__ volatile("nop");
+                    uint32_t *slot = (uint32_t *)(meta + field_off);
+                    uint32_t orig = *slot;
+                    *slot = lvcnd_scale_exif_exp(orig, n);
+                    uint32_t rc = s_next_exif_exp(a0, a1, a2, a3, field_off);
+                    *slot = orig; /* Immediately restore stock metadata */
+                    __sync_lock_release(&s_exif_lock);
+                    return rc;
+                }
+                /* Different metadata buffer = new normal shot -> consume & clear state */
+                s_exif_frames = 0u;
+                s_exif_meta   = 0u;
+            }
+        } else {
+            s_exif_frames = 0u;
+            s_exif_meta   = 0u;
+        }
+    }
+    return s_next_exif_exp(a0, a1, a2, a3, field_off);
+}
+
+static void ensure_exif_hook(void) {
+    if (s_hk_exif_exp != S5_HOOK_INVALID_ID || !s_api || !s_api->hook_inline)
+        return;
+    if (*(const volatile uint32_t *)(uintptr_t)VA_PB3_MAGIC != 0x44414F4Cu)
+        return;
+    if (*(const volatile uint32_t *)(uintptr_t)VA_PB3_EXIF_EXP != PB3_EXIF_EXP_PRO)
+        return;
+    if (s_api->hook_inline(VA_PB3_EXIF_EXP, (void *)hk_exif_exp,
+                           &s_hk_exif_exp, (void **)&s_next_exif_exp) != S5_HOOK_OK) {
+        s_hk_exif_exp = S5_HOOK_INVALID_ID;
+        s_next_exif_exp = 0;
+    }
 }
 
 /* "[lvcnd] mean composite: 96 frames (ND96), 0 cut short" */
@@ -392,17 +481,34 @@ static uint32_t on_shot_mode(uint32_t r) {
     uint32_t mode = r & 0xFFFFu;
     if (!s_logged && mode != SHOT_LVC_DARK && mode != SHOT_LVC_RUN) {   /* composite ended */
         s_logged = 1u;
-        if (s_session_mean && s_frames != 0u) log_composite();
+        if (s_session_mean && s_frames != 0u) {
+            log_composite();
+            if (s_frames >= 2u) {
+                s_exif_frames   = s_frames;
+                s_exif_until_ms = TICK_MS() + 15000u;
+                ensure_exif_hook();
+            }
+        } else {
+            s_exif_frames = 0u;
+            s_exif_meta   = 0u;
+        }
         s_hi = 0u;
         __asm__ volatile("dmb ish" ::: "memory");
         frac_free();
+    } else if (s_logged && mode != SHOT_LVC_DARK && mode != SHOT_LVC_RUN && s_exif_meta != 0u) {
+        /* A new non-LVC shot started after EXIF was already written for the composite -> clear! */
+        s_exif_frames = 0u;
+        s_exif_meta   = 0u;
     }
     if (mode == SHOT_LVC_DARK) {                          /* new composite: latch mode, reset */
         if (!s_logged && s_session_mean && s_frames != 0u) log_composite();
         s_logged = 0u;
         s_k = 0u; s_prev_dst = 0u; s_frames = 0u; s_short = 0u;
+        s_exif_frames = 0u;
+        s_exif_meta   = 0u;
         s_busy_max = 0u; s_gap_min = 0xFFFFFFFFu; pc_clear();
         s_session_mean = (__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) != 0) ? 1u : 0u;
+        if (s_session_mean) ensure_exif_hook();
         __asm__ volatile("dmb ish" ::: "memory");
     }
     return r;
@@ -425,7 +531,14 @@ static int fw_verify(void) {
 
 static void lv_on_deinit(void) {
     s_session_mean = 0u;
+    s_exif_frames = 0u;
+    s_exif_meta = 0u;
     __asm__ volatile("dmb ish" ::: "memory");
+    if (s_hk_exif_exp != S5_HOOK_INVALID_ID) {
+        (void)s_api->hook_remove(s_hk_exif_exp);
+        s_hk_exif_exp = S5_HOOK_INVALID_ID;
+        s_next_exif_exp = 0;
+    }
     for (uint32_t i = s_nids; i-- > 0u; )
         (void)s_api->hook_remove(s_ids[i]);
     s_nids = 0u;

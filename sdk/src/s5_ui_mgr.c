@@ -676,7 +676,10 @@ S5UiHandle s5_ui_register_hud(const S5UiHudSpec *spec) {
 int s5_ui_set_hud_visible(S5UiHandle hud, int visible) {
     if (hud < 0 || (uint32_t)hud >= S5_UI_MAX_HUDS || !s_huds[hud].used)
         return -1;
-    s_huds[hud].visible = visible ? 1u : 0u;
+    uint8_t nv = visible ? 1u : 0u;
+    if (s_huds[hud].visible == nv)
+        return 0; /* P2: skip redundant commit when visibility is unchanged */
+    s_huds[hud].visible = nv;
     ui_commit_now(1);
     return 0;
 }
@@ -790,7 +793,13 @@ void s5_ui_open(S5UiHandle page) {
     s_drawer.active = 0u;
     s_help.active   = 0u;
     s_disp_sticky   = 0u;
-    s_l1_sel = 0u; s_l1_scroll = 0u;
+    /* P2-02: Remember last-visited L1 tab & scroll when re-opening root (Panasonic Menu Resume) */
+    if (page == S5_UI_PAGE_ROOT && l1_cnt > 0u) {
+        if (s_l1_sel >= l1_cnt) { s_l1_sel = 0u; s_l1_scroll = 0u; }
+        if (s_l1_scroll > s_l1_sel) s_l1_scroll = s_l1_sel;
+    } else {
+        s_l1_sel = 0u; s_l1_scroll = 0u;
+    }
     s_l2_sel = 0u; s_l2_scroll = 0u;
     g_ui_state.nav_depth = 1u;
 
@@ -882,7 +891,9 @@ void s5_ui_close(int save_cfg) {
     g_ui_state.visible = 0u;
     s5_ui_diag_event("CLOS", (uint32_t)save_cfg, g_ui_state.render_count, g_ui_state.vg_err_cnt);
 #ifndef S5_HOST_TEST
-    s5_ui_flush_diag_log();
+    /* P1-19: Skip synchronous SD diag flush on shutter/REC instant-close (save_cfg == 2) */
+    if (save_cfg != 2)
+        s5_ui_flush_diag_log();
 #endif
     ui_commit_now(1);
 }
@@ -1127,7 +1138,7 @@ static int ui_resolve_current_help(const char **out_title, const char **out_body
             body  = sp->help;
         }
     } else if (s_focus_zone == S5_UI_FOCUS_L1 || s_focus_zone == S5_UI_FOCUS_L2) {
-        S5UiHandle ids[S5_UI_MAX_PAGES];
+        static S5UiHandle ids[S5_UI_MAX_PAGES];
         S5UiHandle pg = S5_UI_INVALID_HANDLE;
         if (s_focus_zone == S5_UI_FOCUS_L1) {
             uint32_t cnt = ui_collect_l1_tabs(ids, S5_UI_MAX_PAGES);
@@ -1138,7 +1149,7 @@ static int ui_resolve_current_help(const char **out_title, const char **out_body
         } else {
             uint32_t l1_cnt = ui_collect_l1_tabs(ids, S5_UI_MAX_PAGES);
             if (l1_cnt > 0u && s_l1_sel < l1_cnt) {
-                S5UiHandle l2_ids[S5_UI_MAX_PAGES];
+                static S5UiHandle l2_ids[S5_UI_MAX_PAGES];
                 uint32_t l2_cnt = ui_collect_l2_tabs(ids[s_l1_sel], l2_ids, S5_UI_MAX_PAGES);
                 if (l2_cnt > 0u && s_l2_sel < l2_cnt) {
                     pg = l2_ids[s_l2_sel];
@@ -1183,7 +1194,7 @@ static int ui_resolve_current_help(const char **out_title, const char **out_body
         }
     } else {
         S5UiNavFrame *top = &s_nav[g_ui_state.nav_depth - 1u];
-        S5UiHandle vis_ids[S5_UI_MAX_ITEMS];
+        static S5UiHandle vis_ids[S5_UI_MAX_ITEMS];
         uint32_t count = s5_ui_collect_visible_items(top->page, vis_ids, S5_UI_MAX_ITEMS);
         if (count > 0u && top->cursor < count) {
             const S5UiItemSpec *sp = s5_ui_get_item_spec(vis_ids[top->cursor]);
@@ -1339,7 +1350,7 @@ int s5_ui_handle_key(uint32_t key) {
 
     g_ui_state.key_events++;
     if (ui_is_shutter_key(key)) {
-        s5_ui_close(1);
+        s5_ui_close(2);
         return 1;
     }
     s_touch_epoch++;
@@ -2896,7 +2907,7 @@ static int __attribute__((used, noinline)) ui_hook_phys_gate_with_pkt(uint32_t *
          * or Movie Rec (0x0800) immediately closes Luminol and passes through to stock firmware
          * so the camera returns straight to Live View shooting! */
         if ((pkt[1] & 0x00000B00u) != 0u) {
-            s5_ui_close(1);
+            s5_ui_close(2);
             return s_next_phys_gate ? s_next_phys_gate() : 0;
         }
         /* KEY_LCD_EVF (pkt[1]/pkt[3] bit 14 = 0x4000, verified @ 0x06F100C0):
@@ -3018,7 +3029,7 @@ static int ui_intercept_phys_pkt(uint32_t *pkt) {
         if (ui_is_shutter_key(key) || (pkt[1] & 0x00000800u) != 0u) {
             if (s_last_consumed_seq != s_poll_seq) {
                 s_last_consumed_seq = s_poll_seq;
-                s5_ui_close(1);
+                s5_ui_close(2);
             }
             return 0; /* Pass Shutter/Movie straight through to stock Live View exit */
         }

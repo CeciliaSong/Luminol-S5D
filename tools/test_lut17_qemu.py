@@ -2340,6 +2340,7 @@ def main() -> None:
                 key(b0=K_DOWN)  # row 7 (Bayer防断层, default ON; auto-selects Std vs V-Log Strong)
 
             mode_stats = {}
+            off_y_sample = b""
             # Test sequence:
             #   1. Bayer ON + Standard (0x00) -> auto LUT_DITHER_STD (4x4 +-0.625 LSB)
             #   2. Bayer ON + V-Log    (0x0A) -> auto LUT_DITHER_STRONG (4x4 +-1.50 LSB)
@@ -2355,6 +2356,8 @@ def main() -> None:
                 run_shot(qb, g, h, w=W17, hgt=H17, site=VA_CDU_B, stride=S17, read_back=False)
                 oy = g.rmem(Y_ADDR, 32 * S17)
                 oc = g.rmem(C_ADDR, 32 * S17)
+                if m_name == "off":
+                    off_y_sample = bytes(oy[: 32 * S17])
 
                 # 1. 0-LSB NEON vs scalar-tail parity (cols 0..5 vs 1024..1029) across ALL 32 test rows!
                 for r in range(32):
@@ -2392,11 +2395,24 @@ def main() -> None:
             assert std_zd == 0 and std_dist >= off_dist + 40, f"STD 4x4 still collapsing: {mode_stats['std']} vs {mode_stats['off']}"
             assert str_zd == 0 and str_gap == 1 and str_dist >= std_dist, f"STRONG V-Log failed gap=1: {mode_stats['strong']}"
             assert std_ch >= 2 and str_ch >= 2, f"NV16 horizontal 2D chroma Bayer missing! std={std_ch}, str={str_ch}"
+            # 4. Long-exposure guard (Tv <= -512, e.g. 60 s = -1536 APEX Q8):
+            #    Bayer ON + V-Log must auto-disable dither and match the OFF baseline bit-for-bit,
+            #    preventing near-lossless dark-frame bitstream inflation past the JPEG cap.
+            key(b0=K_SET)  # Bayer OFF -> ON
+            g.wmem(0x08CC57BE, struct.pack("<h", -1536))
+            run_shot(qb, g, h, w=160, hgt=120, site=VA_CDU_B, read_back=False)
+            g.wmem(Y_ADDR, bytes(y17_in))
+            g.wmem(C_ADDR, bytes(c17_in))
+            run_shot(qb, g, h, w=W17, hgt=H17, site=VA_CDU_B, stride=S17, read_back=False)
+            long_y = bytes(g.rmem(Y_ADDR, 32 * S17))
+            assert long_y == off_y_sample, "Long-exposure guard did not disable Bayer dither!"
+            g.wmem(0x08CC57BE, struct.pack("<h", 0))  # restore normal shutter
             print(
                 f"[PASS] QEMU Test 18 (Issue #102 33^3 V-Log 4x4 Bayer + 2D Chroma + NEON/Scalar Parity): "
                 f"OFF(zeroD={off_zd}/96, lvls={off_dist}, gap={off_gap}) -> "
                 f"STD(zeroD={std_zd}/96, lvls={std_dist}, gap={std_gap}, c2D={std_ch}) -> "
-                f"STRONG(zeroD={str_zd}/96, lvls={str_dist}, gap={str_gap}, c2D={str_ch})!"
+                f"STRONG(zeroD={str_zd}/96, lvls={str_dist}, gap={str_gap}, c2D={str_ch}); "
+                f"long-exposure guard (60s) = OFF baseline!"
             )
         finally:
             qb.__exit__(None, None, None)
@@ -2411,7 +2427,7 @@ def main() -> None:
         cmp.paste(im_50, (im_orig.width * 2 + 16, 0))
         cmp_path = DEVKIT_ROOT / "out" / "lut17_qemu_compare.png"
         cmp.save(cmp_path)
-        print(f"[DONE] All 18/18 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
+        print(f"[DONE] All 19/19 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
 
 
 if __name__ == "__main__":

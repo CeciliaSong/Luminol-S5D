@@ -463,6 +463,14 @@ def main() -> None:
         "-o", str(timelapse_test),
     ], check=True)
     subprocess.run([str(timelapse_test)], check=True)
+    astro_test = build_dir / _exe("test_astro_math")
+    subprocess.run([
+        "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+        "-I", str(DEVKIT_ROOT / "plugins"),
+        str(DEVKIT_ROOT / "tests" / "test_astro_math.c"),
+        "-lm", "-o", str(astro_test),
+    ], check=True)
+    subprocess.run([str(astro_test)], check=True)
     if args.sanitize_host:
         print("\n--- [Gate 2+] Tier 1 Host-Native Unit Tests (ASan + UBSan) ---")
         host_san_exe = build_dir / _exe("host_mock_test_san")

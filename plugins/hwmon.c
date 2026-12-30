@@ -16,9 +16,10 @@
  *   - sampled at most once a second;
  *   - exponential smoothing (1/8 per sample) against short load dips;
  *     restarts from the raw value after a 30 s gap;
- *   - piecewise-linear 2-cell Li-ion discharge curve (per cell 4.20 V = 100 %,
- *     3.84 V = 50 %, 3.69 V = 10 %, 3.40 V = 0 %): flat in the middle, steep at
- *     both ends, so a straight line would be badly off;
+ *   - piecewise-linear under-load discharge curve anchored directly to the
+ *     stock DC-S5 V2.90 ROM battery table at 0x063194C0 / 0x06319420
+ *     (8.40 V = 100 %, 8.04 V = 80 %, 7.73 V = 60 %, 7.42 V = 40 %,
+ *      7.12 V = 20 %, 6.76 V = 5 % red warning, 6.56 V = 0 % cutoff);
  *   - the shown value follows drops at once but only rises after a 3 % jump.
  *   It reads low under heavy load (recording, burst) and in the cold.
  *
@@ -63,6 +64,9 @@
 #define VA_NTC_TABLE    0x06F48D84u /* 8 x { s16 lo, hi, slope, off } */
 #define VA_SHOT_COUNT   0x062BF004u /* u32 stock still counter */
 #define VA_MOVIE_REC    0x0B3939D8u /* u8: 1 while recording */
+#define VA_VA_MODE_U8   0x08AA0CA7u /* 1=Rec/LV, 2=Playback */
+#define VA_OSD_BASE     0x0B392E90u
+#define VA_OSD_SCR_ID   0x0B392E98u /* 0x1001=LiveView */
 
 #define BOOT_CHECK_MS   5000u
 #define TRACK_MS        10000u
@@ -88,11 +92,12 @@ static const BtPrint s_prints[] = {
     { 0x0657A7E8u, 2u, { 0xF000u, 0x062Bu } },                   /* literal 0x062BF000 */
 };
 
-/* Pack voltage (10 mV) -> percent, descending. Per-cell open-circuit curve x2. */
-static const uint16_t k_mv[]  = { 840, 830, 822, 816, 804, 796, 790, 782, 774, 770, 768,
-                                  764, 760, 758, 754, 750, 746, 742, 738, 722, 680 };
-static const uint8_t  k_pct[] = { 100,  95,  90,  85,  80,  75,  70,  65,  60,  55,  50,
-                                   45,  40,  35,  30,  25,  20,  15,  10,   5,   0 };
+/* Pack voltage (10 mV) -> percent, descending.
+ * Anchored directly to stock MC801 V2.90 under-load battery table @ 0x063194C0
+ * & bar hysteresis table @ 0x06319420 (79/59/39/19/4%):
+ *   80% = 8.04 V, 60% = 7.73 V, 40% = 7.42 V, 20% = 7.12 V, 5% (red) = 6.76 V, 0% (cutoff) = 6.56 V. */
+static const uint16_t k_mv[]  = { 840, 822, 804, 788, 773, 757, 742, 727, 712, 694, 676, 656 };
+static const uint8_t  k_pct[] = { 100,  90,  80,  70,  60,  50,  40,  30,  20,  12,   5,   0 };
 
 static uint8_t  s_fw_ok;
 static uint8_t  s_have;
@@ -102,6 +107,8 @@ static int32_t  s_shown = -1;
 
 static const S5CoreApi *s_api;
 static S5KvHandle s_kv = S5_KV_INVALID_HANDLE;
+static S5UiHandle s_hud = S5_UI_INVALID_HANDLE;
+static int32_t  s_osd_pct = 1; /* Live View Sony-style battery % overlay (default ON) */
 static uint8_t  s_started;
 static uint32_t s_next_ms;     /* next heartbeat work */
 static uint8_t  s_cnt_ready;   /* baseline known */
@@ -247,6 +254,8 @@ static void save_state(uint32_t now) {
     }
 }
 
+static int hw_is_clean_lv(void);
+
 /* Heartbeat (~20 ms on uiTSK): real work only every 10 s. */
 static void hw_tick(void *ctx, uint32_t now) {
     (void)ctx;
@@ -281,6 +290,75 @@ static void hw_tick(void *ctx, uint32_t now) {
         if (c < s_base) { s_base = c; s_dirty = 1u; }
     }
     save_state(now);
+    /* P1-16: Event-driven HUD redraw — only wake GPU when displayed % actually changes! */
+    if (s_osd_pct && s_hud >= 0 && hw_is_clean_lv()) {
+        int32_t prev = s_shown;
+        update();
+        if (s_shown != prev && s_api && s_api->ui_invalidate)
+            s_api->ui_invalidate();
+    }
+}
+
+/* ========================= Sony-Style Live View Battery % HUD ========================= */
+
+static inline uint8_t hw_rd8(uint32_t va) { return *(const volatile uint8_t *)(uintptr_t)va; }
+static inline uint16_t hw_rd16(uint32_t va) { return *(const volatile uint16_t *)(uintptr_t)va; }
+
+static int hw_is_clean_lv(void) {
+    if (s_api && s_api->ui_is_open && s_api->ui_is_open()) return 0;
+    if (hw_rd8(VA_VA_MODE_U8) == 2u) return 0;
+    if (hw_rd16(VA_OSD_SCR_ID) != 0x1001u) return 0;
+    if (hw_rd8(VA_OSD_BASE + 0u) != 0u || hw_rd8(VA_OSD_BASE + 1u) != 0u ||
+        hw_rd8(VA_OSD_BASE + 2u) != 0u) return 0;
+    if (hw_rd16(VA_OSD_BASE + 4u) != 0u) return 0;
+    if (hw_rd8(VA_OSD_BASE + 0x43u) != 0u || hw_rd8(VA_OSD_BASE + 0x44u) != 0u) return 0;
+    return 1;
+}
+
+static void hw_hud_render(void *ctx, int32_t vp_w, int32_t vp_h) {
+    (void)ctx;
+    if (!s_fw_ok || !s_osd_pct || !s_api || !s_api->gfx_draw_text) return;
+    if (vp_w < 320 || vp_h < 240 || !hw_is_clean_lv()) return;
+
+    update();
+    if (s_shown < 0) return;
+
+    char txt[8];
+    uint32_t pos = 0u;
+    txt[0] = '\0';
+    s5_str_append_u32(txt, &pos, sizeof(txt), (uint32_t)s_shown);
+    s5_str_append_ch(txt, &pos, sizeof(txt), '%');
+
+    /* Style 6 (S5_FDL_SIZE_S5_TICK = 27u): compact Sony-style numerals, clear of AF box.
+     * P1-17: Uses single-path S5_GFX_NATIVE_OSD_TEXT (88.9% fewer FDL path constructions!). */
+    int32_t tw = (s_api->gfx_measure_text) ? s_api->gfx_measure_text(6u, txt) : (int32_t)(pos * 10u);
+    if (tw <= 0) tw = (int32_t)(pos * 10u);
+
+    int32_t x = vp_w - tw - 4;
+    int32_t y = vp_h - 62;
+    uint32_t col = (s_shown <= 15) ? S5_UI_COL_RED : S5_UI_COL_WHITE;
+
+    if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, gfx_draw_native) + sizeof(s_api->gfx_draw_native)) &&
+        s_api->gfx_draw_native) {
+        s_api->gfx_draw_native(S5_GFX_NATIVE_OSD_TEXT, x, y, 6, (int32_t)col, (uint32_t)(uintptr_t)txt);
+    } else {
+        s_api->gfx_draw_text(x, y, 6u, col, txt);
+    }
+}
+
+static int32_t get_osd_pct(void *ctx) { (void)ctx; return s_osd_pct; }
+static void set_osd_pct(void *ctx, int32_t v) {
+    (void)ctx;
+    s_osd_pct = v ? 1 : 0;
+    if (s_api && s_hud >= 0 && s_api->ui_set_hud_visible)
+        (void)s_api->ui_set_hud_visible(s_hud, s_osd_pct);
+}
+
+static void hw_on_deinit(void) {
+    if (s_api && s_hud >= 0 && s_api->ui_set_hud_visible) {
+        (void)s_api->ui_set_hud_visible(s_hud, 0);
+        s_hud = S5_UI_INVALID_HANDLE;
+    }
 }
 
 static int fw_verify(void) {
@@ -300,22 +378,48 @@ int s5_plugin_init(const S5CoreApi *api) {
     s_fw_ok = fw_verify() ? 1u : 0u;
     s_have = 0u;
     s_shown = -1;
+    s_osd_pct = 1;
+    s_hud = S5_UI_INVALID_HANDLE;
     s_cnt_ready = 0u;
     s_dirty = 0u;
     s_started = 0u;
     s_last_cnt = s_fw_ok ? shot_count() : 0u;
     s_kv = (api->kv_open_self) ? api->kv_open_self() : S5_KV_INVALID_HANDLE;
+    if (api->struct_size >= (uint32_t)(offsetof(S5CoreApi, register_deinit) + sizeof(api->register_deinit)) &&
+        api->register_deinit)
+        (void)api->register_deinit(hw_on_deinit);
     if (s_fw_ok && api->struct_size >= (uint32_t)(offsetof(S5CoreApi, tick_add) + sizeof(api->tick_add)) &&
         api->tick_add && s_kv != S5_KV_INVALID_HANDLE)
         (void)api->tick_add(hw_tick, 0);
+
+    if (s_fw_ok && api->ui_register_hud) {
+        static const S5UiHudSpec hud_spec = {
+            .plugin_fourcc = FOURCC_HWMN,
+            .name          = "Battery % HUD",
+            .refresh_ms    = 0u, /* P1-16: Event-driven (0 periodic GPU wakeups in idle Live View!) */
+            .ctx           = 0,
+            .on_render     = hw_hud_render,
+            .on_key        = 0,
+        };
+        s_hud = api->ui_register_hud(&hud_spec);
+        if (s_hud >= 0 && api->ui_set_hud_visible)
+            (void)api->ui_set_hud_visible(s_hud, s_osd_pct);
+    }
 
     S5UiHandle l1 = api->ui_add_l1_tab("设备状态", FOURCC_HWMN);
     if (l1 < 0) return -10;
 #define ROW(id, lbl, fn, hlp) { .plugin_fourcc = FOURCC_HWMN, .item_id = (id), .kind = S5_UI_INFO, \
         .flags = S5_UI_FLAG_LIVE, .refresh_ms = 1000u, .label = (lbl), .format_val = (fn), .help = (hlp) }
     static const S5UiItemSpec items[] = {
+        {
+            .plugin_fourcc = FOURCC_HWMN, .item_id = 7u, .kind = S5_UI_TOGGLE,
+            .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
+            .label = "取景电量百分比",
+            .ctx = 0, .get_val = get_osd_pct, .set_val = set_osd_pct,
+            .help = "索尼风格：保留右下角原厂电池格，在图标上方叠加带黑描边的实时电量百分比（<=15% 变红，进菜单自动隐藏）",
+        },
         ROW(1u, "电量（估算）", fmt_pct,
-            "原厂没有精确电量百分比，这里按电池电压和锂电池放电曲线估算。录像、连拍时电压被拉低，读数会偏低；待机一会儿后更准"),
+            "原厂没有精细 1% 电量寄存器，这里直接对齐 S5 原厂 ROM 带载分档表（8.04V=80%、7.73V=60%、7.42V=40%、7.12V=20%、6.76V红电=5%、6.56V关机=0%）"),
         ROW(2u, "电池电压", fmt_volt, "电池组电压（两节锂电池串联），充满约 8.4 V"),
         ROW(3u, "主板温度", fmt_main, "原厂过热保护监测的主板温度传感器"),
         ROW(4u, "机身温度", fmt_body, "机身内两个温度传感器中较高的一个"),
