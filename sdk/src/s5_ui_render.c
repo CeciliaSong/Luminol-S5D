@@ -2559,7 +2559,7 @@ static __attribute__((noinline)) void ui_render_panel_s5_subpage(int32_t vp_w, i
             S5UiHandle first_item = S5_UI_INVALID_HANDLE;
             if (s5_ui_collect_visible_items(l1_id, &first_item, 1u) == 1u) {
                 const S5UiItemSpec *fsp = s5_ui_get_item_spec(first_item);
-                if (fsp && (fsp->kind == S5_UI_TOGGLE || fsp->kind == S5_UI_ENUM)) {
+                if (fsp && (fsp->item_id & 0xFF00u) != 0xF100u && (fsp->kind == S5_UI_TOGGLE || fsp->kind == S5_UI_ENUM)) { /* not Plugin List: its first row is just one plugin */
                     int is_act = 0;
                     s5_ui_format_item_value(first_item, vbuf, sizeof(vbuf), &is_act);
                 }

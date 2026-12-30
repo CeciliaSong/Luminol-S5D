@@ -315,6 +315,15 @@ static int hw_is_clean_lv(void) {
     return 1;
 }
 
+/* Single-path S5_GFX_NATIVE_OSD_TEXT when Core has it (88.9% fewer FDL path constructions). */
+static void hw_draw_osd(int32_t x, int32_t y, uint32_t col, const char *txt) {
+    if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, gfx_draw_native) + sizeof(s_api->gfx_draw_native)) &&
+        s_api->gfx_draw_native)
+        s_api->gfx_draw_native(S5_GFX_NATIVE_OSD_TEXT, x, y, 6, (int32_t)col, (uint32_t)(uintptr_t)txt);
+    else
+        s_api->gfx_draw_text(x, y, 6u, col, txt);
+}
+
 static void hw_hud_render(void *ctx, int32_t vp_w, int32_t vp_h) {
     (void)ctx;
     if (!s_fw_ok || !s_osd_pct || !s_api || !s_api->gfx_draw_text) return;
@@ -329,21 +338,22 @@ static void hw_hud_render(void *ctx, int32_t vp_w, int32_t vp_h) {
     s5_str_append_u32(txt, &pos, sizeof(txt), (uint32_t)s_shown);
     s5_str_append_ch(txt, &pos, sizeof(txt), '%');
 
-    /* Style 6 (S5_FDL_SIZE_S5_TICK = 27u): compact Sony-style numerals, clear of AF box.
-     * P1-17: Uses single-path S5_GFX_NATIVE_OSD_TEXT (88.9% fewer FDL path constructions!). */
+    /* Style 6 (S5_FDL_SIZE_S5_TICK = 27u): compact Sony-style numerals, clear of AF box. */
     int32_t tw = (s_api->gfx_measure_text) ? s_api->gfx_measure_text(6u, txt) : (int32_t)(pos * 10u);
     if (tw <= 0) tw = (int32_t)(pos * 10u);
 
     int32_t x = vp_w - tw - 4;
     int32_t y = vp_h - 62;
     uint32_t col = (s_shown <= 15) ? S5_UI_COL_RED : S5_UI_COL_WHITE;
-
-    if (s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, gfx_draw_native) + sizeof(s_api->gfx_draw_native)) &&
-        s_api->gfx_draw_native) {
-        s_api->gfx_draw_native(S5_GFX_NATIVE_OSD_TEXT, x, y, 6, (int32_t)col, (uint32_t)(uintptr_t)txt);
-    } else {
-        s_api->gfx_draw_text(x, y, 6u, col, txt);
+    if (s_shown < 100) {
+        hw_draw_osd(x, y, col, txt);
+        return;
     }
+    /* "100%" only just fits right of the stock USB-power plug icon (x 892..903 of 960):
+     * use the right margin and close up the wide gap after the "1". */
+    int32_t w1 = (s_api->gfx_measure_text) ? s_api->gfx_measure_text(6u, "1") : 10;
+    hw_draw_osd(x + 5 + 3, y, col, "1");
+    hw_draw_osd(x + 5 + w1, y, col, "00%");
 }
 
 static int32_t get_osd_pct(void *ctx) { (void)ctx; return s_osd_pct; }
