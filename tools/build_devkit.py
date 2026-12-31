@@ -569,6 +569,7 @@ def main() -> None:
             "# hwmon.s5p  # device monitor: battery estimate, temperatures, photos since charge\n"
             "# sd_fix.s5p  # SD: skip false UHS-II remount on playback, UHS-I 800 mA, slot-1 mode cache\n"
             "# hhrs.s5p\n"
+            "# astro.s5p  # star tracking with the IBIS sensor, long exposure countdown\n"
             "# shutoff.s5p\n"
             "# timelaps.s5p  # Time Lapse Shot exposure rules (A mode + Auto ISO)\n"
             "# Beta plugins (opt-in; spktr.s5p is mutually exclusive with lut17.s5p and needs A:\\SPK\\):\n"
