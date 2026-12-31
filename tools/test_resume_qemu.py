@@ -5,7 +5,7 @@ Every scenario starts from a cold boot off the virtual card. A session arms the 
 after its heartbeat has compared the store with the card.
   1. Unchanged card: three starts from RAM without reading a single byte from the card; same hooks;
      every code site is back to stock while powered off; the start waits (at most 700 ms)
-     until the camera has set up postboot1..5; without any key the heartbeat starts it.
+     until the camera has set up postboot1 (and postboot3 if it is read from NAND again); without any key the heartbeat starts it.
   2. Damaged RAM: Core image -> loader; one stored file -> only that file is read; store table -> all are.
   3. Changed card (Core, plugin, LUT, plugin list): this start runs the old content, the next one the new.
   4. No card / card without Luminol: runs once from RAM and writes nothing; the next start is stock;
@@ -204,14 +204,15 @@ def main():
                     cam.beat(3)
                     assert not cam.loaded()  # images not set up yet
                     if turn == 2:            # ready once, then switched off and on again before the start
-                        cam.c["images_ready"] = 0x82
+                        cam.c["images_ready"] = 0x02
                         cam.g.wmem(TICK, struct.pack("<I", 100))
                         cam.beat(1, 10)
                         assert not cam.loaded()
                         cam.c["images_ready"] = 0
                         cam.beat(3)
                         assert not cam.loaded(), "used the ready note of the previous boot"
-                    cam.c["images_ready"] = 0x12 if turn == 1 else 0x92  # postboot1..3; the rest comes later
+                    cam.c["images_ready"] = 0x02    # postboot1 only; the rest comes later
+                    cam.c["images_kept"] = turn != 1  # turn 1: postboot3 will be read from NAND again
                     d, finds = cam.c["dly_tsk"], cam.c["fs_find"]
                     if turn == 2:            # no key at all (shutter held down): the heartbeat starts it
                         cam.clear()
@@ -229,7 +230,7 @@ def main():
                     cam.c["images_ready"] = 0x7FFFFFFF
                     cam.beat(3)
                     st = [int(x, 16) for x in vq.read_ring_log(cam.g).split("stages=")[1].split()[0].split(",")]
-                    assert all(st) and st[3] > max(st[:2]), st
+                    assert all(st) and st[3] > st[0], st
                     assert lut_in_ram(cam) == "One" and cam.g.rmem(RESUME, 4) == bytes(4)
                     assert (cam.g.rmem(KEY_GATE, 4), cam.g.rmem(HEARTBEAT, 4)) == hooked
                     cam.checked()

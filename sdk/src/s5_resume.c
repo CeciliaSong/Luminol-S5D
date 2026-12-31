@@ -30,7 +30,11 @@
  * done. The flags are cleared at the start of every boot (0x063C88BA). On a normal wake the images
  * themselves are kept in DRAM (0x06549440), only their .data/.bss are set up again. */
 #define FW_STAGES_PENDING ((uint32_t (*)(uint32_t))(uintptr_t)0x06469EBFu)
-#define NEED_IMAGES       0x82u  /* postboot1 (0x02) and postboot3 (0x80): the only two the Core uses */
+#define NEED_PB1          0x02u  /* the UI and some hooks */
+#define NEED_PB3          0x80u  /* some hooks; the camera leaves this stage for later (1.0-1.1 s) */
+/* The two conditions under which 0x06549440 does not read the images from NAND again. */
+#define FW_IMAGES_KEPT_1  ((uint32_t (*)(void))(uintptr_t)0x0642C0FBu)
+#define FW_IMAGES_KEPT_2  ((uint32_t (*)(void))(uintptr_t)0x0642C107u)
 #define N_STAGES          4u
 #define READY_WAIT_MS     700u   /* key pressed first: about as long as the first card access used to take */
 #define HB_DELAY_MS       100u   /* heartbeat start: about when the first key event comes on a DC-S5D */
@@ -127,7 +131,11 @@ static int note_stages(void) {
 static int images_ready(void) {
     (void)note_stages();
     /* Always ask: after an on/off too short to start the Core, the notes here are from that boot. */
-    if (FW_STAGES_PENDING(NEED_IMAGES) != 0u) { R->t_ready = 0u; return 0; }
+    /* Hooks written into a kept image stay; one that will be read again has to be waited for. The two
+     * conditions hold what the camera uses itself once the postboot1 stage is done. */
+    uint32_t need = NEED_PB1;
+    if (FW_STAGES_PENDING(need) == 0u && !(FW_IMAGES_KEPT_1() && FW_IMAGES_KEPT_2())) need |= NEED_PB3;
+    if (FW_STAGES_PENDING(need) != 0u) { R->t_ready = 0u; return 0; }
     if (R->t_ready == 0u) R->t_ready = RTOS_TICK_MS | 1u;
     return 1;
 }
@@ -158,7 +166,6 @@ __attribute__((used, noinline)) void s5_resume_try(void) {
         ok = ~s5_crc32_update(0xFFFFFFFFu, (const uint8_t *)(uintptr_t)S5_MOD_LOAD_ADDR, R->mod_size)
              == R->mod_crc32;
     }
-    /* The high trampolines live in the postboot3 image and the UI draws through postboot1. */
     for (uint32_t i = 0u; ok && !images_ready() && i < READY_WAIT_MS / 10u; ++i)
         s5_yield_ms(10u);
     resume_disarm();
