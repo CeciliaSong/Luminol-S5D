@@ -31,7 +31,7 @@
  * themselves are kept in DRAM (0x06549440), only their .data/.bss are set up again. */
 #define FW_STAGES_PENDING ((uint32_t (*)(uint32_t))(uintptr_t)0x06469EBFu)
 #define NEED_PB1          0x02u  /* the UI and some hooks */
-#define NEED_PB3          0x80u  /* some hooks; the camera leaves this stage for later (1.0-1.1 s) */
+#define NEED_PB3          0x80u  /* some hooks; done at ~280 ms, but much later if the key gate is kept waiting */
 /* The two conditions under which 0x06549440 does not read the images from NAND again. */
 #define FW_IMAGES_KEPT_1  ((uint32_t (*)(void))(uintptr_t)0x0642C0FBu)
 #define FW_IMAGES_KEPT_2  ((uint32_t (*)(void))(uintptr_t)0x0642C107u)
