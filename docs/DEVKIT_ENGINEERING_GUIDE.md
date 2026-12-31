@@ -143,7 +143,7 @@
 2. **电源开关关机（LPDDR4 自刷新热启）清理** `[反汇编][实机][QEMU]`：
    - 拨动电源开关经 `0x0644F9BE` 进入 `dram_sleep(1)` 保持 LPDDR4 不断电；下次开机 `loader3` 读 SRAM `*(u8*)0x70029CF4 == 1` 直接跳过重载 `03_program`，导致旧运行时与旧 Hook 滞留。
    - Core 在 `0x0644F9BE` 安装尾插清理钩子（插件若需关机善后推荐注册 `api->register_deinit()`，将由 `s5_plugin_deinit_all()` 统一先于 Core 拆卸执行）：**严禁任何 SD 卡 I/O（此时 FS 已卸载）**，只做纯内存日志落黑匣子 → 关 UI → `s5_plugin_deinit_all()`（排空 SMP/CDU、恢复 ISP/音频/视频表）→ `s5_hook_remove_all()` 原子还原全代码并同步 4 核 I-Cache → `s5_heap_shutdown()` 归还官方 `16 MiB` DRAM 句柄并清零 `0x07200000` → 清 `env->loaded` 并 Clean D-Cache → 跳原厂。
-3. **快速唤醒（`sdk/src/s5_resume.c`）** `[实机][QEMU]`：卸载全部 Hook 之后，Core 代码仍在 DRAM 里；启动时读过的文件和目录（设置、插件列表、插件、`LUT` 目录与索引、当前 LUT，包括「文件不存在」这种结果）存在 Arena 1 的启动存储区里。下次启动不访问 SD。
+3. **快速唤醒（`sdk/src/s5_resume.c`）** `[实机][QEMU]`（探索过程见 [`FAST_WAKE_NOTES.md`](FAST_WAKE_NOTES.md)）：卸载全部 Hook 之后，Core 代码仍在 DRAM 里；启动时读过的文件和目录（设置、插件列表、插件、`LUT` 目录与索引、当前 LUT，包括「文件不存在」这种结果）存在 Arena 1 的启动存储区里。下次启动不访问 SD。
    - 关机时把 `0x06642F5C` 的 Loader 调用改指向 `0x070FE800` 的一小段代码。启动时恢复 `.data`、校验整个镜像的 CRC32、清零 `.bss`，再按 Loader 的方式（同一把锁、同一个连续失败计数）调用 `s5_devkit_main`。启动期间的文件读取由存储区回答，取出时逐项核对 CRC32，不符的那一项改从 SD 读。
    - **先启动，后核对**：启动约 1.5 s 后，心跳分步把卡上的 `S5_DK.BIN` 文件头、两个设置文件、插件与 LUT 列表、`\MODS` 和 `\LUT` 目录（名称、大小、修改时间）与存储区比较，按键后 0.7 s 内和菜单打开时暂停。只有核对结果一致，关机时才准备下一次快速启动。
 

@@ -1,12 +1,14 @@
 # Luminol-S5D — Luminol 松下原厂风格精简版（DC-S5D / DC-S5）
 
-> 本仓库基于 [`LumiMod/Luminol`](https://github.com/LumiMod/Luminol)（MIT 协议），是面向 **Panasonic LUMIX DC-S5D / DC-S5（官方固件 V2.90，`S5D__V29.bin` / `S5___V29.bin` SHA-256 逐字节一致）** 的精简版本，侧重松下原厂风格的界面和日常拍摄用得上的功能，所有功能都在 DC-S5D 真机上验证过。感谢上游打下的底座，适合这个版本的改进会陆续移植过来。主要内容：
+> 本仓库基于 [`LumiMod/Luminol`](https://github.com/LumiMod/Luminol)（MIT 协议），是面向 **Panasonic LUMIX DC-S5D / DC-S5（官方固件 V2.90，`S5D__V29.bin` / `S5___V29.bin` SHA-256 逐字节一致）** 的精简版本，侧重松下原厂风格的界面和日常拍摄用得上的功能，所有功能都在 DC-S5D 真机上验证过。感谢上游打下的底座，适合这个版本的改进会陆续移植过来。
+>
+> 本仓库以技术路线的探索和展示为主，设计思路、实测数据和走过的弯路都写在 [`docs/`](docs/) 里。主要内容：
 >
 > 1. **1:1 完整复刻松下原厂菜单视觉与机身操作逻辑（`S5_DK.BIN`）**：基于 `pvc03v` 实机 `20_osdover.bin` FDL 矢量字库、GDB 逆向逐像素校准与 **欧版真机 DC-S5D 实测打磨**，完整搬运松下原厂菜单的**后屏触控跟手高亮与松手进入、EVF/HDMI 视口自动屏蔽后屏触控、三拨盘统一方向、手动 `LVF` 键直通、EVF `1024×768` 等比行高缩放、底行自动整页翻页 + 右上角 `[ 1 ]  [ 2 ]` 数字页签、常驻 `DISP.` 说明气泡、半按快门直出**；同时保留原版 `Minimal` 主题供随时切换。
-> 2. **纯 RAM 零 EEPROM 27 国语言解锁（独立插件 `cn_lang.s5p`）**：不触碰机身 EEPROM / NAND，一键解锁全部 27 种机内原生语言（默认 `Stock` 透传，精简 5 项常用列表 + 一键展开全 27 国 100% 原生文字），搭配独立 SC FDL 字体引擎与 **英文 / 简体中文** 内置 UI 联动，拔卡即 100% 恢复原厂。
+> 2. **纯 RAM 零 EEPROM 27 国语言解锁（独立插件 `cn_lang.s5p`）**：不触碰机身 EEPROM / NAND，一键解锁全部 27 种机内原生语言（默认 `Stock` 透传，精简 5 项常用列表 + 一键展开全 27 国 100% 原生文字），搭配独立 SC FDL 字体引擎与 **英文 / 简体中文** 内置 UI 联动，不加载插件即恢复原厂。
 > 3. **原厂菜单里没有的拍摄功能**：**免 GPS/指南针 3 轴机身防抖赤道仪 + 全局长曝光倒计时（`astro`）**、电子快门 RAW Live ND 及总曝光 EXIF（`lvcnd`）、ROM 校准电量百分比角标（`hwmon`）、手持高分辨率（`hhrs`）、机内直出 LUT 与原厂格调式选择条（`lut17`）、延时曝光自动规则（`timelaps`）、6K Open Gate 超采小尺寸输出（`v_patch`），全部以原厂菜单样式呈现、DC-S5D 实拍验证。
 
-**零重刷无缝切换**：已刷入官方 `LumiMod/Luminol` 底座的用户**无需重刷机身固件**，只需将 SD 卡根目录的 `S5_DK.BIN` 替换为本仓库构建版本即可立即体验原厂风格 UI（不习惯随时换回官方 `S5_DK.BIN`，**拔掉 SD 卡立即 100% 回到原厂系统**）。
+**零重刷无缝切换**：已刷入官方 `LumiMod/Luminol` 底座的用户**无需重刷机身固件**，只需将 SD 卡根目录的 `S5_DK.BIN` 替换为本仓库构建版本即可立即体验原厂风格 UI（不习惯随时换回官方 `S5_DK.BIN`，**取出 SD 卡和电池、等几秒装回电池，就回到原厂系统**）。
 
 ---
 
@@ -99,6 +101,8 @@
 - **延时曝光自动规则（`timelaps.s5p`）**：原厂延时拍摄下的 A 档 + 自动 ISO 曝光规则（移植自上游 #66，含 cnpg666 对「立即开始」首张曝光的修复），以原生 Luminol 菜单行呈现。
 - **AF-ON 冷启动放大修复（Core）**：修复不连 USB 冷开机后 AF-ON 键放大失效、需先切一次 AF-S/AF-C 的问题。
 
+- **快速唤醒（Core）**：Luminol、插件和当前 LUT 在睡眠和关机时留在内存里，醒来不用等 SD 卡。DC-S5D 实测 3 次，开机计时约 0.23 秒时 LUT 就绪。用读卡器换过文件后，要到第二次开机才用新内容。设计和实测数据见 [`docs/FAST_WAKE_NOTES.md`](docs/FAST_WAKE_NOTES.md)。
+
 ### 4. 视频：6K Open Gate 超采输出（`v_patch.s5p`，实验）
 - **是什么**：传感器照常按 6K Open Gate 全幅读出，相机内部缩小成更小的尺寸再编码。比直接录小尺寸更细腻（超采），文件也比 6K 小，是画质和存储之间的一个甜点档。
 - **可选尺寸**：`6K（原厂）5952×3968` / `4.6K 4608×3072` / `4.2K 4224×2816` / `3.84K 3840×2560` / `2.88K 2880×1920`，都是 3:2 全幅。码率可以另外往下调：`200M（原厂）/ 150M / 100M / 72M`。
@@ -136,7 +140,7 @@
 | 功能模块 | 带来的机身体验 | 默认状态 |
 | :--- | :--- | :---: |
 | **1:1 原厂观感菜单 (`Luminol`)** | 在机身 **「MENU → Setup（扳手）→ Others → `Luminol`」** 打开原生矢量字库控制面板，支持 `S5 Sub-Page` / `Minimal` 双主题、后屏跟手触控（EVF/HDMI 自动屏蔽）、三拨盘统一、右侧抽屉、15 段竖直量条与常驻 `DISP.` 帮助气泡 | 内置 |
-| **纯 RAM 多语言解锁 (`cn_lang`)** | 欧版/美版 S5D / S5 纯内存解锁原生 27 国系统语言（含简体中文 / 繁体中文 / 日语 / 英语等），Zero-EEPROM / Zero-NAND，默认 `Stock` 直通，拔卡即还原 | 可选开启 |
+| **纯 RAM 多语言解锁 (`cn_lang`)** | 欧版/美版 S5D / S5 纯内存解锁原生 27 国系统语言（含简体中文 / 繁体中文 / 日语 / 英语等），Zero-EEPROM / Zero-NAND，默认 `Stock` 直通，不加载插件即还原 | 可选开启 |
 | **实时 3D LUT 直出与监看 (`lut17`)** | 支持直接读取 SD 卡 `.S5L` / `.VLT` / `.CUB`（或用 [`tools/bake_s5l.py`](tools/bake_s5l.py) 预烘焙），提供 **17³ / 33³ 机内直出 JPEG**（含高分辨率主图）、实时取景 ISP 同步预览、回放防双 LUT、**仿原厂照片格调选择条**（拨轮切换 / 调强度，自动存盘）、原厂描边字 LUT 标签与复古日期水印 | 默认启用 |
 | **电子快门 RAW Live ND (`lvcnd`)** | 原厂「实时视图合成」改为逐帧等权平均：平均 N 帧 = ND N（没有预设档位）、电子快门、JPEG 与 RW2 都是平均结果，菜单一键切回原厂取亮（100 万帧内各帧权重偏差 ≤ 0.05%） | 可选开启 |
 | **手持高分辨率 (`hhrs`)** | 原厂 8 帧高分辨率的手持模式 + 扩展曝光范围 | 可选开启 |
@@ -175,13 +179,13 @@
 - **切换 UI 风格与查看帮助**：在 `System Setup -> UI Style` 可切换 `S5 Sub-Page` / `Minimal`；在任意条目上按机身 **`DISP.`** 键即可查看说明气泡。
 - **导入自定义 LUT**：将 `.cube` / `.vlt` 滤镜放入 SD 卡 `LUT\` 目录（或用 [`tools/bake_s5l.py`](tools/bake_s5l.py) 预烘焙为短文件名 `.S5L`，如 `001.S5L`，推荐 `--size 33`）即可在机内选用。想要真实胶片模拟，见上文「自己烤胶片模拟 LUT」。
 - **开关或排序插件**：编辑 SD 卡中的 `MODS\LIST.TXT`（默认启用 `lut17.s5p`、`v_patch.s5p`，其余插件取消 `#` 注释即可启用），每行一个插件文件名，加 `#` 注释即可停用，调换顺序即改变菜单顺序。也可以在机内「Luminol → 全局设置 → 插件列表」逐个开关：关闭立即卸载，开启在下次开机生效，设置保留。
-- **一键热更新 SD 卡**：后续升级核心 UI 或插件无需重刷机身固件，同步 SD 卡后正常开关机即可热生效（保留照片、LUT 与 KV 配置）：
+- **一键热更新 SD 卡**：后续升级核心 UI 或插件无需重刷机身固件，同步 SD 卡后开关机两次即可生效（第一次开机后等约 10 秒；保留照片、LUT 与 KV 配置）：
   ```bash
   # 默认同步 S5_DK.BIN 与全部插件并保留现有 LIST.TXT
   python3 tools/deploy_sd.py sync-mods --target /path/to/sd_card
   ```
 - **一键恢复原厂**：
-  - 临时恢复：直接拔掉含插件的 SD 卡（或重命名 `S5_DK.BIN`），重启即 100% 回到原厂欧版系统；
+  - 临时恢复：取出 SD 卡，再取出电池等几秒装回，即回到原厂欧版系统。不取电池也可以：取出卡后开机等约 10 秒，关机再开机（见[快速唤醒记录](docs/FAST_WAKE_NOTES.md)）；
   - 彻底刷回官方 V2.90：底座刷完后机身显示 `Ver.2.0`，直接把官方 `S5D__V29.bin` / `S5___V29.bin` 放入 SD 卡按常规菜单更新即可一键刷回。
 
 ---
@@ -205,6 +209,7 @@ Luminol 在 PC 端与相机机内均内置了 **Safe-Updater v2.1 防变砖硬�
 - **🔌 写一个新插件（新手实战）**：[`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) — 零字体依赖编译环境、插件完整模板、UI/弹窗/KV API、SD 目录与错误码
 - **⚡ USB-C PTP 零拔卡热加载与实时调试（DevLink）**：[`docs/DEVLINK_USB_PTP.md`](docs/DEVLINK_USB_PTP.md) — `PC (Tether)` 联机配置、Linux udev 免 `sudo` 规则、`s5_dev.py` 命令速查（含 `press` 远程按原厂实体键，供 agent 真机自动化测试）与 `0x9D01..0x9D0C` 协议规范
 - **🛠️ 核心工程、铁律与领域剧本**：[`docs/DEVKIT_ENGINEERING_GUIDE.md`](docs/DEVKIT_ENGINEERING_GUIDE.md) — 权威内存地图、15 条硬件铁律、Hook/OpenVG/FDL/休眠与关机生命周期、视频/LUT/CDU/NEON 实战与 16 条历史踩坑录
+- **⏱️ 快速唤醒探索记录**：[`docs/FAST_WAKE_NOTES.md`](docs/FAST_WAKE_NOTES.md) — 从内存启动的设计、每一轮实机数据、走错的几步和未验证项
 - **📸 照片处理管线与公共 SDK 指南**：[`docs/PHOTO_PIPELINE_GUIDE.md`](docs/PHOTO_PIPELINE_GUIDE.md) — Still DAG 串行化、CDU 8 槽 LRU 精确一次切片、Live View/回放 AVIO 状态机与 3 核 SMP 零开销 SDK 规范
 - **🎬 6K Open Gate 与 400M ALL-I 视频解锁踩坑总录**：[`docs/VPATCH_OPENGATE_PITFALLS.md`](docs/VPATCH_OPENGATE_PITFALLS.md) — 原地直接写内存架构、6 大实机踩坑根因、4K ALL-I vs 6K HEVC 编码器/VCL 池对比与开发红线
 - **📐 ABI 线格式与系统接口参考**：[`FIRMWARE_FEATURES.md`](FIRMWARE_FEATURES.md) — `S5DK`/`S5P1` 二进制头、`S5CoreApi` 全量 vtable、状态/错误码与内置插件规格

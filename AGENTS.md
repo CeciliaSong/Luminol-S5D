@@ -24,7 +24,7 @@ Luminol/
 ├── tools/                    # build_devkit, sdkgen, doctor, check_docs, QEMU suites, s5_dev, deploy_sd, s5_usb_deploy, bake_s5l, make_bg
 ├── safe-updater/             # Safe-Updater v2.1 PC verifier & in-camera gate builder (zero npm deps)
 ├── qemu/                     # QEMU-S5 (pvc03v) full-chain machine & VNC/key harness
-└── docs/                     # 7 single-owner deep engineering/devlink/vpatch/deploy/testing/hardware guides
+└── docs/                     # 8 single-owner deep engineering/devlink/vpatch/deploy/testing/hardware guides
 ```
 
 ## 2. Compact Runtime Memory Map (`03_program` RWX Cave + `07_postboot3`)
@@ -85,6 +85,7 @@ python3 tools/check_docs.py
 | Writing or debugging a `.s5p` plugin / UI / KV / `LIST.TXT` | [`docs/PLUGIN_LIFECYCLE_GUIDE.md`](docs/PLUGIN_LIFECYCLE_GUIDE.md) |
 | Hot-loading `.s5p`, live OSD screenshot, streaming SD put/get, or debugging over USB-C PTP (`s5_dev.py`) | [`docs/DEVLINK_USB_PTP.md`](docs/DEVLINK_USB_PTP.md) |
 | Modifying Core runtime, Hook Engine, OpenVG/FDL UI, `v_patch`, `lut17`, or checking hardware iron rules & pitfalls | [`docs/DEVKIT_ENGINEERING_GUIDE.md`](docs/DEVKIT_ENGINEERING_GUIDE.md) |
+| Understanding or changing fast wake (`s5_resume.c`): design, on-camera timings, wrong turns, open items | [`docs/FAST_WAKE_NOTES.md`](docs/FAST_WAKE_NOTES.md) |
 | Building or debugging still-photo CDU/DAG, Live View 9³ LUT, or 3-core SMP photo plugins (`s5_photo_cdu.h` / `s5_lv_lut.h` / `s5_smp_pool.h`) | [`docs/PHOTO_PIPELINE_GUIDE.md`](docs/PHOTO_PIPELINE_GUIDE.md) |
 | Extending or debugging `v_patch.s5p` (6K Open Gate, 400M ALL-I, video tables & VCL rate-control limits) | [`docs/VPATCH_OPENGATE_PITFALLS.md`](docs/VPATCH_OPENGATE_PITFALLS.md) |
 | Checking exact `S5DK` / `S5P1` / `S5CoreApi` ABI structs, error codes, or built-in plugin specs | [`FIRMWARE_FEATURES.md`](FIRMWARE_FEATURES.md) |
