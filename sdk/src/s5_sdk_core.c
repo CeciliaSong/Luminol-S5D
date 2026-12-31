@@ -233,7 +233,7 @@ int s5_file_stream_open(const char *path, int create_dirs, uint32_t *out_fd) {
     if (create_dirs)
         s5_file_mkdir_parents(path);
 #ifndef S5_HOST_TEST
-    s5_keep_forget(path);
+    s5_store_note_write(path);
 #endif
     uint32_t drv = 0u, fd = 0u;
     const char *rel = 0;
@@ -346,10 +346,16 @@ uint32_t s5_file_stream_read(uint32_t fd, void *dst, uint32_t len) {
 
 int s5_file_write_all(const char *path, const void *data, uint32_t len) {
     uint32_t fd = 0u;
+#ifndef S5_HOST_TEST
+    int known = s5_store_known(path), stale = s5_store_stale();
+#endif
     int rc = s5_file_stream_open(path, 0, &fd);
     if (rc != S5_OK) return rc;
     rc = s5_file_stream_write(fd, data, len);
     s5_file_stream_close(fd);
+#ifndef S5_HOST_TEST
+    if (rc == S5_OK && known) s5_store_note_written(path, data, len, stale);
+#endif
     return rc;
 }
 
@@ -403,7 +409,18 @@ int s5_file_read_chunk(const char *path, uint32_t offset, void *dst, uint32_t ma
 }
 
 int s5_file_read_all(const char *path, void *dst, uint32_t max_len, uint32_t *out_read) {
+#ifdef S5_HOST_TEST
     return s5_file_read_chunk(path, 0u, dst, max_len, out_read, 0);
+#else
+    int rc = S5_OK;
+    uint32_t got = 0u;
+    if (!s5_store_read(path, max_len, dst, &got, &rc)) { /* start from RAM: no card access */
+        rc = s5_file_read_chunk(path, 0u, dst, max_len, &got, 0);
+        s5_store_put(path, max_len, rc, dst, got);
+    }
+    if (out_read) *out_read = got;
+    return rc;
+#endif
 }
 
 static int is_fat83_char(char c) {
@@ -477,6 +494,7 @@ typedef struct {
     s5_dir_cb cb;
     void     *ctx;
     int       count;
+    int       rec;   /* start-up: also into the store */
 } S5DirBridge;
 
 static uint16_t dir_rd16(const uint8_t *p) {
@@ -519,6 +537,9 @@ static int dir_fw_cb(const uint8_t *raw128, const uintptr_t *info) {
     ent.minute = dir_rd16(raw128 + 0x64u);
     ent.second = dir_rd16(raw128 + 0x66u);
     br->count++;
+#ifndef S5_HOST_TEST
+    if (br->rec) s5_store_dir_add(&ent);
+#endif
     return br->cb(&ent, br->ctx) ? 1 : 0;
 }
 
@@ -560,6 +581,12 @@ int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx) {
     pat[plen++] = '*';
     pat[plen]   = '\0';
 
+    int rec = 0;
+#ifndef S5_HOST_TEST
+    int src = 0;
+    if (s5_store_dir_replay(dir_path, cb, ctx, &src)) return src;
+    rec = s5_store_dir_begin(dir_path);
+#endif
     uint32_t drv = 0u, hnd = 0u, found = 0u, extra = 0u;
     const char *rel = 0;
     uint16_t flag = 0u;
@@ -572,6 +599,7 @@ int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx) {
     br.cb    = cb;
     br.ctx   = ctx;
     br.count = 0;
+    br.rec   = rec;
 
     S5FwFindSpec spec;
     spec.pattern   = rel;
@@ -585,8 +613,11 @@ int s5_dir_list(const char *dir_path, s5_dir_cb cb, void *ctx) {
     (void)s5_fw_fs_find_close(hnd, extra);
     fs_io_unlock();
 
-    if (rc != 0u && rc != 0xA508u) return S5_ERR_IO;
-    return br.count;
+    int res = (rc != 0u && rc != 0xA508u) ? S5_ERR_IO : br.count;
+#ifndef S5_HOST_TEST
+    if (rec) s5_store_dir_end(dir_path, res);
+#endif
+    return res;
 }
 
 /* Warm-reboot-persistent ring log @ 0x07202040 (S5_PERSIST_LOG_ADDR: header 16B + 4 KiB ring body) */

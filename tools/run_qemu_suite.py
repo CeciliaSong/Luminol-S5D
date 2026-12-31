@@ -69,7 +69,7 @@ SUITE_META = (
     ("lvcnd",  "L2", " ~3s", "9 Live View Composite running mean tests"),
     ("hwmon",  "L2", " ~2s", "8 device monitor (battery estimate, NTC temperatures, photos since charge) tests"),
     ("sdfix",  "L2", " ~2s", "5 SD driver fix (playback remount guard, UHS-I current fallback, slot 1 cache, unload) tests"),
-    ("resume", "L2", "~40s", "fast wake from RAM (Core, plugins, LUT kept; changed/corrupt/missing card, failed start, soft key) tests"),
+    ("resume", "L2", "~40s", "fast wake from RAM (no card access; changed/corrupt/missing card, failed start, soft key) tests"),
     ("plgsw",  "L2", " ~6s", "5 in-camera plugin switch (LIST.TXT parse, settings kept, hot-unload, write-back) tests"),
     ("safefmt","L2", " ~3s", "9 safe card format (DCIM only, depth guard, stock fall-through) tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),

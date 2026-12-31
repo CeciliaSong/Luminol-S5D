@@ -2209,8 +2209,8 @@ def main() -> None:
             assert struct.unpack("<H", g.rmem(0x068261B6, 2))[0] == 0x4628
             assert struct.unpack("<I", g.rmem(0x067E7074, 4))[0] == 0x03FA
             assert g.rmem(0x0644F9BE, 4) == stock_power_off_bytes
-            # The key gate now goes to the fast-wake stub (s5_resume.c); the next start puts it back
-            assert g.rmem(0x06642F5C, 4) != stock_phys_gate_bl and g.rmem(0x070FE000, 4) == b"SRSM"
+            # Off before the store was checked against the card: no fast start is armed (see test_resume_qemu.py)
+            assert g.rmem(0x06642F5C, 4) == stock_phys_gate_bl
             assert g.rmem(0x064C111C, 4) == stock_egl_term_bytes
             assert g.rmem(0x064C33EE, 4) == stock_egl_dctx_bytes
             assert g.rmem(0x064C3CDA, 4) == stock_egl_bytes

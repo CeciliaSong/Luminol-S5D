@@ -232,11 +232,6 @@ typedef struct {
     uint32_t         (*key_remote_pending)(void);
     /* Stock S5D glyphs for HUD overlays (v2 extension; check struct_size). kind = S5_GFX_NATIVE_* */
     void             (*gfx_draw_native)(uint32_t kind, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t arg);
-    /* Files kept in RAM across sleep/power-off (v2 extension; check struct_size). A file is
-     * identified by path, size and directory time, so call dir_list first. keep_get returns the
-     * bytes copied, 0 = not kept. Only for files read on every start: the space is small. */
-    uint32_t         (*keep_get)(const char *path, uint32_t size, uint32_t mtime, void *dst, uint32_t cap);
-    void             (*keep_put)(const char *path, uint32_t size, uint32_t mtime, const void *src);
 } S5CoreApi;
 
 typedef int  (*s5_plugin_init_fn)(const S5CoreApi *api); /* return 0=ok */

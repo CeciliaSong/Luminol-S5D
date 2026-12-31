@@ -25,7 +25,7 @@
 | `0x070FA000..0x070FBFFF` | 8 KB | Stage-1 极简引导器 | `bss=0`，`max_stack<=104 B`，严禁 Hook |
 | `0x070FC000..0x070FFFFF` | 16 KB | `S5BootstrapEnv` + 锁 + 2 KB Stage-1 DMA | 共享引导环境（`+0x0000`）、自旋锁（`+0x0100`）、2 KB 引导 DMA 缓冲（`+0x0400`，64B 对齐）、快速唤醒状态与入口小段代码（`+0x2000`，`s5_resume.c`） |
 | `0x07100000..0x0713FFFF` | 256 KB | Stage-2 核心 `S5_DK.BIN` | RWX，载荷 ~39 KB + BSS ~94 KB = ~134 KB（余 ~128 KB，含 `s5_heap` / DevLink / 16 KB 复用 DMA 缓冲） |
-| `0x07140000..0x071BFFFF` | 512 KB | **Plugin Arena 1**（Core 尾洞回收） | 0 新官方地址，与 `S5_DK.BIN` 硬隔离，支持大体积单插件；顶部 384 KB（`0x07160000`）平时用来跨休眠保留插件与 LUT 文件，插件装不下时自动让出 |
+| `0x07140000..0x071BFFFF` | 512 KB | **Plugin Arena 1**（Core 尾洞回收） | 0 新官方地址，与 `S5_DK.BIN` 硬隔离，支持大体积单插件；平时是跨休眠的启动存储区（`s5_resume.c`），插件装不下时整块让出 |
 | `0x071C0000..0x071FFFFF` | 256 KB | **DevLink 暂存区** (`devlink_stage`) | 专供 USB-C PTP 热加载 `.s5p` 与流式文件写入分块 |
 | `0x07200000..0x07201FFF` | 8 KB | Core 持久化状态区 (`S5_APP_STATE_ADDR`) | `+0x0000`: **`S5HeapPersistRec` (`"S5HP"` 官方 DRAM 句柄热重启防泄漏守卫)**；`+0x1000`: **`VpPersistTables` (`"SVPT"`, 2,368 B 写一次不可变视频码控表，热卸载后悬空指针安全)** |
 | `0x07202000..0x07203FFF` | 8 KB | **持久暂存区** (`S5BootGuard` + 4 KB 环形日志) | 替代旧文档错误的 `0x0F300000`！连续崩溃 2 次自动熔断入 `safe_mode` |
@@ -143,12 +143,21 @@
 2. **电源开关关机（LPDDR4 自刷新热启）清理** `[反汇编][实机][QEMU]`：
    - 拨动电源开关经 `0x0644F9BE` 进入 `dram_sleep(1)` 保持 LPDDR4 不断电；下次开机 `loader3` 读 SRAM `*(u8*)0x70029CF4 == 1` 直接跳过重载 `03_program`，导致旧运行时与旧 Hook 滞留。
    - Core 在 `0x0644F9BE` 安装尾插清理钩子（插件若需关机善后推荐注册 `api->register_deinit()`，将由 `s5_plugin_deinit_all()` 统一先于 Core 拆卸执行）：**严禁任何 SD 卡 I/O（此时 FS 已卸载）**，只做纯内存日志落黑匣子 → 关 UI → `s5_plugin_deinit_all()`（排空 SMP/CDU、恢复 ISP/音频/视频表）→ `s5_hook_remove_all()` 原子还原全代码并同步 4 核 I-Cache → `s5_heap_shutdown()` 归还官方 `16 MiB` DRAM 句柄并清零 `0x07200000` → 清 `env->loaded` 并 Clean D-Cache → 跳原厂。
-3. **快速唤醒（`sdk/src/s5_resume.c`）** `[实机][QEMU]`：卸载全部 Hook 之后，Core 代码、插件文件和当前 `.S5L` LUT 仍在 DRAM 里，下次启动不必从 SD 重读。
-   - 关机时把 `0x06642F5C` 的 Loader 调用改指向 `0x070FE800` 的一小段代码。第一次按键只读卡上 `S5_DK.BIN` 的 32 字节头，与内存中的版本一致时，恢复 `.data`、校验整个镜像的 CRC32、清零 `.bss`，再按 Loader 的方式（同一把锁、同一个连续失败计数）调用 `s5_devkit_main`。
-   - 版本不同、CRC 不符、上次启动失败：恢复 Loader 的调用，由 Loader 从 SD 正常加载。没有卡或卡上没有 `S5_DK.BIN`：不启动，下次按键再试。拔过电池时 `03_program` 从 NAND 重载，Loader 的调用自然恢复。
-   - 插件与 LUT 按「路径 + 大小 + 目录修改时间」识别，取出时再核对 CRC32；任何一项不同就从 SD 读。Core 自己写过的文件（含 DevLink 推送）立即作废旧副本。
-   - 环形日志的 `via=ram|sd` 为本次来源，`pre=` 为从按键到 `s5_devkit_main` 的毫秒数（仅经过快速唤醒入口时有），`kept=命中/查询` 为文件命中数。
-   - DC-S5D 实测（诊断版，10 个插件 + 1 个 LUT；`ms=` 是 `s5_devkit_main` 的用时）：从 SD 启动 1 次，`pre=1199`、`ms=176`；从内存启动 3 次，`pre=545–654`、`ms=210–233`。这 3 次的 `pre` 几乎全在读 32 字节文件头，其他几次同样的读取只要 13–39 ms，推测是在等存储卡就绪。
+3. **快速唤醒（`sdk/src/s5_resume.c`）** `[QEMU]`：卸载全部 Hook 之后，Core 代码仍在 DRAM 里；启动时读过的文件和目录（设置、插件列表、插件、`LUT` 目录与索引、当前 LUT，包括「文件不存在」这种结果）存在 Arena 1 的启动存储区里。下次启动不访问 SD。
+   - 关机时把 `0x06642F5C` 的 Loader 调用改指向 `0x070FE800` 的一小段代码。第一次按键时恢复 `.data`、校验整个镜像的 CRC32、清零 `.bss`，再按 Loader 的方式（同一把锁、同一个连续失败计数）调用 `s5_devkit_main`。启动期间的文件读取由存储区回答，取出时逐项核对 CRC32，不符的那一项改从 SD 读。
+   - **先启动，后核对**：启动约 1.5 s 后，心跳分步把卡上的 `S5_DK.BIN` 文件头、两个设置文件、插件与 LUT 列表、`\MODS` 和 `\LUT` 目录（名称、大小、修改时间）与存储区比较，按键后 0.7 s 内和菜单打开时暂停。只有核对结果一致，关机时才准备下一次快速启动。
+
+     | 情况 | 本次 | 下次启动 |
+     | :--- | :--- | :--- |
+     | 卡没有变化 | 从内存启动 | 从内存启动 |
+     | Core、插件、LUT 或列表有变化 | 用旧内容 | Loader 从 SD 读新内容 |
+     | 没有卡，或卡上没有 Luminol | 照常运行，不保存设置 | 原厂状态 |
+     | 核对完成前就关机、CRC 不符、上次启动失败 | — | Loader 从 SD 读 |
+     | 拔过电池 | — | `03_program` 从 NAND 重载，Loader 从 SD 读 |
+
+   - Core 自己写设置、`LIST.TXT`、`INDEX.DAT` 时同步更新存储区；DevLink 写入 `S5_DK.BIN`、`\MODS`、`\LUT` 时，下次启动改从 SD 读。插件装不下时存储区整块让出，之后每次都从 SD 启动。
+   - **等镜像重载**：高位跳板在 `07_postboot3` 镜像内，部分 Hook 在 `05_postboot1`，早于原厂重载这两个镜像就启动会丢失它们。关机时在两个镜像末尾的 `0xFF` 填充区各写一个标记，标记消失即说明已重载；标记还在时最多等 700 ms 再启动。
+   - 环形日志：`via=ram|sd` 为本次来源，`pre=` 为从按键到 `s5_devkit_main` 的毫秒数，`kept=命中/查询` 为存储区命中数，`wake=` 依次为首次心跳、`postboot1` 重载、`postboot3` 重载、第一次按键、`s5_devkit_main` 开始的系统毫秒计时（`0` 表示启动前没有观察到）。
 
 ### 3.4 统一 A/B 乒乓 KV 用户数据持久化（`s5_kv`）
 

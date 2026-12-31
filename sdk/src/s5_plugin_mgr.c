@@ -43,8 +43,7 @@ static char             s_list_buf[2048];
 static S5FreeSpan       s_free_spans[S5_ARENA_MAX_SPANS];
 static S5PluginSlotMeta s_slot_meta[S5_PLUGIN_MAX_COUNT];
 static int32_t          s_loading_slot = -1;
-static uint32_t         s_file_id[S5_PLUGIN_MAX_COUNT][2]; /* boot: size and directory time from MODS */
-static uint8_t          s_keep_held;  /* top of Arena 1 holds the kept files (s5_resume.c) */
+static uint8_t          s_store_held; /* Arena 1 holds the start-up store (s5_resume.c) */
 static uint16_t         s_load_ms[S5_PLUGIN_MAX_COUNT]; /* boot: read + init time of each plugin */
 
 /* In-camera plugin switch: every plugin line of LIST.TXT, enabled or "#"-commented, in file order */
@@ -86,8 +85,9 @@ static void plg_reset_arenas(void) {
     s_free_spans[1].seg_idx = 1u;
     s_free_spans[1].used    = 1u;
 
-    s_keep_held = s5_keep_active() ? 1u : 0u;
-    if (s_keep_held) s_free_spans[1].size -= S5_KEEP_SIZE;
+    _Static_assert(S5_STORE_ADDR == S5_PLUGIN_ARENA1_ADDR && S5_STORE_SIZE == S5_PLUGIN_ARENA1_SIZE, "store = Arena 1");
+    s_store_held = s5_store_active() ? 1u : 0u;
+    if (s_store_held) { s_free_spans[1].size = 0u; s_free_spans[1].used = 0u; }
 
     s_free_spans[2].base    = S5_PLUGIN_ARENA2_ADDR;
     s_free_spans[2].size    = S5_PLUGIN_ARENA2_SIZE;
@@ -113,12 +113,12 @@ static int plg_arena_alloc(uint32_t req_bytes, uint32_t *out_base,
         }
     }
     if (best_idx < 0) {
-        if (!s_keep_held)
+        if (!s_store_held)
             return -1;
-        /* Plugins come first: give up the kept files and try once more. */
-        s_keep_held = 0u;
-        s5_keep_release();
-        plg_arena_free(S5_KEEP_ADDR, S5_KEEP_SIZE, 1u);
+        /* Plugins come first: give up the store and try once more. */
+        s_store_held = 0u;
+        s5_store_release();
+        plg_arena_free(S5_STORE_ADDR, S5_STORE_SIZE, 1u);
         return plg_arena_alloc(req_bytes, out_base, out_seg, out_alloc_sz);
     }
 
@@ -181,7 +181,7 @@ static void plg_arena_free(uint32_t base, uint32_t size, uint8_t seg_idx) {
 }
 
 uint32_t s5_plugin_arena_free_bytes(void) {
-    uint32_t free_b = s_keep_held ? S5_KEEP_SIZE : 0u; /* available on demand */
+    uint32_t free_b = s_store_held ? S5_STORE_SIZE : 0u; /* available on demand */
     for (uint32_t i = 0u; i < S5_ARENA_MAX_SPANS; ++i) {
         if (s_free_spans[i].used)
             free_b += s_free_spans[i].size;
@@ -287,11 +287,7 @@ static int plg_load_one(uint8_t drive_idx, uint8_t slot_idx, const char *name,
 #else
     const uint8_t *file = (const uint8_t *)(uintptr_t)S5_DEVLINK_STAGE_ADDR;
 #endif
-    const uint32_t *id = s_file_id[slot_idx];
-    file_len = s5_keep_get(path, id[0], id[1], (void *)(uintptr_t)file, S5_DEVLINK_STAGE_SIZE);
-    int from_card = (file_len == 0u);
-    if (from_card &&
-        s5_file_read_all(path, (void *)(uintptr_t)file, S5_DEVLINK_STAGE_SIZE, &file_len) != S5_OK)
+    if (s5_file_read_all(path, (void *)(uintptr_t)file, S5_DEVLINK_STAGE_SIZE, &file_len) != S5_OK)
         return -1;
 
     S5PluginHeader hdr;
@@ -352,8 +348,6 @@ static int plg_load_one(uint8_t drive_idx, uint8_t slot_idx, const char *name,
         rec->status = S5_PLG_ERR_CRC;
         return -1;
     }
-    if (from_card && file_len == id[0])
-        s5_keep_put(path, id[0], id[1], file);
 
     /* Validate & apply R_ARM_ABS32 relocations (all offsets must be 4B-aligned within payload) */
     for (uint32_t i = 0u; i < hdr.reloc_count; ++i) {
@@ -456,18 +450,6 @@ static int plg_list_line_token(const char *buf, uint32_t a, uint32_t b, char *ou
     return 1;
 }
 
-static int plg_dir_cb(const S5DirEntry *e, void *ctx) {
-    (void)ctx;
-    if ((e->attr & S5_DIR_ATTR_DIR) == 0u && e->size <= S5_DEVLINK_STAGE_SIZE) {
-        for (uint32_t i = 0u; i < g_plugin_ledger.listed_count; ++i) {
-            if (!plg_streq_ci(g_plugin_ledger.records[i].name, e->name)) continue;
-            s_file_id[i][0] = (uint32_t)e->size;
-            s_file_id[i][1] = s5_keep_mtime(e);
-        }
-    }
-    return 1;
-}
-
 int s5_plugin_mgr_load_list(void) {
     if (!s_core_api) return -1;
 
@@ -552,9 +534,6 @@ int s5_plugin_mgr_load_list(void) {
 
     /* Pass 2: Load, relocate, verify, and initialize each listed plugin in exact LIST.TXT order */
     plg_reset_arenas();
-    __builtin_memset(s_file_id, 0, sizeof(s_file_id));
-    if (g_plugin_ledger.listed_count != 0u && s5_keep_active())
-        (void)s5_dir_list(found_drv ? "B:\\MODS" : "A:\\MODS", plg_dir_cb, 0);
     for (uint8_t idx = 0u; idx < g_plugin_ledger.listed_count; ++idx) {
         uint32_t t0 = s5_prof_tick_ms();
         (void)plg_load_one((uint8_t)found_drv, idx, g_plugin_ledger.records[idx].name,
@@ -759,7 +738,7 @@ static void plg_out_put(uint32_t *n, const char *src, uint32_t len) {
 /* Writes LIST.TXT back with switched lines toggled; every other line is kept byte for byte. */
 int s5_plugin_list_save(void) {
     if (!s_lst_dirty) return 0;
-    if (!g_plugin_ledger.list_found) return S5_ERR_INVAL;
+    if (!g_plugin_ledger.list_found || !s5_store_card_ok()) return S5_ERR_INVAL;
     static const char *const LIST_PATHS[2] = { "A:\\MODS\\LIST.TXT", "B:\\MODS\\LIST.TXT" };
     const char *path = LIST_PATHS[g_plugin_ledger.list_drive ? 1 : 0];
     uint32_t len = 0u;

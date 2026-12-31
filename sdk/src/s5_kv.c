@@ -6,6 +6,7 @@
  *   - Byte-wise little-endian wire encoding/decoding (zero unaligned memory access)
  *   - Synchronous flush & double-slot atomic scrub when pruning disabled mods (Strategy A)
  */
+#include "s5_resume.h"
 #include "s5_kv_abi.h"
 #include "s5_sdk.h"
 
@@ -868,6 +869,9 @@ int s5_kv_clear_self(S5KvHandle h) {
 }
 
 int s5_kv_flush(void) {
+#ifndef S5_HOST_TEST
+    if (!s5_store_card_ok()) return S5_KV_ERR_IO; /* another card is in the camera: leave it alone */
+#endif
     kv_lock_acquire();
     uint8_t target_slot = (g_kv_state.active_slot == 1u) ? 2u : 1u;
     int rc = kv_flush_single_slot_unlocked(target_slot);

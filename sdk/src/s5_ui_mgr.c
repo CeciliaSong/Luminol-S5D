@@ -20,6 +20,7 @@
  *      - 0x064C3CDA (eglSwapBuffers OpenVG overlay)
  *   5. Unified Key-Value Config Persistence via s5_kv (A:\S5_UD_A.BIN / S5_UD_B.BIN)
  */
+#include "s5_resume.h"
 #include "s5_ui_abi.h"
 #include "s5_key_abi.h"
 #include "s5_plugin_abi.h"
@@ -2611,6 +2612,8 @@ extern void s5_photo_poll_heal(void);
  *   2. Advances real 1 ms SYSTIM clock (0x08AB6394) every 50 ms so Toasts auto-dismiss right
  *      on time and S5_UI_FLAG_LIVE items auto-refresh without pressing any button.
  *   3. Periodically self-heals 05_postboot1 & 09_postboot5 hooks even when idle. */
+static uint32_t s_last_phys_ms; /* last stock key event */
+
 static void ui_hook_heartbeat(void) {
     ui_drain_touch();
     (void)s5_ui_drain_injected_key();
@@ -2633,6 +2636,8 @@ static void ui_hook_heartbeat(void) {
                 s5_devlink_poll_heal();
                 s5_photo_poll_heal();
             }
+            if (!g_ui_state.visible && !g_ui_state.dialog_open)
+                s5_store_service(hw, s_last_phys_ms);
         }
     }
     if (!polled_net)
@@ -2880,6 +2885,7 @@ __attribute__((weak)) void s5_photo_poll_heal(void) {}
  * Drives L3 Live Ticker + postboot1/postboot3/postboot5 self-heal + hardware-proven direct button interception! */
 static int __attribute__((used, noinline)) ui_hook_phys_gate_with_pkt(uint32_t *pkt) {
     s_poll_seq++;
+    s_last_phys_ms = *(const volatile uint32_t *)(uintptr_t)VA_RTOS_SYSTIM_MS;
     s5_plugin_list_service();
     if ((s_poll_seq & 7u) == 0u) {
         (void)ui_try_install_postboot1_hooks();

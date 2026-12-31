@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Fast wake (sdk/src/s5_resume.c) QEMU test: Core, plugins and LUT kept in RAM while DRAM is in self-refresh.
+"""Fast wake (sdk/src/s5_resume.c) QEMU test: Core and start-up store kept in RAM while DRAM is in self-refresh.
 
-Every scenario starts from a cold boot off the virtual card, then power-off -> change something -> first key.
-  1. Unchanged card: started from RAM (only the 32-byte Core header is read), three times in a row,
-     same hooks and same .data every time; every code site is back to stock while powered off.
-  2. Damaged RAM: Core image, one kept file, or the kept-file table -> that part comes from the card.
-  3. Changed card: new Core build, plugin with a new directory time, LUT with a new directory time,
-     plugin rewritten by the Core itself with the same size and time -> the new content runs.
-  4. No card, or a card without Luminol: nothing starts; the original card brings it back from RAM.
+Every scenario starts from a cold boot off the virtual card. A session arms the next fast start only
+after its heartbeat has compared the store with the card.
+  1. Unchanged card: three starts from RAM without reading a single byte from the card; same hooks;
+     every code site is back to stock while powered off; the heartbeat before the first key is harmless;
+     the start waits (at most 700 ms) until the camera has reloaded postboot1 and postboot3.
+  2. Damaged RAM: Core image -> loader; one stored file -> only that file is read; store table -> all are.
+  3. Changed card (Core, plugin, LUT, plugin list): this start runs the old content, the next one the new.
+  4. No card / card without Luminol: runs once from RAM and writes nothing; the next start is stock;
+     card back: Luminol back.
   5. Boot-loop breaker: one failed start -> loader; two -> safe mode, nothing starts.
-  6. Soft key first: the loader starts the Core and the key gate is put back, also with another Core
-     build on the card, and a power-off / first key afterwards works.
-  7. A plugin that needs the space gets it; the next start still works.
+  6. Soft key first: the loader starts the Core and both call sites are put back.
+  7. Plugins that need the store's memory get it; starts still work (from the card).
+  8. Powered off before the check finished: the next start reads the card.
+  9. Settings saved in a RAM session are what the next RAM start uses.
 """
 import argparse
 import json
@@ -29,7 +32,9 @@ ROOT = Path(__file__).resolve().parents[1]
 STACK, TRAP, STR_BUF, SOFT_EV = 0x0A002FF0, 0x0A003F00, 0x0A003100, 0x0A003000
 BASE = 0x06280000
 KEY_GATE, SOFT_GATE, POWER_OFF = 0x06642F5C, 0x064759C6, 0x0644F9BE
-ENV, GUARD, RESUME, STUB, KEEP = 0x070FC000, 0x07202000, 0x070FE000, 0x070FE800, 0x07160000
+HEARTBEAT, TICK = 0x06475E62, 0x08AB6394
+PB1_MARK, PB3_MARK = 0x076E6FE0, 0x07EE6FE0
+ENV, GUARD, RESUME, STUB, HB_STUB, STORE = 0x070FC000, 0x07202000, 0x070FE000, 0x070FE800, 0x070FE880, 0x07140000
 CORE, LIST = "A:\\S5_DK.BIN", "A:\\MODS\\LIST.TXT"
 PLUGINS = ("lut17.s5p", "v_patch.s5p", "timelaps.s5p")
 LUT = "A:\\LUT\\001.S5L"
@@ -85,7 +90,7 @@ def main():
                 g.wmem(SOFT_EV, struct.pack("<II", 3, 1))
                 vq.enable_normal_mmu(g, trap=TRAP)
                 self.h, self.c, _ = vq.make_hle(self.sd)
-                for pc in [SOFT_GATE + 4, KEY_GATE + 4, 0x0685942E, *self.h]:
+                for pc in [SOFT_GATE + 4, KEY_GATE + 4, HEARTBEAT + 4, 0x0685942E, *self.h]:
                     g.bp(pc)
                 return self
 
@@ -101,6 +106,21 @@ def main():
                 n = self.c["orig_phys"]
                 vq.run_thumb(self.g, KEY_GATE, STACK, {KEY_GATE + 4}, self.h)
                 assert self.c["orig_phys"] == n + 1, "stock key gate not called exactly once"
+                return self
+
+            def beat(self, n=1, ms=100):
+                for _ in range(n):
+                    t = struct.unpack("<I", self.g.rmem(TICK, 4))[0] + ms
+                    self.g.wmem(TICK, struct.pack("<I", t))
+                    k = self.c["orig_ui_heartbeat"]
+                    vq.run_thumb(self.g, HEARTBEAT, STACK, {HEARTBEAT + 4}, self.h)
+                    assert self.c["orig_ui_heartbeat"] == k + 1, "stock heartbeat not called exactly once"
+                return self
+
+            def checked(self, same=True):
+                self.beat(80)
+                log = vq.read_ring_log(self.g)
+                assert ("card checked: same" in log) == same and ("card changed" in log) != same, log
                 return self
 
             def soft_key(self):
@@ -134,8 +154,6 @@ def main():
                 assert struct.unpack("<I", self.g.rmem(ENV + 0x100, 4))[0] == 0, "loader lock left held"
                 line = [x for x in vq.read_ring_log(self.g).lower().splitlines() if "via=" in x][-1]
                 assert f"via={via}" in line, line
-                if via == "ram":
-                    assert self.rd(CORE) == 32, self.rd(CORE)
                 return line
 
         def bl_word(pc, target):
@@ -154,139 +172,225 @@ def main():
             img = cam.g.rmem(r["load_base"], r["payload_size"] + r["bss_size"])
             return "Two" if b"Two\0" in img else ("One" if b"One\0" in img else None)
 
+        def fresh(cam):
+            cam.key().ok("sd")
+            return cam.checked()
+
+        def off_armed(cam):
+            cam.off()
+            assert cam.armed() and cam.g.rmem(HEARTBEAT, 4) == bl_word(HEARTBEAT, HB_STUB)
+            return cam
+
+        def ram(cam, n=len(PLUGINS)):
+            finds = cam.c["fs_find"]
+            line = cam.key().ok("ram", n)
+            assert not any(cam.c["read_bytes"].values()) and cam.c["fs_find"] == finds, cam.c["read_bytes"]
+            a, b = line.split("kept=")[1].split()[0].split("/")
+            assert a == b and int(a) > 5, line
+            return line
+
         def t1():
             with Cam("t1") as cam:
-                line = cam.key().ok("sd")
-                assert "kept=0/" in line and lut_in_ram(cam) == "One"
-                sites = {}
+                fresh(cam)
+                assert lut_in_ram(cam) == "One"
                 for turn in range(3):
-                    before = cam.g.rmem(BASE, 16)
-                    hooked = cam.g.rmem(KEY_GATE, 4)
-                    cam.off()
-                    assert cam.armed()
-                    ram = bytearray(cam.g.rmem(BASE, code_end))
-                    ram[KEY_GATE - BASE:KEY_GATE - BASE + 4] = loader_bl
-                    diff = [BASE + i for i in range(0, code_end, 4) if ram[i:i + 4] != prog[i:i + 4]]
-                    sites.setdefault("off", diff)
-                    assert diff == sites["off"], [hex(x) for x in diff]
-                    line = cam.key().ok("ram")
-                    assert all(cam.rd(f) == 0 for f in files), cam.c["read_bytes"]
-                    assert f"kept={len(files)}/{len(files)}" in line, line
-                    assert lut_in_ram(cam) == "One" and cam.g.rmem(BASE, 16) == before
-                    assert cam.g.rmem(KEY_GATE, 4) == hooked and cam.g.rmem(RESUME, 4) == bytes(4)
-                assert not sites["off"], [hex(x) for x in sites["off"][:20]]
-                total = sum(cam.c["read_bytes"].values())
-                print(f"[PASS] 1. unchanged card: 3 starts from RAM, {total} bytes read from the card, code stock while off")
+                    hooked = cam.g.rmem(KEY_GATE, 4), cam.g.rmem(HEARTBEAT, 4)
+                    off_armed(cam)
+                    img = bytearray(cam.g.rmem(BASE, code_end))
+                    for a in (KEY_GATE, HEARTBEAT):
+                        img[a - BASE:a - BASE + 4] = prog[a - BASE:a - BASE + 4]
+                    diff = [hex(BASE + i) for i in range(0, code_end, 4) if img[i:i + 4] != prog[i:i + 4]]
+                    assert not diff, diff[:20]
+                    cam.beat(3)
+                    assert not cam.loaded()
+                    if turn:  # the camera reloads postboot1, then postboot3
+                        cam.g.wmem(PB1_MARK, b"\xff" * 4)
+                        cam.beat(2)
+                        cam.g.wmem(PB3_MARK, b"\xff" * 4)
+                        cam.beat(2)
+                    d = cam.c["dly_tsk"]
+                    line = ram(cam)
+                    assert (cam.c["dly_tsk"] - d >= 70) == (turn == 0), "wait for the image reload"
+                    w = [int(x) for x in line.split("wake=")[1].split()[0].split(",")]
+                    assert w[0] and w[3] >= w[0] and (0 < w[1] < w[2] < w[3] if turn else w[1] == w[2] == 0), line
+                    assert cam.g.rmem(PB1_MARK, 4) == cam.g.rmem(PB3_MARK, 4) == b"\xff" * 4
+                    assert lut_in_ram(cam) == "One" and cam.g.rmem(RESUME, 4) == bytes(4)
+                    assert (cam.g.rmem(KEY_GATE, 4), cam.g.rmem(HEARTBEAT, 4)) == hooked
+                    cam.checked()
+                print("[PASS] 1. unchanged card: 3 starts from RAM, 0 bytes read from the card, code stock while off")
 
         def t2():
             with Cam("t2") as cam:
+                fresh(cam)
+                off_armed(cam).g.wmem(0x07104000, bytes([cam.g.rmem(0x07104000, 1)[0] ^ 1]))
                 cam.key().ok("sd")
-                cam.off().g.wmem(0x07104000, bytes([cam.g.rmem(0x07104000, 1)[0] ^ 1]))
-                cam.key().ok("sd")
-                assert cam.rd(CORE) == 64 + len(core) - 32 and all(cam.rd(f) == 0 for f in files)
-                cam.off().key().ok("ram")
-                a = KEEP + 1024 + 5000  # inside the first kept file
-                cam.off().g.wmem(a, bytes([cam.g.rmem(a, 1)[0] ^ 1]))
+                cam.checked()
+                off_armed(cam)
+                n, used = struct.unpack("<II", cam.g.rmem(STORE + 8, 8))
+                ents = [struct.unpack("<IiIIIII", cam.g.rmem(STORE + 24 + 28 * i, 28)) for i in range(n)]
+                big = max(ents, key=lambda e: e[2])
+                a = STORE + 2048 + big[4] + 5000
+                cam.g.wmem(a, bytes([cam.g.rmem(a, 1)[0] ^ 1]))
                 cam.key().ok("ram")
-                assert sum(cam.rd(f) > 0 for f in files) == 1, cam.c["read_bytes"]
-                cam.off().key().ok("ram")
-                assert all(cam.rd(f) == 0 for f in files)
-                cam.off().g.wmem(KEEP + 20, b"\xff\xff\xff\xff")
+                assert sum(v > 0 for v in cam.c["read_bytes"].values()) == 1, cam.c["read_bytes"]
+                cam.checked()
+                off_armed(cam)
+                ram(cam)
+                cam.checked()
+                off_armed(cam).g.wmem(STORE + 8, b"\xff\xff\xff\xff")
                 cam.key().ok("ram")
-                assert all(cam.rd(f) > 0 for f in files)
-                print("[PASS] 2. damaged Core image / kept file / table: only the damaged part is read from the card")
+                assert all(cam.rd(f) > 0 for f in files), cam.c["read_bytes"]
+                cam.checked()
+                print("[PASS] 2. damaged Core image / stored file / table: the damaged part comes from the card")
 
         def t3():
             with Cam("t3") as cam:
-                cam.key().ok("sd")
-                cam.off().sd[CORE] = core2
-                cam.key().ok("sd")
-                assert "VIA" in vq.read_ring_log(cam.g) or b"VIA=RAM" in cam.g.rmem(0x07100000, len(core2) - 32)
-                cam.off().key().ok("ram")
-                assert "VIA=RAM" in vq.read_ring_log(cam.g), "new build not the one restarted from RAM"
-                # same name and size, new time
                 vp = "A:\\MODS\\timelaps.s5p"
-                cam.off().sd[vp] = s5p(b"\x00\x20\x70\x47" + bytes(len(cam.sd[vp]) - 36))
-                vq.FILE_TIMES[vp] = (2026, 12, 2, 3, 4, 5)
-                cam.sd[LUT] = lut2
-                vq.FILE_TIMES[LUT] = (2026, 12, 2, 3, 4, 6)
-                cam.key().ok("ram")
-                assert cam.rd(vp) == len(cam.sd[vp]) and cam.rd("A:\\MODS\\v_patch.s5p") == 0
+
+                def turn(change):
+                    fresh(cam)
+                    off_armed(cam)
+                    change()
+                    ram(cam)                       # old content
+                    cam.checked(same=False).off()
+                    assert not cam.armed()
+                    cam.key()                      # new content, from the card
+
+                def new_core():
+                    cam.sd[CORE] = core2
+                turn(new_core)
+                cam.ok("sd")
+                assert b"VIA=RAM" in cam.g.rmem(0x07100000, len(core2) - 32)
+
+                def new_lut():
+                    cam.sd[LUT] = lut2
+                    vq.FILE_TIMES[LUT] = (2026, 12, 2, 3, 4, 6)
+                cam.off()
+                turn(new_lut)
                 assert lut_in_ram(cam) == "Two"
-                # rewritten by the Core itself: same size, same time
+
+                def new_plugin():
+                    cam.sd[vp] = s5p(b"\x00\x20\x70\x47" + bytes(len(cam.sd[vp]) - 36))
+                    vq.FILE_TIMES[vp] = (2026, 12, 2, 3, 4, 5)
+                cam.off()
+                turn(new_plugin)
+                assert cam.rd(vp) == len(cam.sd[vp])
+
+                def new_list():
+                    cam.sd[LIST] = b"lut17.s5p\n"
+                cam.off()
+                turn(new_list)
+                cam.ok("sd", 1)
+                # rewritten by the Core itself (USB): next start reads the card
+                cam.checked()
                 new = s5p(b"\x00\x20\x70\x47" + b"\x55" * (len(cam.sd[vp]) - 36))
                 cam.g.wmem(STR_BUF, vp.encode() + b"\0")
                 cam.g.wmem(0x0A010000, new)
                 _, rc = vq.run_thumb(cam.g, int(syms["s5_file_write_all"], 16) | 1, STACK, {TRAP}, cam.h,
                                      r0=STR_BUF, r1=0x0A010000, r2=len(new), lr=TRAP)
                 assert rc == 0 and cam.sd[vp] == new
-                cam.off().key().ok("ram")
-                assert cam.rd(vp) == len(new), "stale kept copy used after a rewrite"
-                print("[PASS] 3. new Core / plugin / LUT on the card, or rewritten over USB: the new content runs")
+                cam.off()
+                assert not cam.armed()
+                print("[PASS] 3. new Core / LUT / plugin / list: old content once, new content on the next start")
 
         def t4():
             with Cam("t4") as cam:
-                cam.key().ok("sd")
-                cam.off()
+                fresh(cam)
                 full = dict(cam.sd)
-                cam.sd.clear()
-                cam.key().key()
-                assert not cam.loaded() and cam.armed()
-                cam.sd["A:\\DCIM\\X.JPG"] = b"x"
-                cam.soft_key()
-                assert not cam.loaded()
-                cam.sd.update(full)
-                cam.key().ok("sd")  # the soft key ran the loader's search, so the loader decides
-                cam.off()
-                cam.sd.clear()
-                cam.key()
-                cam.sd.update(full)
-                cam.key().ok("ram")
-                print("[PASS] 4. no card / no Luminol on the card: stock; card back: Luminol back")
+                for other in ({}, {"A:\\DCIM\\X.JPG": b"x"}):
+                    off_armed(cam)
+                    cam.sd.clear()
+                    cam.sd.update(other)
+                    cam.key().ok("ram")
+                    rc = vq.run_thumb(cam.g, int(syms["s5_kv_flush"], 16) | 1, STACK, {TRAP}, cam.h, lr=TRAP)[1]
+                    assert rc != 0
+                    cam.checked(same=False).off()
+                    assert cam.sd == other, "wrote to a card without Luminol"
+                    assert not cam.armed()
+                    cam.key().key()
+                    assert not cam.loaded()
+                    cam.sd.clear()
+                    cam.sd.update(full)
+                    fresh(cam)
+                off_armed(cam)
+                ram(cam)
+                print("[PASS] 4. no card / no Luminol on the card: once from RAM, nothing written, then stock")
 
         def t5():
             with Cam("t5") as cam:
+                fresh(cam)
+                off_armed(cam).g.wmem(GUARD + 4, struct.pack("<I", 1))
                 cam.key().ok("sd")
-                cam.off().g.wmem(GUARD + 4, struct.pack("<I", 1))
-                cam.key().ok("sd")
-                cam.off().g.wmem(GUARD + 4, struct.pack("<I", 2))
+                cam.checked()
+                off_armed(cam).g.wmem(GUARD + 4, struct.pack("<I", 2))
                 cam.key().key()
                 assert cam.g.rmem(ENV + 12, 2) == b"\x00\x01" and cam.g.rmem(KEY_GATE, 4) == loader_bl
+                assert cam.g.rmem(HEARTBEAT, 4) == prog[HEARTBEAT - BASE:HEARTBEAT - BASE + 4]
                 print("[PASS] 5. earlier failed start: loader; two: safe mode, nothing starts")
 
         def t6():
             with Cam("t6") as cam:
-                cam.key().ok("sd")
-                cam.off().soft_key().ok("sd")
-                cam.off()
-                assert cam.armed()
-                cam.key().ok("ram")
-                cam.off().sd[CORE] = core2
-                cam.soft_key().ok("sd")
-                cam.off().key().ok("ram")
+                fresh(cam)
+                off_armed(cam).beat(2).soft_key().ok("sd")
+                assert cam.g.rmem(RESUME, 4) == bytes(4)
+                cam.checked()
+                off_armed(cam)
+                ram(cam)
                 old = ROOT.parent / "oncam_1231" / "SD" / "S5_DK.BIN"  # a Core without this feature, when at hand
                 if old.is_file():
-                    cam.off().sd[CORE] = old.read_bytes()
+                    cam.checked()
+                    off_armed(cam).sd[CORE] = old.read_bytes()
                     cam.soft_key()
                     assert cam.loaded()
                     cam.off().key()
-                    assert cam.loaded() and cam.rd(CORE) == old.stat().st_size, cam.c["read_bytes"]
-                    cam.off().sd[CORE] = core
-                    cam.key().ok("sd")
-                    cam.off().key().ok("ram")
-                print(f"[PASS] 6. soft key first, other build on the card (older Core tested: {old.is_file()})")
+                    assert cam.loaded() and cam.rd(CORE) >= old.stat().st_size, cam.c["read_bytes"]
+                print(f"[PASS] 6. soft key first (older Core on the card tested: {old.is_file()})")
 
         def t7():
             with Cam("t7") as cam:
                 cam.sd["A:\\MODS\\big1.s5p"] = s5p(b"\x00\x20\x70\x47", 380 * 1024)
                 cam.sd["A:\\MODS\\big2.s5p"] = s5p(b"\x00\x20\x70\x47", 400 * 1024)
                 cam.sd[LIST] += b"big1.s5p\nbig2.s5p\n"
-                cam.key().ok("sd", 5)
-                for _ in range(2):
-                    cam.off().key().ok("ram", 5)
-                print("[PASS] 7. large plugins take the space back; starts still work")
+                for _ in range(3):
+                    cam.key().ok("sd", 5)
+                    cam.beat(60).off()
+                    assert not cam.armed()
+                print("[PASS] 7. large plugins take the space; starts work from the card")
 
-        tests = [t1, t2, t3, t4, t5, t6, t7]
+        def t8():
+            with Cam("t8") as cam:
+                cam.key().ok("sd")
+                cam.beat(5).off()
+                assert not cam.armed()
+                fresh(cam)
+                off_armed(cam)
+                ram(cam)
+                cam.off()
+                assert not cam.armed()
+                cam.key().ok("sd")
+                print("[PASS] 8. off before the check: the next start reads the card")
+
+        def t9():
+            with Cam("t9") as cam:
+                fresh(cam)
+                off_armed(cam)
+                ram(cam)
+                cam.checked()
+                rc = vq.run_thumb(cam.g, int(syms["s5_kv_flush"], 16) | 1, STACK, {TRAP}, cam.h, lr=TRAP)[1]
+                assert rc == 0
+                kv = {k: v for k, v in cam.sd.items() if "S5_UD" in k}
+                assert kv
+                off_armed(cam)
+                ram(cam)
+                cam.checked()
+                rc = vq.run_thumb(cam.g, int(syms["s5_kv_flush"], 16) | 1, STACK, {TRAP}, cam.h, lr=TRAP)[1]
+                gen = [struct.unpack("<I", v[8:12])[0] for k, v in cam.sd.items() if "S5_UD" in k]
+                assert rc == 0 and max(gen) == max(struct.unpack("<I", v[8:12])[0] for v in kv.values()) + 1, gen
+                off_armed(cam)
+                ram(cam)
+                print("[PASS] 9. settings saved in a RAM session carry over to the next RAM start")
+
+        tests = [t1, t2, t3, t4, t5, t6, t7, t8, t9]
         # Independent QEMU instances: run them in a few processes
         ctx = multiprocessing.get_context("fork")
         failed = []
