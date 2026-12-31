@@ -204,14 +204,14 @@ def main():
                     cam.beat(3)
                     assert not cam.loaded()  # images not set up yet
                     if turn == 2:            # ready once, then switched off and on again before the start
-                        cam.c["images_ready"] = 1
+                        cam.c["images_ready"] = 0x82
                         cam.g.wmem(TICK, struct.pack("<I", 100))
                         cam.beat(1, 10)
                         assert not cam.loaded()
                         cam.c["images_ready"] = 0
                         cam.beat(3)
                         assert not cam.loaded(), "used the ready note of the previous boot"
-                    cam.c["images_ready"] = turn != 1
+                    cam.c["images_ready"] = 0x12 if turn == 1 else 0x92  # postboot1..3; the rest comes later
                     d, finds = cam.c["dly_tsk"], cam.c["fs_find"]
                     if turn == 2:            # no key at all (shutter held down): the heartbeat starts it
                         cam.clear()
@@ -224,6 +224,12 @@ def main():
                     assert waited >= 70 if turn == 1 else waited < 10, waited
                     w = [int(x) for x in line.split("wake=")[1].split()[0].split(",")]
                     assert w[0] and w[3] >= w[2] >= w[0] and (w[1] == 0) == (turn == 1) and w[4] == (turn == 2), line
+                    cam.beat(3)
+                    assert "stages=" not in vq.read_ring_log(cam.g)
+                    cam.c["images_ready"] = 0x7FFFFFFF
+                    cam.beat(3)
+                    st = [int(x, 16) for x in vq.read_ring_log(cam.g).split("stages=")[1].split()[0].split(",")]
+                    assert all(st) and st[3] > max(st[:2]), st
                     assert lut_in_ram(cam) == "One" and cam.g.rmem(RESUME, 4) == bytes(4)
                     assert (cam.g.rmem(KEY_GATE, 4), cam.g.rmem(HEARTBEAT, 4)) == hooked
                     cam.checked()

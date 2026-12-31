@@ -714,7 +714,8 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
         "commit_ui": 0, "orig_online_manual": 0, "orig_phys_disp": 0,
         "dly_tsk": 0, "dly_ms": 0, "fs_seek": 0, "fs_mkdir": 0, "fs_find": 0, "fs_find_close": 0,
         "lv_lut_apply": 0, "audio_play": 0,
-        "power_off_dram_sleep": 0, "orig_ui_heartbeat": 0, "images_ready": 1,
+        "power_off_dram_sleep": 0, "orig_ui_heartbeat": 0, "images_ready": 0x7FFFFFFF,  # stock boot-stage flags
+
         "read_bytes": {},  # path -> bytes read
     }
     canvas = vg if vg is not None else OpenVGCanvas(960, 640)
@@ -1159,7 +1160,7 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
         0x072A09F0: text_draw_path,
         0x0683291C: inc("commit_ui", None),
         0x06832C1C: inc("orig_ui_heartbeat", None),
-        0x06469EBE: lambda g: g.wreg(0, 0 if counts["images_ready"] else 0x8000000C),  # postboot1..5 set up?
+        0x06469EBE: lambda g: g.wreg(0, 0x8000000C if g.rreg(0) & ~counts["images_ready"] else 0),  # postboot1..5 set up?
         0x068A35A6: inc("orig_online_manual", None),
         0x066C1B4C: lambda g: None,     # OSD cache addr passthrough (returns r0 unchanged)
         0x06643680: inc("orig_key", None),

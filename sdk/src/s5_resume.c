@@ -30,7 +30,8 @@
  * done. The flags are cleared at the start of every boot (0x063C88BA). On a normal wake the images
  * themselves are kept in DRAM (0x06549440), only their .data/.bss are set up again. */
 #define FW_STAGES_PENDING ((uint32_t (*)(uint32_t))(uintptr_t)0x06469EBFu)
-#define ALL_IMAGES        0x7FFFFFFFu
+#define NEED_IMAGES       0x82u  /* postboot1 (0x02) and postboot3 (0x80): the only two the Core uses */
+#define N_STAGES          4u
 #define READY_WAIT_MS     700u   /* key pressed first: about as long as the first card access used to take */
 #define HB_DELAY_MS       100u   /* heartbeat start: about when the first key event comes on a DC-S5D */
 #define RTOS_TICK_MS      (*(const volatile uint32_t *)(uintptr_t)0x08AB6394u)
@@ -47,6 +48,7 @@ typedef struct {
     uint32_t hb_bl;                    /* original instruction at the heartbeat */
     uint32_t hb_first, t_ready;        /* ms ticks: first heartbeat, images found ready */
     uint32_t by_hb;                    /* started by the heartbeat, not by a key */
+    uint32_t t_stage[N_STAGES];        /* ms ticks: postboot1, 2, 3 and all stages done */
     uint32_t data_len;
     uint32_t data[RESUME_DATA_MAX / 4u];
 } S5Resume;
@@ -110,9 +112,22 @@ static void resume_disarm(void) {
     R->magic = 0u;
 }
 
+static const uint32_t STAGE_MASK[N_STAGES] = { 0x02u, 0x10u, 0x80u, 0x7FFFFFFFu };
+
+/* Only for the log line; also called for a while after the start. 1 = all noted. */
+static int note_stages(void) {
+    uint32_t left = 0u;
+    for (uint32_t i = 0u; i < N_STAGES; ++i) {
+        if (FW_STAGES_PENDING(STAGE_MASK[i]) != 0u) { R->t_stage[i] = 0u; left++; }
+        else if (R->t_stage[i] == 0u) R->t_stage[i] = RTOS_TICK_MS | 1u;
+    }
+    return left == 0u;
+}
+
 static int images_ready(void) {
+    (void)note_stages();
     /* Always ask: after an on/off too short to start the Core, the notes here are from that boot. */
-    if (FW_STAGES_PENDING(ALL_IMAGES) != 0u) { R->t_ready = 0u; return 0; }
+    if (FW_STAGES_PENDING(NEED_IMAGES) != 0u) { R->t_ready = 0u; return 0; }
     if (R->t_ready == 0u) R->t_ready = RTOS_TICK_MS | 1u;
     return 1;
 }
@@ -289,6 +304,7 @@ void s5_resume_arm(void) {
     gate_write(bl_word(KEY_GATE_CALL, STUB_ADDR));
 
     R->hb_first = R->t_ready = R->by_hb = 0u;
+    for (uint32_t i = 0u; i < N_STAGES; ++i) R->t_stage[i] = 0u;
     R->hb_bl = hb_read();
     R->hb_fn = (uint32_t)(uintptr_t)s5_resume_hb | 1u;
     if (R->hb_bl == bl_word(HEARTBEAT_CALL, HEARTBEAT_FN)) {
@@ -341,7 +357,7 @@ enum { V_PENDING = 0, V_OK, V_CHANGED };
 
 static volatile uint32_t s_busy;
 static uint8_t  s_on, s_boot, s_replay, s_stale, s_healthy;
-static uint8_t  s_state, s_step, s_same_card, s_misses_dk;
+static uint8_t  s_state, s_step, s_same_card, s_misses_dk, s_noted;
 static uint32_t s_hit, s_miss, s_t_boot_end, s_t_step;
 static uint32_t s_rec_off;     /* directory being recorded: start of its entry data, 0 = none */
 static uint32_t s_sig;
@@ -730,6 +746,18 @@ static void check_step(void) {
 }
 
 void s5_store_service(uint32_t now_ms, uint32_t last_key_ms) {
+    if (s_from_ram && !s_noted && (note_stages() || now_ms - s_t_boot_end > 5000u)) {
+        s_noted = 1u;
+        s5_log_str("[wake] stages=");
+        for (uint32_t i = 0u; i < N_STAGES; ++i) {
+            if (i) s5_log_str(",");
+            char h[9];
+            for (uint32_t k = 0u; k < 8u; ++k) h[k] = "0123456789ABCDEF"[(R->t_stage[i] >> (28u - 4u * k)) & 15u];
+            h[8] = '\0';
+            s5_log_str(h);
+        }
+        s5_log_str("\n");
+    }
     if (s_state != V_PENDING || !s_on || s_boot || !s_healthy) return;
     if (now_ms - s_t_boot_end < 1500u || now_ms - last_key_ms < 700u) return;
     if (now_ms - s_t_step < ((s_step == 0u && s_misses_dk) ? 1000u : 60u)) return;
