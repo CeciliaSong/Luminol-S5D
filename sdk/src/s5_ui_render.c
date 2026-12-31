@@ -1369,8 +1369,10 @@ static const S5UiLangGlyph *ui_find_lang_glyph(const char *s) {
     return 0;
 }
 
+#define S5_LANG_GLYPH_EM 36 /* the outlines are drawn 36 px to the character */
+
 static int32_t ui_scale_lang_dim(int32_t dim, uint32_t style) {
-    return (dim * ui_style_px(style) + S5_FDL_SIZE_S5_MAIN / 2u) / S5_FDL_SIZE_S5_MAIN;
+    return (dim * ui_style_px(style) + S5_LANG_GLYPH_EM / 2) / S5_LANG_GLYPH_EM;
 }
 
 static void ui_draw_lang_glyph(int32_t surf_h, uint32_t color_id, uint32_t style,
@@ -1724,8 +1726,7 @@ static void ui_draw_lang_glyph(int32_t surf_h, uint32_t color_id, uint32_t style
     int32_t h = ui_scale_lang_dim(glyph->h_px, style);
     int32_t y_bot = surf_h - y_top - (px + h) / 2;
     /* Convert the style ratio from Q8 to float bits by shifting its exponent. */
-    uint32_t scale = ui_i32_to_f32((px * 256 + S5_FDL_SIZE_S5_MAIN / 2u) /
-                                   S5_FDL_SIZE_S5_MAIN) - (8u << 23);
+    uint32_t scale = ui_i32_to_f32((px * 256 + S5_LANG_GLYPH_EM / 2) / S5_LANG_GLYPH_EM) - (8u << 23);
     uint32_t rgba = ui_color_rgba(color_id);
     uint32_t col[4] = {
         ui_u8_to_f32((uint8_t)(rgba >> 24)), ui_u8_to_f32((uint8_t)(rgba >> 16)),

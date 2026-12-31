@@ -1933,7 +1933,7 @@ static const char *ui_plg_status_text(uint8_t status) {
 static void ui_sys_fmt_global_summary(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
     ui_fmt_int(buf, max_len, (int32_t)g_plugin_ledger.loaded_count);
-    ui_strcat_lim(buf, S5_L(" loaded", " 个已加载"), max_len);
+    ui_strcat_lim(buf, S5_L("", " 个"), max_len);
 }
 
 static const char *const k_plg_onoff_labels[] = { "OFF", "ON" };

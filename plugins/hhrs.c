@@ -338,14 +338,15 @@ static void set_expo(void *ctx, int32_t v) {
     s_expo = nv;
 }
 
-/* "高分辨率:关" / "高分辨率:开 防抖:开 合成:MODE2 8帧 曝光:60秒/ISO扩展" */
+/* "OFF" / "ON 防抖 ON MODE2 8 张" */
 static void fmt_status(void *ctx, char *buf, uint32_t cap) {
     (void)ctx;
     uint32_t p = 0u;
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
     if (!s_fw_ok) { s5_str_append(buf, &p, cap, s_busy_at_load ? S5_L("Camera was busy: restart it", "相机忙，请重新开机") : S5_L("Off: firmware mismatch", "固件版本不符，未启用")); return; }
-    s5_str_append(buf, &p, cap, in_hrs() ? "ON" : "OFF");
+    if (!in_hrs()) { s5_str_append(buf, &p, cap, "OFF"); return; }
+    s5_str_append(buf, &p, cap, "ON");
     if (s_last_gate != 0xFFu)
         s5_str_append(buf, &p, cap, s_last_gate == 1u ? S5_L(" I.S. OFF", " 防抖 OFF") : S5_L(" I.S. ON", " 防抖 ON"));
     if (s_last_fusion != 0xFFu) {
@@ -357,7 +358,6 @@ static void fmt_status(void *ctx, char *buf, uint32_t cap) {
             s5_str_append(buf, &p, cap, S5_L("-shot", " 张"));
         }
     }
-    s5_str_append(buf, &p, cap, s_applied == COUNT_OF(s_limits) ? S5_L(" Ext. exposure", " 扩展曝光") : "");
 }
 
 static void hh_on_deinit(void) {

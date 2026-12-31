@@ -2417,6 +2417,40 @@ def main() -> None:
         finally:
             qb.__exit__(None, None, None)
 
+        # Test 19: LUT header index. Boot 1 probes every LUT and writes A:\\LUT\\INDEX.DAT, boot 2 opens
+        # only the index and the active LUT, boot 3 re-probes just the file that was replaced.
+        class CountingSd(dict):
+            opened: list[str] = []
+            def __contains__(self, k):
+                if isinstance(k, str) and "\\LUT\\" in k:
+                    self.opened.append(k)
+                return super().__contains__(k)
+
+        ix_path = "A:\\LUT\\INDEX.DAT"
+        sd_ix = CountingSd({k: sd[k] for k in ("A:\\S5_DK.BIN", "A:\\MODS\\LIST.TXT", "A:\\MODS\\lut17.s5p")})
+        for k, v in (("001", s5l_id), ("002", s5l_to), ("003", s5l_nc), ("006", s5l33_id)):
+            sd_ix[f"A:\\LUT\\{k}.S5L"] = v
+        s5l_keys = sorted(k for k in dict.keys(sd_ix) if k.endswith(".S5L"))
+
+        def index_boot() -> tuple[list[str], bytes]:
+            CountingSd.opened = []
+            qb, *_ = boot_lut17(sd_ix)
+            qb.__exit__(None, None, None)
+            return [p for p in CountingSd.opened if p.endswith(".S5L")], sd_ix[ix_path]
+
+        op1, ix1 = index_boot()
+        assert set(op1) == set(s5l_keys), f"first boot must probe every LUT: {op1}"
+        assert struct.unpack_from("<I", ix1, 8)[0] == len(s5l_keys), "index count mismatch"
+        op2, ix2 = index_boot()
+        assert set(op2) == {s5l_keys[0]} and ix2 == ix1, f"second boot must open the active LUT only: {op2}"
+        sd_ix["A:\\LUT\\002.S5L"] = s5l33_to
+        op3, ix3 = index_boot()
+        assert set(op3) == {s5l_keys[0], "A:\\LUT\\002.S5L"} and ix3 != ix1, f"replaced LUT not re-read: {op3}"
+        sd_ix[ix_path] = ix3[:40] + bytes([ix3[40] ^ 0xFF]) + ix3[41:]
+        op4, ix4 = index_boot()
+        assert set(op4) == set(s5l_keys) and ix4 == ix3, "damaged index must be rebuilt"
+        print(f"[PASS] QEMU Test 19 (LUT header index): opens {len(op1)} -> {len(op2)} -> {len(op3)}, damaged index rebuilt")
+
         # Save side-by-side comparison PNG (Original | 100% TealOrange 17^3+Bayer | 50% Strength)
         im_orig = nv16_to_pil(orig_y, orig_c, W, H, scale=2)
         im_100  = nv16_to_pil(to100_y, to100_c, W, H, scale=2)
@@ -2427,7 +2461,7 @@ def main() -> None:
         cmp.paste(im_50, (im_orig.width * 2 + 16, 0))
         cmp_path = DEVKIT_ROOT / "out" / "lut17_qemu_compare.png"
         cmp.save(cmp_path)
-        print(f"[DONE] All 19/19 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
+        print(f"[DONE] All 20/20 lut17.s5p Cortex-A7 QEMU tests PASSED in {time.perf_counter() - t0:.2f}s -> {cmp_path} & {st_sheet_path}")
 
 
 if __name__ == "__main__":

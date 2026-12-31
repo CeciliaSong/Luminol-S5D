@@ -106,12 +106,6 @@ static const uint8_t MODE_TO_LANG_ID[MODE_COUNT] = {
     18u,   /* 27: Persian (RTL)       (FDL bank 5) */
 };
 
-static const char *const LANG_ID_CODES[29] = {
-    "JP", "EN", "DE", "FR", "ES", "IT", "SC", "TC", "RU", "PL",
-    "CS", "HU", "NL", "KR", "TH", "TR", "PT", "AR", "FA", "--",
-    "FI", "DA", "SV", "--", "EL", "VI", "HI", "RO", "UK",
-};
-
 static const S5CoreApi    *s_api            = 0;
 static S5KvHandle          s_kv_h           = S5_KV_INVALID_HANDLE;
 static int32_t             s_lang_mode      = MODE_STOCK;
@@ -277,21 +271,13 @@ static void format_active_osd_lang(void *ctx, char *buf, uint32_t max_len) {
     (void)ctx;
     cn_lang_try_attach();
     uint8_t cur = *(const volatile uint8_t *)(uintptr_t)VA_OSD_LANG_ID;
-    const char *code = (cur < 29u) ? LANG_ID_CODES[cur] : "??";
-    char tmp[16];
-    tmp[0] = code[0];
-    tmp[1] = code[1];
-    tmp[2] = ' ';
-    tmp[3] = '(';
-    tmp[4] = 'I';
-    tmp[5] = 'D';
-    tmp[6] = ' ';
-    uint32_t p = 7u;
-    if (cur >= 10u) tmp[p++] = (char)('0' + (cur / 10u));
-    tmp[p++] = (char)('0' + (cur % 10u));
-    tmp[p++] = ')';
-    tmp[p]   = '\0';
-    str_copy(buf, tmp, max_len);
+    for (uint32_t i = 1u; i < MODE_COUNT; ++i) {
+        if (MODE_TO_LANG_ID[i] == cur) {
+            str_copy(buf, LANG_MODE_LABELS[i], max_len);
+            return;
+        }
+    }
+    str_copy(buf, "--", max_len);
 }
 
 static void on_apply_now(void *ctx) {

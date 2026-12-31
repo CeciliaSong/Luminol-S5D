@@ -1754,7 +1754,7 @@ static void vp_fmt_caps(void *ctx, char *buf, uint32_t cap) {
     if (!buf || cap < 8u) return;
     buf[0] = '\0';
     if (!vp_is_active()) {
-        s5_str_append(buf, &pos, cap, S5_L("OFF (stock 200M)", "OFF（原厂 200M）"));
+        s5_str_append(buf, &pos, cap, S5_L("200M (stock)", "200M（原厂）"));
         return;
     }
     uint32_t b_idx = vp_eff_br_idx();
@@ -1794,14 +1794,7 @@ static void vp_fmt_status(void *ctx, char *buf, uint32_t cap) {
         }
         return;
     }
-    s5_str_append(buf, &pos, cap, S5_L("OK ", "正常 "));
-    s5_str_append_u32(buf, &pos, cap, s_anchors_ok);
-    s5_str_append(buf, &pos, cap, "/11 H");
-    s5_str_append_u32(buf, &pos, cap, s_hooks_ok);
-    s5_str_append(buf, &pos, cap, "/6 F");
-    s5_str_append_u32(buf, &pos, cap, s_fmt_applied);
-    s5_str_append(buf, &pos, cap, " V");
-    s5_str_append_u32(buf, &pos, cap, s5_mmio_rd32(VP_S74C_VBV2_ADDR[0]));
+    s5_str_append(buf, &pos, cap, S5_L("OK", "正常")); /* details: VPAT log */
 }
 
 static void vp_act_refresh(void *ctx) {

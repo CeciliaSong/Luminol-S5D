@@ -260,7 +260,6 @@ static uint8_t          s_lut_grid     = 17u; /* 17 or 33 */
 static uint8_t          s_lut_is_mono  = 0u;  /* 1 iff all active LUT nodes have Cb==128 && Cr==128 */
 static uint8_t          s_beef_ready   = 0u;
 static uint8_t          s_sd_err       = 0u;  /* 0=ok, 1=open fail, 2=hdr/size bad, 3=crc bad */
-static uint8_t          s_loaded_drv   = 0u;  /* 0='A', 1='B' */
 static uint8_t          s_last_rebaked = 0u;  /* 1 if last load performed a runtime .VLT/.CUB/.CUBE rebake */
 static uint32_t         s_calls_a      = 0u;
 static uint32_t         s_calls_b      = 0u;
@@ -1140,11 +1139,32 @@ static void scan_manifest_file(const char *path, int prefer_drv) {
 }
 
 typedef struct {
-    char    name[S5_DIR_NAME_MAX];
-    uint8_t drv;
-    uint8_t fmt;
-    uint8_t pad[2];
+    char     name[S5_DIR_NAME_MAX];
+    uint8_t  drv;
+    uint8_t  fmt;
+    uint8_t  pad[2];
+    uint32_t size;
+    uint32_t mtime; /* packed directory timestamp */
 } S5DirLutCand;
+
+/* Header index: one read replaces one open/read/close per LUT at boot. A record is used only while
+ * the file's name, card, size and modification time all match; anything else is probed again. */
+#define LUT_INDEX_PATH    "A:\\LUT\\INDEX.DAT"
+#define LUT_INDEX_MAGIC   0x31584449u /* "IDX1" */
+
+typedef struct {
+    S5LutEntry e;
+    uint32_t   size;
+    uint32_t   mtime;
+} S5LutIndexRec;
+
+typedef struct {
+    uint32_t      magic;
+    uint32_t      rec_size;
+    uint32_t      count;
+    uint32_t      crc32; /* over rec[0..count) */
+    S5LutIndexRec rec[MAX_SD_LUTS];
+} S5LutIndex;
 
 typedef struct {
     S5DirLutCand *cands;
@@ -1184,10 +1204,68 @@ static int lut17_dir_cb(const S5DirEntry *entry, void *ctx) {
     dst->fmt = fmt;
     dst->pad[0] = 0u;
     dst->pad[1] = 0u;
+    dst->size  = (uint32_t)entry->size;
+    dst->mtime = ((((uint32_t)entry->year - 1980u) & 63u) << 26) | (((uint32_t)entry->month & 15u) << 22) |
+                 (((uint32_t)entry->day & 31u) << 17) | (((uint32_t)entry->hour & 31u) << 12) |
+                 (((uint32_t)entry->minute & 63u) << 6) | ((uint32_t)entry->second & 63u);
     return (s_catalog_cnt + dctx->cnt < dctx->cap) ? 1 : 0;
 }
 
 static void mem_copy_u8(void *dst, const void *src, uint32_t n);
+
+static int lut_index_valid(const S5LutIndex *ix, uint32_t got) {
+    const uint32_t hdr = (uint32_t)offsetof(S5LutIndex, rec);
+    return got >= hdr && ix->magic == LUT_INDEX_MAGIC && ix->rec_size == (uint32_t)sizeof(S5LutIndexRec) &&
+           ix->count <= MAX_SD_LUTS && got == hdr + ix->count * (uint32_t)sizeof(S5LutIndexRec) &&
+           ix->crc32 == calc_crc32((const uint8_t *)ix->rec, ix->count * (uint32_t)sizeof(S5LutIndexRec));
+}
+
+/* Add every candidate to the catalog, taking headers from the index where it is still current. */
+static void lut_add_candidates(const S5DirLutCand *cands, uint32_t cnt) {
+    const uint32_t cap = (uint32_t)sizeof(S5LutIndex);
+    S5LutIndex *old = (cnt != 0u) ? (S5LutIndex *)s_api->heap_alloc(cap, 64u) : 0;
+    S5LutIndex *neu = old ? (S5LutIndex *)s_api->heap_alloc(cap, 64u) : 0;
+    uint32_t got = 0u, old_cnt = 0u, cur = 0u, on_a = 0u;
+    int dirty = 0;
+    if (neu) {
+        if (s_api->file_read_all(LUT_INDEX_PATH, old, cap, &got) == 0 && lut_index_valid(old, got))
+            old_cnt = old->count;
+        neu->count = 0u;
+    }
+    for (uint32_t i = 0u; i < cnt && s_catalog_cnt < MAX_SD_LUTS; ++i) {
+        const S5DirLutCand *c = &cands[i];
+        uint32_t before = s_catalog_cnt;
+        int hit = 0;
+        on_a |= (c->drv == 0u) ? 1u : 0u;
+        for (uint32_t k = 0u; k < old_cnt && !hit; ++k) { /* same order as last time: first try hits */
+            const S5LutIndexRec *r = &old->rec[(cur + k) % old_cnt];
+            if (r->size == c->size && r->mtime == c->mtime && r->e.drv == c->drv && r->e.fmt == c->fmt &&
+                str_eq_ci(r->e.fname, c->name) && lut_ensure_catalog()) {
+                mem_copy_u8(&s_catalog[s_catalog_cnt++], &r->e, (uint32_t)sizeof(S5LutEntry));
+                cur = (cur + k + 1u) % old_cnt;
+                hit = 1;
+            }
+        }
+        if (!hit)
+            (void)try_add_catalog_entry_ex(c->name, (int)c->drv, 1, 0);
+        if (neu && s_catalog_cnt == before + 1u) {
+            S5LutIndexRec *w = &neu->rec[neu->count++];
+            mem_copy_u8(&w->e, &s_catalog[before], (uint32_t)sizeof(S5LutEntry));
+            w->size  = c->size;
+            w->mtime = c->mtime;
+            if (!hit) dirty = 1;
+        }
+    }
+    if (neu && on_a && (dirty || neu->count != old_cnt)) {
+        uint32_t len = neu->count * (uint32_t)sizeof(S5LutIndexRec);
+        neu->magic    = LUT_INDEX_MAGIC;
+        neu->rec_size = (uint32_t)sizeof(S5LutIndexRec);
+        neu->crc32    = calc_crc32((const uint8_t *)neu->rec, len);
+        (void)s_api->file_write_all(LUT_INDEX_PATH, neu, (uint32_t)offsetof(S5LutIndex, rec) + len);
+    }
+    if (neu) s_api->heap_free(neu);
+    if (old) s_api->heap_free(old);
+}
 
 /* Phase 2: enumerate A:\LUT & B:\LUT safely, sort combined candidates alphabetically, then probe headers. */
 static int __attribute__((noinline)) scan_dir_luts(void) {
@@ -1223,8 +1301,7 @@ static int __attribute__((noinline)) scan_dir_luts(void) {
         mem_copy_u8(&cands[j], &key, (uint32_t)sizeof(S5DirLutCand));
     }
 
-    for (uint32_t i = 0u; i < dctx.cnt && s_catalog_cnt < MAX_SD_LUTS; ++i)
-        (void)try_add_catalog_entry_ex(cands[i].name, (int)cands[i].drv, 1, 0);
+    lut_add_candidates(cands, dctx.cnt);
 
     s_api->heap_free(cands);
     return 1;
@@ -1930,7 +2007,6 @@ static int __attribute__((noinline)) load_catalog_s5l(uint32_t idx_0based) {
     }
 
     s_sd_err = 0u;
-    s_loaded_drv = e->drv;
     s_lut_grid = grid;
     /* NOTE: s_lut_ready is published AFTER rebuild_active_lut() populates ycbcr/s_lut17_y/s_lut_is_mono,
      * and s_beef_ready is published ONLY by rebuild_beef9_active() AFTER D-Cache clean! */
@@ -2030,6 +2106,8 @@ static void lut17_sync_photo_state(void) {
         }
     }
 }
+
+static uint8_t s_mode_preloaded; /* init already loaded the saved LUT; cleared by the first set_mode */
 
 static void apply_current_mode(void) {
     lut17_drain_cdu_for_reconfig();
@@ -4473,6 +4551,10 @@ static void set_enabled(void *ctx, int32_t v) {
 
 static void set_mode(void *ctx, int32_t v) {
     (void)ctx;
+    uint8_t preloaded = s_mode_preloaded;
+    s_mode_preloaded = 0u;
+    if (preloaded && v == s_mode && s_sd_err == 0u)
+        return; /* settings restore right after init: already loaded */
     if (!lut17_reconfig_enter())
         return;
     if (s_catalog_cnt == 0u) {
@@ -4519,15 +4601,14 @@ static void format_mode(void *ctx, char *buf, uint32_t max_len) {
         str_append(buf, &pos, max_len, S5_L("Error ", "错误 "));
         str_append_u32(buf, &pos, max_len, (uint32_t)s_sd_err);
     } else {
-        str_append(buf, &pos, max_len, (s_loaded_drv == 0u) ? "A:" : "B:");
-        if (s_lut_grid == 33u)
-            str_append(buf, &pos, max_len, "[33]");
         str_append(buf, &pos, max_len, s_active_title);
     }
 }
 
 static void set_strength(void *ctx, int32_t v) {
     (void)ctx;
+    if (v == s_strength && s_lut_ready)
+        return;
     if (!lut17_reconfig_enter())
         return;
     if (v < 0) v = 0;
@@ -5350,6 +5431,16 @@ int s5_plugin_init(const S5CoreApi *api) {
     /* Discover all physically present SD *.S5L files (up to 256, zero missing slots!) */
     scan_sd_luts();
     s_mode = (s_catalog_cnt > 0u) ? 1 : MODE_OFF;
+    /* Load the saved LUT straight away instead of LUT 1 first and the saved one a moment later. */
+    if (s_catalog_cnt > 0u && api->kv_open_self && api->kv_get_i32) {
+        S5KvHandle kv = api->kv_open_self();
+        int32_t v = 0;
+        if (kv != S5_KV_INVALID_HANDLE && api->kv_get_i32(kv, "_ui.2", &v) == S5_KV_OK &&
+            v >= MODE_OFF && v <= (int32_t)s_catalog_cnt) {
+            s_mode = v;
+            s_mode_preloaded = 1u;
+        }
+    }
     apply_current_mode();
 
     /* Attach all 3 Live View LUT BL callsites inside 0x066AE6EC (zero global inline hooks!) */
@@ -5412,7 +5503,7 @@ int s5_plugin_init(const S5CoreApi *api) {
     static S5UiItemSpec it_mode = {
         .plugin_fourcc = FOURCC_LUT17, .item_id = 2u, .kind = S5_UI_ENUM,
         .flags = S5_UI_FLAG_PERSIST | S5_UI_FLAG_HIGHLIGHT_ON,
-        .label = S5_L("LUT Select", "LUT选择"),
+        .label = S5_L("LUT Select", "LUT 选择"),
         .ctx = &s_mode, .get_val = get_i32, .set_val = set_mode, .format_val = format_mode,
     };
     it_mode.enum_labels = s_lut_enum_labels;
