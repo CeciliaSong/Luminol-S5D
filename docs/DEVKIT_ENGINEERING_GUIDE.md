@@ -143,11 +143,12 @@
 2. **电源开关关机（LPDDR4 自刷新热启）清理** `[反汇编][实机][QEMU]`：
    - 拨动电源开关经 `0x0644F9BE` 进入 `dram_sleep(1)` 保持 LPDDR4 不断电；下次开机 `loader3` 读 SRAM `*(u8*)0x70029CF4 == 1` 直接跳过重载 `03_program`，导致旧运行时与旧 Hook 滞留。
    - Core 在 `0x0644F9BE` 安装尾插清理钩子（插件若需关机善后推荐注册 `api->register_deinit()`，将由 `s5_plugin_deinit_all()` 统一先于 Core 拆卸执行）：**严禁任何 SD 卡 I/O（此时 FS 已卸载）**，只做纯内存日志落黑匣子 → 关 UI → `s5_plugin_deinit_all()`（排空 SMP/CDU、恢复 ISP/音频/视频表）→ `s5_hook_remove_all()` 原子还原全代码并同步 4 核 I-Cache → `s5_heap_shutdown()` 归还官方 `16 MiB` DRAM 句柄并清零 `0x07200000` → 清 `env->loaded` 并 Clean D-Cache → 跳原厂。
-3. **快速唤醒（`sdk/src/s5_resume.c`）** `[QEMU]`：卸载全部 Hook 之后，Core 代码、插件文件和当前 `.S5L` LUT 仍在 DRAM 里，下次启动不必从 SD 重读。
+3. **快速唤醒（`sdk/src/s5_resume.c`）** `[实机][QEMU]`：卸载全部 Hook 之后，Core 代码、插件文件和当前 `.S5L` LUT 仍在 DRAM 里，下次启动不必从 SD 重读。
    - 关机时把 `0x06642F5C` 的 Loader 调用改指向 `0x070FE800` 的一小段代码。第一次按键只读卡上 `S5_DK.BIN` 的 32 字节头，与内存中的版本一致时，恢复 `.data`、校验整个镜像的 CRC32、清零 `.bss`，再按 Loader 的方式（同一把锁、同一个连续失败计数）调用 `s5_devkit_main`。
    - 版本不同、CRC 不符、上次启动失败：恢复 Loader 的调用，由 Loader 从 SD 正常加载。没有卡或卡上没有 `S5_DK.BIN`：不启动，下次按键再试。拔过电池时 `03_program` 从 NAND 重载，Loader 的调用自然恢复。
    - 插件与 LUT 按「路径 + 大小 + 目录修改时间」识别，取出时再核对 CRC32；任何一项不同就从 SD 读。Core 自己写过的文件（含 DevLink 推送）立即作废旧副本。
    - 环形日志的 `via=ram|sd` 为本次来源，`pre=` 为从按键到 `s5_devkit_main` 的毫秒数（仅经过快速唤醒入口时有），`kept=命中/查询` 为文件命中数。
+   - DC-S5D 实测（诊断版，10 个插件 + 1 个 LUT；`ms=` 是 `s5_devkit_main` 的用时）：从 SD 启动 1 次，`pre=1199`、`ms=176`；从内存启动 3 次，`pre=545–654`、`ms=210–233`。这 3 次的 `pre` 几乎全在读 32 字节文件头，其他几次同样的读取只要 13–39 ms，推测是在等存储卡就绪。
 
 ### 3.4 统一 A/B 乒乓 KV 用户数据持久化（`s5_kv`）
 
