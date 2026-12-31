@@ -169,6 +169,7 @@ SECTIONS
     *(.rodata .rodata.*)
   }} > {region_name}
   .data : ALIGN(4) {{
+    __s5_data_start = .;
     *(.data .data.*)
   }} > {region_name}
   __s5_payload_end = ALIGN(4);

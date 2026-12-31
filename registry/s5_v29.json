@@ -17,7 +17,7 @@
       "plugin_arena_2":    { "addr": "0x070DD000", "size": "0x0001B000", "owner": "sd_module",             "desc": "Plugin Arena 2 (108KB RWX in 03_program tail cave, 1.7KB after .data @ 0x070DC95C, live pvc03v 100% 0xFF)" },
       "safe_updater_gate": { "addr": "0x070F8000", "size": "0x00002000", "owner": "lumix-s5-safe-updater", "desc": "LOCKED 8KB reserved for in-camera Safe-To-Flash gate v2.1 (5,224B)" },
       "loader_code":       { "addr": "0x070FA000", "size": "0x00002000", "owner": "lumix-s5-devkit",       "desc": "Stage-1 minimal bootstrapper (8KB RWX, zero hardcoded feature hooks)" },
-      "abi_region":        { "addr": "0x070FC000", "size": "0x00004000", "owner": "shared",                "desc": "S5BootstrapEnv (+0x0000), lock (+0x0100), 4KB DMA (+0x0400)" },
+      "abi_region":        { "addr": "0x070FC000", "size": "0x00004000", "owner": "shared",                "desc": "S5BootstrapEnv (+0x0000), lock (+0x0100), 2KB DMA (+0x0400), fast-wake state and stub (+0x2000)" },
       "mod_code":          { "addr": "0x07100000", "size": "0x00040000", "owner": "sd_module",             "desc": "Hot-pluggable SD module S5_DK.BIN (256KB RWX; ~32KB payload + ~85KB bss using official FDL vector font, <= Stage-1 1MB cap)" },
       "plugin_arena_1":    { "addr": "0x07140000", "size": "0x00080000", "owner": "sd_module",             "desc": "Plugin Arena 1 (512KB contiguous RWX reclaimed from 1MB Core slot tail — 0 NAND reflash!)" },
       "devlink_stage":     { "addr": "0x071C0000", "size": "0x00040000", "owner": "sd_module",             "desc": "DevLink USB-C PTP RX/IO staging buffer (256KB RW; zero impact on plugin execution arenas)" },

@@ -699,6 +699,11 @@ def run_thumb(g: GDB, pc: int, sp: int, stop_addrs: set[int], handlers: dict[int
     raise RuntimeError("Exceeded max HLE stops")
 
 
+# Directory time of a virtual SD file (path -> year, month, day, hour, minute, second)
+FILE_TIMES: dict[str, tuple[int, int, int, int, int, int]] = {}
+FILE_TIME_DEFAULT = (2026, 12, 1, 2, 0, 0)
+
+
 def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
     open_fds: dict[int, list] = {}
     open_finds: set[int] = set()
@@ -710,6 +715,7 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
         "dly_tsk": 0, "dly_ms": 0, "fs_seek": 0, "fs_mkdir": 0, "fs_find": 0, "fs_find_close": 0,
         "lv_lut_apply": 0, "audio_play": 0,
         "power_off_dram_sleep": 0, "orig_ui_heartbeat": 0,
+        "read_bytes": {},  # path -> bytes read
     }
     canvas = vg if vg is not None else OpenVGCanvas(960, 640)
 
@@ -781,6 +787,7 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
         ent = open_fds[fd]
         chunk = virtual_sd.get(ent[0], b"")[ent[2]:ent[2] + length]
         ent[2] += len(chunk)
+        counts["read_bytes"][ent[0]] = counts["read_bytes"].get(ent[0], 0) + len(chunk)
         if chunk:
             g.wmem(buf_p, chunk)
         g.wmem(stat_p, struct.pack("<II", 0, len(chunk)))
@@ -863,7 +870,7 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
                     fb = full_p.encode("ascii", errors="ignore")[:63]
                     raw[0:len(nb)] = nb
                     raw[0x0D:0x0D + len(fb)] = fb
-                    struct.pack_into("<QI6H", raw, 0x50, sz, attr, 2026, 12, 1, 2, 0, 0)
+                    struct.pack_into("<QI6H", raw, 0x50, sz, attr, *FILE_TIMES.get(full_p, FILE_TIME_DEFAULT))
                     g.wmem(raw_addr, bytes(raw))
                     g.wmem(info_addr, struct.pack("<II", 0, cb_ctx))
                     _, cb_rc = run_thumb(g, cb_ptr, cb_sp, {cb_trap}, handlers, r0=raw_addr, r1=info_addr, lr=cb_trap)
@@ -882,7 +889,7 @@ def make_hle(virtual_sd: dict[str, bytes], vg: OpenVGCanvas | None = None):
                 fb = full_p.encode("ascii", errors="ignore")[:63]
                 raw[0:len(nb)] = nb
                 raw[0x0D:0x0D + len(fb)] = fb
-                struct.pack_into("<QI6H", raw, 0x50, sz, attr, 2026, 12, 1, 2, 0, 0)
+                struct.pack_into("<QI6H", raw, 0x50, sz, attr, *FILE_TIMES.get(full_p, FILE_TIME_DEFAULT))
                 g.wmem(out_entries_p + emitted * 128, bytes(raw))
                 emitted += 1
 
@@ -2202,7 +2209,8 @@ def main() -> None:
             assert struct.unpack("<H", g.rmem(0x068261B6, 2))[0] == 0x4628
             assert struct.unpack("<I", g.rmem(0x067E7074, 4))[0] == 0x03FA
             assert g.rmem(0x0644F9BE, 4) == stock_power_off_bytes
-            assert g.rmem(0x06642F5C, 4) == stock_phys_gate_bl
+            # The key gate now goes to the fast-wake stub (s5_resume.c); the next start puts it back
+            assert g.rmem(0x06642F5C, 4) != stock_phys_gate_bl and g.rmem(0x070FE000, 4) == b"SRSM"
             assert g.rmem(0x064C111C, 4) == stock_egl_term_bytes
             assert g.rmem(0x064C33EE, 4) == stock_egl_dctx_bytes
             assert g.rmem(0x064C3CDA, 4) == stock_egl_bytes

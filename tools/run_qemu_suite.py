@@ -69,6 +69,7 @@ SUITE_META = (
     ("lvcnd",  "L2", " ~3s", "9 Live View Composite running mean tests"),
     ("hwmon",  "L2", " ~2s", "8 device monitor (battery estimate, NTC temperatures, photos since charge) tests"),
     ("sdfix",  "L2", " ~2s", "5 SD driver fix (playback remount guard, UHS-I current fallback, slot 1 cache, unload) tests"),
+    ("resume", "L2", "~40s", "fast wake from RAM (Core, plugins, LUT kept; changed/corrupt/missing card, failed start, soft key) tests"),
     ("plgsw",  "L2", " ~6s", "5 in-camera plugin switch (LIST.TXT parse, settings kept, hot-unload, write-back) tests"),
     ("safefmt","L2", " ~3s", "9 safe card format (DCIM only, depth guard, stock fall-through) tests"),
     ("devlink","L2", " ~4s", "10 USB-C PTP DevLink hot-reload/unload/MEM_READ/FILE_IO/DRAM heap/09_postboot5 tests"),
@@ -79,7 +80,7 @@ SUITE_META = (
 ALL_SUITES = tuple(s[0] for s in SUITE_META)
 TIER_MAP = {
     "all": ALL_SUITES,
-    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "lvcnd", "safefmt", "hwmon", "sdfix", "plgsw", "devlink", "allplg"),
+    "l2": ("core", "fdl_cjk", "neon", "vpatch", "lut17", "cnlang", "shutoff", "wfm", "custom", "hhrs", "timelapse", "lvcnd", "safefmt", "hwmon", "sdfix", "plgsw", "resume", "devlink", "allplg"),
     "l3": ("pvc03v", "deploy"),
 }
 
@@ -191,6 +192,8 @@ def _build_suite_cmd(suite: str, args: argparse.Namespace, qemu_bin: Path) -> li
         return [sys.executable, str(TOOLS_DIR / "test_hwmon_qemu.py"), *common]
     if suite == "sdfix":
         return [sys.executable, str(TOOLS_DIR / "test_sdfix_qemu.py"), *common]
+    if suite == "resume":
+        return [sys.executable, str(TOOLS_DIR / "test_resume_qemu.py"), *common]
     if suite == "plgsw":
         return [sys.executable, str(TOOLS_DIR / "test_plgsw_qemu.py"), *common]
     if suite == "safefmt":

@@ -507,6 +507,7 @@ def main() -> None:
                 DEVKIT_ROOT / "sdk" / "src" / "s5_ui_render.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_plugin_mgr.c",
                 DEVKIT_ROOT / "sdk" / "src" / "s5_devlink.c",
+                DEVKIT_ROOT / "sdk" / "src" / "s5_resume.c",
                 DEVKIT_ROOT / "core" / "core_main.c",
             ],
             syms_obj, gen_dir / "s5_mod.ld", build_dir, "s5_devkit_core",
@@ -598,7 +599,7 @@ def main() -> None:
                     "s5_heap_init", "s5_heap_alloc", "s5_heap_free", "s5_heap_get_stats", "s5_heap_shutdown",
                     "s5_net_set_enabled", "s5_net_poll",
                     "s5_plugin_list_count", "s5_plugin_list_set", "s5_plugin_list_state",
-                    "s5_plugin_list_service", "s5_plugin_list_save",
+                    "s5_file_write_all", "s5_plugin_list_service", "s5_plugin_list_save",
                     "s5_kv_open_internal", "s5_kv_set_i32", "s5_kv_get_i32", "s5_kv_flush",
                 )
                 if k in mod_syms

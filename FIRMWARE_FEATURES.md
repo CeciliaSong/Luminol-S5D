@@ -67,6 +67,7 @@ Offset  Size  Field          说明
 | **动态 Hook** | `hook_bl`, `hook_inline`, `hook_remove`, `hook_active_count` | 尾插式多插件链（严格按 `LIST.TXT` 顺序）；自动跨 `07_postboot3` 高地址跳板池（`0x879F7900`）；受 49 区间防火墙保护 |
 | **Cache / RTOS** | `dcache_clean`, `dcache_clean_inv`, `icache_sync_smp`, `yield_ms` | 4 核 Cortex-A7 SMP 缓存一致性与让出时间片 |
 | **安全文件系统** | `file_read_all`, `file_write_all` | 内部统一复用 Core 16 KiB `aligned(64)`（Cortex-A7 L1 缓存行对齐）DMA 分片缓冲、查表 CRC32 与正确打开标志（只读 `0x0001`），严禁传非 8.3 路径 |
+| **跨休眠保留文件** | `keep_get`, `keep_put` | 每次启动都要读的小文件可留在内存里（共 383 KiB，用前检查 `struct_size`）。先用 `dir_list` 取得大小和修改时间作为标识；`keep_get` 返回 0 时照常读 SD |
 | **Zero-FPU 图形与原生 FDL 字库** | `gfx_rect_rgba8`, `gfx_fill_rrect`, `gfx_draw_text`, `gfx_measure_text`, `gfx_draw_native`, `fw_egl_query_surface`, `fw_commit_ui` | 整数 OpenVG 封装；`gfx_draw_native` 画原厂同款返回键/左右箭头/▽/橙框与黑描边取景 OSD 字（插件不必各自仿绘）；文本直调官方 `05_postboot1` FDL 矢量字库（`2,411` 基础/ASCII/标点 + `20,902` 简体汉字，100% 覆盖 GB2312 与 Unicode CJK） |
 | **声明式 UI 框架** | `ui_add_l1_tab`, `ui_add_l2_tab`, `ui_create_page`, `ui_register_item`, `ui_unregister_item`, `ui_register_hud`, `ui_set_hud_visible`, `ui_invalidate`, `ui_mark_cfg_dirty`, `ui_toast`, `ui_show_dialog`, `ui_close_dialog`, `ui_is_open`, `ui_open`, `ui_close` | 三层原生风格菜单（`Luminol`）、**6 种控件**（`TOGGLE`/`ENUM`/`INT`/`ACTION`/`SUBPAGE`/`INFO`）、3 级刷新策略（事件/轮询/每帧）、模态确认框与全屏 HUD |
 | **日志与追踪** | `log_str`, `trace_push` | 写入 `0x07202040` 4 KiB 环形崩溃日志与 `g_plugin_ledger.trace_buf`（上限 64 字符） |

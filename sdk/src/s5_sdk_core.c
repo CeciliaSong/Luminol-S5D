@@ -1,4 +1,5 @@
 #include "s5_sdk.h"
+#include "s5_resume.h"
 
 /* 64-byte aligned (Cortex-A7 L1 D-Cache line) 16 KiB DMA bounce buffer for fast FAT32/exFAT hardware DMA */
 static uint8_t           s_dma_buf[16384] __attribute__((aligned(64)));
@@ -231,6 +232,9 @@ int s5_file_stream_open(const char *path, int create_dirs, uint32_t *out_fd) {
     *out_fd = 0u;
     if (create_dirs)
         s5_file_mkdir_parents(path);
+#ifndef S5_HOST_TEST
+    s5_keep_forget(path);
+#endif
     uint32_t drv = 0u, fd = 0u;
     const char *rel = 0;
     uint16_t flag = 0u;

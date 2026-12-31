@@ -13,6 +13,7 @@
 #include "s5_ui_abi.h"
 #include "s5_devlink.h"
 #include "s5_prof.h"
+#include "s5_resume.h"
 
 #define CORE_MAGIC              0x33524F43u /* "COR3" */
 #define VA_UNSAFE_PCREL_SITE    0x06832924u /* Real stock cbz r0 -> MUST reject (-5) */
@@ -157,6 +158,8 @@ static const S5CoreApi g_core_api = {
     .key_remote_press         = s5_key_remote_press,
     .key_remote_pending       = s5_key_remote_pending,
     .gfx_draw_native          = s5_ui_gfx_draw_native,
+    .keep_get                 = s5_keep_get,
+    .keep_put                 = s5_keep_put,
 };
 
 static volatile S5BootstrapEnv *s_boot_env       = 0;
@@ -199,6 +202,9 @@ static void core_hook_power_off(void) {
             __asm__ volatile("dmb sy" ::: "memory");
             s5_dcache_clean((uint32_t)(uintptr_t)env, (uint32_t)sizeof(S5BootstrapEnv));
         }
+        /* Keep the Core and its files in RAM for the next start (s5_resume.c) */
+        s5_keep_seal();
+        s5_resume_arm();
         /* 0x0644F9BE is now restored to stock bytes with 4-core I-Cache synced: call stock directly */
         ((void (*)(void))(uintptr_t)(VA_POWER_OFF_DRAM_SLEEP | 1u))();
         return;
@@ -302,6 +308,16 @@ static void core_write_diag_log(volatile S5BootstrapEnv *env, uint32_t boot_ms) 
         core_append_str(log, &pos, sizeof(log), i ? "," : " plg_ms=");
         core_append_u32(log, &pos, sizeof(log), s5_plugin_load_ms(i));
     }
+    /* via: where the Core came from; pre: first key event -> s5_devkit_main */
+    core_append_str(log, &pos, sizeof(log), s5_resume_was_ram() ? "\nvia=ram" : "\nvia=sd");
+    if (s5_resume_pre_ms() != 0xFFFFFFFFu) {
+        core_append_str(log, &pos, sizeof(log), " pre=");
+        core_append_u32(log, &pos, sizeof(log), s5_resume_pre_ms());
+    }
+    core_append_str(log, &pos, sizeof(log), " kept=");
+    core_append_u32(log, &pos, sizeof(log), s5_keep_hits());
+    core_append_str(log, &pos, sizeof(log), "/");
+    core_append_u32(log, &pos, sizeof(log), s5_keep_hits() + s5_keep_misses());
     core_append_str(log, &pos, sizeof(log), "\n");
     s5_log_str(log);
     if (core_boot_healthy())
@@ -315,6 +331,7 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     if (!env || env->magic != S5_DK_ENV_MAGIC || env->abi_major != S5_DK_ABI_MAJOR)
         return -1;
 
+    s5_resume_boot_begin(); /* must stay first: saves .data before anything changes it */
     uint32_t boot_t0 = s5_prof_tick_ms();
     s_boot_env       = env;
     s_powering_off   = 0u;
@@ -328,6 +345,7 @@ int s5_devkit_main(volatile S5BootstrapEnv *env) {
     s5_photo_init();
     s5_key_init();
     s5_net_init();
+    s5_keep_open();
     s5_plugin_mgr_init(&g_core_api);
 
     g_core_state.magic = CORE_MAGIC;

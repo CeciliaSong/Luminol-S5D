@@ -129,6 +129,9 @@ def main() -> None:
                 drv, spec_p, hnd_p = gg.rreg(0), gg.rreg(1), gg.rreg(2)
                 pat_p, _flags, _mx, _rsv, cb, ctx = struct.unpack("<IHHIII", gg.rmem(spec_p, 20))
                 pat = cstr(pat_p)
+                if pat == "A:\\MODS\\*.*":  # Core at boot: sizes and times of the plugin files
+                    gg.wreg(0, 0xA508)
+                    return
                 assert pat.endswith("\\*") and drv in CTX, f"find {pat!r} drv=0x{drv:08X}"
                 st["finds"] += 1
                 gg.wmem(hnd_p, struct.pack("<I", 0x55))
@@ -175,7 +178,7 @@ def main() -> None:
                 st["stock"] += 1
 
             def hle_close(gg) -> None:
-                st["closes"] += 1
+                st["closes"] = st.get("closes", 0) + 1  # also called once at boot
                 gg.wreg(0, 0)
 
             def hle_cb(gg) -> None:

@@ -34,9 +34,9 @@ Luminol/
 | `plugin_arena_2` | `0x070DD000` | `108 KiB` | 3-Seg Best-Fit Plugin Arena Seg 2 (`03_program` tail cave) |
 | `safe_updater_gate` | `0x070F8000` | `8 KiB` | **LOCKED** In-camera Safe-To-Flash Gate v2.1 (`5,224 B`) |
 | `loader_code` | `0x070FA000` | `8 KiB` | **LOCKED** Stage-1 Loader (`0x070FA000`) |
-| `abi_region` | `0x070FC000` | `16 KiB` | `S5BootstrapEnv` (`+0x0000`), lock (`+0x0100`), `2 KiB` Stage-1 DMA (`+0x0400`) |
+| `abi_region` | `0x070FC000` | `16 KiB` | `S5BootstrapEnv` (`+0x0000`), lock (`+0x0100`), `2 KiB` Stage-1 DMA (`+0x0400`), fast-wake state + stub (`+0x2000`, `s5_resume.c`) |
 | `mod_code` | `0x07100000` | `256 KiB` | `S5_DK.BIN` Core Runtime (~39 KB payload + ~94 KB BSS) |
-| `plugin_arena_1` | `0x07140000` | `512 KiB` | 3-Seg Coalescing Plugin Arena Seg 1 (contiguous Core-tail reclaim) |
+| `plugin_arena_1` | `0x07140000` | `512 KiB` | 3-Seg Coalescing Plugin Arena Seg 1 (contiguous Core-tail reclaim); top `384 KiB` (`0x07160000`) keeps plugin/LUT files across sleep, given back when plugins need it |
 | `devlink_stage` | `0x071C0000` | `256 KiB` | Dedicated USB-C PTP DevLink staging buffer (`.s5p` / streaming SD chunks) |
 | `app_state` / `persist` / `low_tramp` | `0x07200000` | `20 KiB` | `S5HP` heap warm-reboot guard (`8K`) + breaker/log (`8K`) + Low-VA trampolines (`4K`) |
 | `plugin_arena` (0) | `0x07205000` | `392 KiB` | 3-Seg Coalescing Plugin Arena Seg 0 (**Total Plugin Arena = `1,012 KiB`**) |

@@ -214,6 +214,7 @@ static S5HookId         s_id_lv_apply   = S5_HOOK_INVALID_ID;
  * in RWX Arena 2 and consumes 0 B heap when no LUTs exist on SD!) */
 static S5LLoadBuf      *s_lut_buf     = 0;
 static S5LutEntry      *s_catalog     = 0;
+static uint32_t         s_cat_id[MAX_SD_LUTS][2]; /* size and directory time of each entry, 0 = unknown */
 static S5LHeader        s_scan_hdr    __attribute__((aligned(64)));
 static uint8_t          s_io_buf[IO_CHUNK_SIZE]       __attribute__((aligned(64)));
 static uint16_t         s_beef_act[S5L_BEEF9_WORDS]   __attribute__((aligned(64)));
@@ -1248,6 +1249,10 @@ static void lut_add_candidates(const S5DirLutCand *cands, uint32_t cnt) {
         }
         if (!hit)
             (void)try_add_catalog_entry_ex(c->name, (int)c->drv, 1, 0);
+        if (s_catalog_cnt == before + 1u) {
+            s_cat_id[before][0] = c->size;
+            s_cat_id[before][1] = c->mtime;
+        }
         if (neu && s_catalog_cnt == before + 1u) {
             S5LutIndexRec *w = &neu->rec[neu->count++];
             mem_copy_u8(&w->e, &s_catalog[before], (uint32_t)sizeof(S5LutEntry));
@@ -1960,7 +1965,15 @@ static int __attribute__((noinline)) load_catalog_s5l(uint32_t idx_0based) {
         uint32_t max_read = S5L33_TOTAL_SIZE + 1u;
         if (max_read > (uint32_t)sizeof(S5LLoadBuf))
             max_read = (uint32_t)sizeof(S5LLoadBuf);
-        if (s_api->file_read_all(path, s_lut_buf, max_read, &got) != 0 || got == 0u) {
+        /* Same file as before the camera slept: take it from RAM. */
+        int keep = s_api->struct_size >= (uint32_t)(offsetof(S5CoreApi, keep_put) + sizeof(s_api->keep_put)) &&
+                   s_api->keep_get && s_api->keep_put && s_cat_id[idx_0based][0] != 0u;
+        const uint32_t *id = s_cat_id[idx_0based];
+        if (keep)
+            got = s_api->keep_get(path, id[0], id[1], s_lut_buf, max_read);
+        if (got != 0u)
+            keep = 0;
+        else if (s_api->file_read_all(path, s_lut_buf, max_read, &got) != 0 || got == 0u) {
             s_sd_err = 1u;
             return 0;
         }
@@ -1980,6 +1993,8 @@ static int __attribute__((noinline)) load_catalog_s5l(uint32_t idx_0based) {
             s_sd_err = 3u;
             return 0;
         }
+        if (keep && got == id[0])
+            s_api->keep_put(path, id[0], id[1], s_lut_buf);
         uint32_t nodes = (uint32_t)grid * (uint32_t)grid * (uint32_t)grid;
         mem_copy_u8(s_lut_buf->ycbcr_raw, s_lut_buf->ycbcr, nodes * 4u);
     } else {
