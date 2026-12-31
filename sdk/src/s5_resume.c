@@ -3,7 +3,8 @@
  * Power-off removes every hook, as before. The Core's code and constants are still intact at
  * 0x07100000 and everything it read from the card while starting is in the start-up store, so the
  * next start needs no card access at all. The loader's call at the key gate is pointed at a small
- * stub (outside the Core slot); on the first key event s5_resume_try restores .data, checks the CRC
+ * stub (outside the Core slot); on the first key event, or from the uiTSK
+ * heartbeat if none comes, s5_resume_try waits until the camera has set up postboot1..5, restores .data, checks the CRC
  * of the whole image, clears .bss and calls s5_devkit_main exactly as the loader does (same lock and
  * boot-loop breaker). The start-up file reads are answered from the store.
  *
@@ -25,12 +26,13 @@
 #define KEY_GATE_CALL     0x06642F5Cu
 #define HEARTBEAT_CALL    0x06475E62u   /* uiTSK loop: BL 0x06832C1C, ~100 Hz without any key */
 #define HEARTBEAT_FN      0x06832C1Du
-/* Last bytes of the two images the camera reloads from NAND on every start (0xFF padding). A mark
- * written at power-off is gone once the image has been reloaded. */
-#define PB1_MARK          0x076E6FE0u
-#define PB3_MARK          0x07EE6FE0u
-#define MARK_VALUE        0x4B52414Du
-#define RELOAD_WAIT_MS    700u
+/* Stock check used before calling into postboot1..5 (e.g. 0x06474DE2): 0 = every stage in the mask is
+ * done. The flags are cleared at the start of every boot (0x063C88BA). On a normal wake the images
+ * themselves are kept in DRAM (0x06549440), only their .data/.bss are set up again. */
+#define FW_STAGES_PENDING ((uint32_t (*)(uint32_t))(uintptr_t)0x06469EBFu)
+#define ALL_IMAGES        0x7FFFFFFFu
+#define READY_WAIT_MS     700u   /* key pressed first: about as long as the first card access used to take */
+#define HB_DELAY_MS       100u   /* heartbeat start: about when the first key event comes on a DC-S5D */
 #define RTOS_TICK_MS      (*(const volatile uint32_t *)(uintptr_t)0x08AB6394u)
 
 typedef struct {
@@ -43,7 +45,8 @@ typedef struct {
     uint32_t mod_size;
     uint32_t tag, t_enter, from_ram;   /* how this start began, consumed by s5_resume_boot_begin */
     uint32_t hb_bl;                    /* original instruction at the heartbeat */
-    uint32_t hb_first, hb_pb1, hb_pb3; /* ms ticks: first heartbeat, images reloaded */
+    uint32_t hb_first, t_ready;        /* ms ticks: first heartbeat, images found ready */
+    uint32_t by_hb;                    /* started by the heartbeat, not by a key */
     uint32_t data_len;
     uint32_t data[RESUME_DATA_MAX / 4u];
 } S5Resume;
@@ -98,41 +101,20 @@ static void hb_write(uint32_t word) {
     s5_icache_sync_smp(HEARTBEAT_CALL, 4u);
 }
 
-static void mark_set(uint32_t addr) {
-    volatile uint32_t *p = (volatile uint32_t *)(uintptr_t)addr;
-    if (*p == 0xFFFFFFFFu) *p = MARK_VALUE;
-    s5_dcache_clean(addr, 4u);
-}
-
-static int mark_present(uint32_t addr) {
-    s5_dcache_clean_inv(addr, 4u); /* the reload is done by DMA */
-    return *(const volatile uint32_t *)(uintptr_t)addr == MARK_VALUE;
-}
-
-static void mark_clear(uint32_t addr) {
-    if (mark_present(addr)) {
-        *(volatile uint32_t *)(uintptr_t)addr = 0xFFFFFFFFu;
-        s5_dcache_clean(addr, 4u);
-    }
-}
-
 /* Put back what s5_resume_arm changed. */
 static void resume_disarm(void) {
     if (*(const volatile uint32_t *)(uintptr_t)KEY_GATE_CALL == bl_word(KEY_GATE_CALL, STUB_ADDR))
         gate_write(R->loader_bl);
     if (hb_read() == bl_word(HEARTBEAT_CALL, HB_STUB_ADDR))
         hb_write(R->hb_bl);
-    mark_clear(PB1_MARK);
-    mark_clear(PB3_MARK);
     R->magic = 0u;
 }
 
-/* Notes when things happen before the start (shown in the log line of the start). */
-__attribute__((used, noinline)) void s5_resume_hb(void) {
-    uint32_t now = RTOS_TICK_MS;
-    if (R->hb_first == 0u) R->hb_first = now;
-    if (R->hb_pb1 == 0u && !mark_present(PB1_MARK)) R->hb_pb1 = now;
-    if (R->hb_pb3 == 0u && !mark_present(PB3_MARK)) R->hb_pb3 = now;
+static int images_ready(void) {
+    /* Always ask: after an on/off too short to start the Core, the notes here are from that boot. */
+    if (FW_STAGES_PENDING(ALL_IMAGES) != 0u) { R->t_ready = 0u; return 0; }
+    if (R->t_ready == 0u) R->t_ready = RTOS_TICK_MS | 1u;
+    return 1;
 }
 
 /* Afterwards the loader's function runs: it only passes the key on once the Core is loaded, and
@@ -161,14 +143,9 @@ __attribute__((used, noinline)) void s5_resume_try(void) {
         ok = ~s5_crc32_update(0xFFFFFFFFu, (const uint8_t *)(uintptr_t)S5_MOD_LOAD_ADDR, R->mod_size)
              == R->mod_crc32;
     }
-    /* The high trampolines live in the postboot3 image and some hooks in postboot1: starting before
-     * the camera has reloaded them would lose both. When a mark stays, wait about as long as the first
-     * card access used to take, then start as before. */
-    for (uint32_t i = 0u; ok && i < RELOAD_WAIT_MS / 10u; ++i) {
-        s5_resume_hb();
-        if (R->hb_pb1 != 0u && R->hb_pb3 != 0u) break;
+    /* The high trampolines live in the postboot3 image and the UI draws through postboot1. */
+    for (uint32_t i = 0u; ok && !images_ready() && i < READY_WAIT_MS / 10u; ++i)
         s5_yield_ms(10u);
-    }
     resume_disarm();
     if (!ok) {
         __sync_lock_release(lock); /* the loader takes it from here */
@@ -190,6 +167,16 @@ __attribute__((used, noinline)) void s5_resume_try(void) {
         s5_dcache_clean(S5_BOOT_ENV_ADDR, sizeof(S5BootstrapEnv));
     }
     __sync_lock_release(lock);
+}
+
+/* Each heartbeat before the start. Key events do not always come (shutter held down since before the
+ * camera woke up), so start without one as soon as the camera is ready. */
+__attribute__((used, noinline)) void s5_resume_hb(void) {
+    uint32_t now = RTOS_TICK_MS;
+    if (R->hb_first == 0u || now < R->hb_first) R->hb_first = now;
+    if (!images_ready() || now - R->hb_first < HB_DELAY_MS) return;
+    R->by_hb = 1u;
+    s5_resume_try();
 }
 
 /* Position-independent; copied to STUB_ADDR. The Core slot is entered only while it still holds the
@@ -259,8 +246,8 @@ void s5_resume_boot_begin(void) {
     if (R->tag == RESUME_TAG) {
         s_from_ram = (uint8_t)R->from_ram;
         s_pre_ms   = RTOS_TICK_MS - R->t_enter;
-        s_probe[0] = R->hb_first; s_probe[1] = R->hb_pb1; s_probe[2] = R->hb_pb3;
-        s_probe[3] = R->t_enter;  s_probe[4] = RTOS_TICK_MS;
+        s_probe[0] = R->hb_first; s_probe[1] = R->t_ready; s_probe[2] = R->t_enter;
+        s_probe[3] = RTOS_TICK_MS; s_probe[4] = R->by_hb;
         R->tag     = 0u;
     }
     /* The loader may have been started by the soft-key path while the stub was still in place. */
@@ -301,12 +288,10 @@ void s5_resume_arm(void) {
     stub_copy(STUB_ADDR, (uintptr_t)s5_resume_stub);
     gate_write(bl_word(KEY_GATE_CALL, STUB_ADDR));
 
-    R->hb_first = R->hb_pb1 = R->hb_pb3 = 0u;
+    R->hb_first = R->t_ready = R->by_hb = 0u;
     R->hb_bl = hb_read();
     R->hb_fn = (uint32_t)(uintptr_t)s5_resume_hb | 1u;
     if (R->hb_bl == bl_word(HEARTBEAT_CALL, HEARTBEAT_FN)) {
-        mark_set(PB1_MARK);
-        mark_set(PB3_MARK);
         stub_copy(HB_STUB_ADDR, (uintptr_t)s5_resume_hb_stub);
         hb_write(bl_word(HEARTBEAT_CALL, HB_STUB_ADDR));
     }

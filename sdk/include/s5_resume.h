@@ -9,7 +9,7 @@
 void     s5_resume_boot_begin(void);   /* first thing in s5_devkit_main */
 void     s5_resume_arm(void);          /* last thing before dram_sleep, all hooks already removed */
 int      s5_resume_was_ram(void);      /* 1 = this start came from RAM, 0 = from the SD card */
-uint32_t s5_resume_pre_ms(void);       /* first key event -> s5_devkit_main (0xFFFFFFFF = unknown) */
+uint32_t s5_resume_pre_ms(void);       /* first key event or heartbeat start -> s5_devkit_main (0xFFFFFFFF = unknown) */
 void     s5_resume_probe(uint32_t out[5]); /* wake timeline in ms ticks, see s5_resume.c */
 
 /* ---- Start-up store: results of the card reads made while starting ---- */

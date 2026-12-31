@@ -316,7 +316,7 @@ static void core_write_diag_log(volatile S5BootstrapEnv *env, uint32_t boot_ms) 
     core_append_u32(log, &pos, sizeof(log), s5_store_hits());
     core_append_str(log, &pos, sizeof(log), "/");
     core_append_u32(log, &pos, sizeof(log), s5_store_hits() + s5_store_misses());
-    if (s5_resume_was_ram()) { /* first heartbeat, postboot1 / postboot3 reloaded, first key, start */
+    if (s5_resume_was_ram()) { /* first heartbeat, images ready, trigger, start; 1 = by heartbeat */
         uint32_t t[5];
         s5_resume_probe(t);
         for (uint32_t i = 0u; i < 5u; ++i) {

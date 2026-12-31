@@ -4,8 +4,8 @@
 Every scenario starts from a cold boot off the virtual card. A session arms the next fast start only
 after its heartbeat has compared the store with the card.
   1. Unchanged card: three starts from RAM without reading a single byte from the card; same hooks;
-     every code site is back to stock while powered off; the heartbeat before the first key is harmless;
-     the start waits (at most 700 ms) until the camera has reloaded postboot1 and postboot3.
+     every code site is back to stock while powered off; the start waits (at most 700 ms)
+     until the camera has set up postboot1..5; without any key the heartbeat starts it.
   2. Damaged RAM: Core image -> loader; one stored file -> only that file is read; store table -> all are.
   3. Changed card (Core, plugin, LUT, plugin list): this start runs the old content, the next one the new.
   4. No card / card without Luminol: runs once from RAM and writes nothing; the next start is stock;
@@ -33,7 +33,6 @@ STACK, TRAP, STR_BUF, SOFT_EV = 0x0A002FF0, 0x0A003F00, 0x0A003100, 0x0A003000
 BASE = 0x06280000
 KEY_GATE, SOFT_GATE, POWER_OFF = 0x06642F5C, 0x064759C6, 0x0644F9BE
 HEARTBEAT, TICK = 0x06475E62, 0x08AB6394
-PB1_MARK, PB3_MARK = 0x076E6FE0, 0x07EE6FE0
 ENV, GUARD, RESUME, STUB, HB_STUB, STORE = 0x070FC000, 0x07202000, 0x070FE000, 0x070FE800, 0x070FE880, 0x07140000
 CORE, LIST = "A:\\S5_DK.BIN", "A:\\MODS\\LIST.TXT"
 PLUGINS = ("lut17.s5p", "v_patch.s5p", "timelaps.s5p")
@@ -134,6 +133,7 @@ def main():
                 n = self.c["power_off_dram_sleep"]
                 vq.run_thumb(self.g, POWER_OFF, STACK, {TRAP}, self.h, lr=TRAP)
                 assert self.c["power_off_dram_sleep"] == n + 1 and not self.loaded()
+                self.c["images_ready"] = 0  # the camera clears these flags at every start
                 return self
 
             def loaded(self):
@@ -202,18 +202,28 @@ def main():
                     diff = [hex(BASE + i) for i in range(0, code_end, 4) if img[i:i + 4] != prog[i:i + 4]]
                     assert not diff, diff[:20]
                     cam.beat(3)
-                    assert not cam.loaded()
-                    if turn:  # the camera reloads postboot1, then postboot3
-                        cam.g.wmem(PB1_MARK, b"\xff" * 4)
-                        cam.beat(2)
-                        cam.g.wmem(PB3_MARK, b"\xff" * 4)
-                        cam.beat(2)
-                    d = cam.c["dly_tsk"]
-                    line = ram(cam)
-                    assert (cam.c["dly_tsk"] - d >= 70) == (turn == 0), "wait for the image reload"
+                    assert not cam.loaded()  # images not set up yet
+                    if turn == 2:            # ready once, then switched off and on again before the start
+                        cam.c["images_ready"] = 1
+                        cam.g.wmem(TICK, struct.pack("<I", 100))
+                        cam.beat(1, 10)
+                        assert not cam.loaded()
+                        cam.c["images_ready"] = 0
+                        cam.beat(3)
+                        assert not cam.loaded(), "used the ready note of the previous boot"
+                    cam.c["images_ready"] = turn != 1
+                    d, finds = cam.c["dly_tsk"], cam.c["fs_find"]
+                    if turn == 2:            # no key at all (shutter held down): the heartbeat starts it
+                        cam.clear()
+                        cam.beat(1)
+                        line = cam.ok("ram")
+                        assert not any(cam.c["read_bytes"].values()) and cam.c["fs_find"] == finds
+                    else:                    # turn 1: never ready -> waits 700 ms, then starts
+                        line = ram(cam)
+                    waited = cam.c["dly_tsk"] - d
+                    assert waited >= 70 if turn == 1 else waited < 10, waited
                     w = [int(x) for x in line.split("wake=")[1].split()[0].split(",")]
-                    assert w[0] and w[3] >= w[0] and (0 < w[1] < w[2] < w[3] if turn else w[1] == w[2] == 0), line
-                    assert cam.g.rmem(PB1_MARK, 4) == cam.g.rmem(PB3_MARK, 4) == b"\xff" * 4
+                    assert w[0] and w[3] >= w[2] >= w[0] and (w[1] == 0) == (turn == 1) and w[4] == (turn == 2), line
                     assert lut_in_ram(cam) == "One" and cam.g.rmem(RESUME, 4) == bytes(4)
                     assert (cam.g.rmem(KEY_GATE, 4), cam.g.rmem(HEARTBEAT, 4)) == hooked
                     cam.checked()
