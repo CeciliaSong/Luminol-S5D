@@ -454,7 +454,7 @@ static void format_frames(void *ctx, char *buf, uint32_t len)
     uint32_t pos = 0;
     buf[0] = '\0';
     s5_str_append_u32(buf, &pos, len, (uint32_t)get_setting(ctx));
-    s5_str_append(buf, &pos, len, S5_L(" shots", " 张"));
+    s5_str_append(buf, &pos, len, get_setting(ctx) == 1 ? S5_L(" shot", " 张") : S5_L(" shots", " 张"));
 }
 
 /* "未生效:需 A 档+自动 ISO" / "拍摄中:已接管 12 张" / "待机" */
